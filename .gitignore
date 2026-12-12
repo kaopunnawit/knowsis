@@ -48,3 +48,7 @@ lectures/
 
 # The Lecture Kit packs the root LICENSE: its prepack script copies it in
 packages/lecture-kit/LICENSE
+
+# The pitch's pictures and backup recording: drawn from the live site by apps/web/pitch (docs/pitch/README.md).
+docs/pitch/screens/
+docs/pitch/recording/
