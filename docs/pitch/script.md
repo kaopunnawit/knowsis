@@ -6,7 +6,7 @@ The demo shows three live slices (docs/PLAN.md, decision 3): Handout ProMax with
 
 ## Before going on
 
-1. **Pre-run Jobs, on the pitch laptop, in the browser that will be shown.** A finished handout with its Flags still to review, a finished lecture (CVS EP.1) with a handout to check against, and one deck. A 98-minute lecture does not transcribe on stage, and a real handout takes minutes. Jobs live in that browser only: make them there, or move them with **Export ZIP** and **Import ZIP** in the Library.
+1. **Pre-run Jobs, on the pitch laptop, in the browser that will be shown.** A finished handout with its Flags still to review, a finished lecture (CVS EP.1) with a handout to check against, and one deck. A 98-minute lecture does not transcribe on stage, and a real handout run is not something to wait for there. Jobs live in that browser only: make them there, or move them with **Export ZIP** and **Import ZIP** in the Library.
 2. **Keys.** The Best quality Preset needs an Anthropic key and a Google key, each tested on AI connections so the row reads Connected. Judges who want to try it get a judge code.
 3. **The local slice** needs the PC with the GPU, Ollama running, and the Fully local Preset's models already downloaded. Home must read Ready on that Preset before the pitch.
 4. **Run it twice end to end** on that laptop, on the venue's network if possible, with a stopwatch.
@@ -38,7 +38,7 @@ The demo shows three live slices (docs/PLAN.md, decision 3): Handout ProMax with
 
 - **No accuracy figure** until `evals/results/` holds a scorecard for it. The counts on the sample handout ("18 claims checked, 16 supported") describe one sample, not how often Knowsis is right.
 - **Not "it never makes mistakes".** The claim is that a mistake is cited, checked by a second model and put in front of a person before anything is shared.
-- **Not the timing or the cost on the pictures.** "Made in under a minute" and "about $0.07" come from recorded replies. A real run takes minutes and costs more.
+- **Not the timing or the cost on the pictures.** "Made in under a minute" and "about $0.07" come from recorded replies, not from a run. Quote a time or a cost only from a run you measured.
 - **Not the plan-only ChatGPT state** next to "a model from another family": with only a ChatGPT plan, the writer and the verifier are the same model, and AI connections says so.
 
 ## If asked

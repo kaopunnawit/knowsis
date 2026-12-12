@@ -5,9 +5,9 @@ What the pitch needs besides the live Studio (issue #13): the script, the slides
 | What | Where |
 | --- | --- |
 | The 7-minute script, for the Studio as it is served today | [script.md](script.md) |
-| The slide draft, 17 slides and a 10-slide appendix, with the script in its speaker notes | https://claude.ai/artifact/1qCxmsjxzaJeToYfSCqzgY (private to the owner until shared; it downloads as PowerPoint or PDF) |
+| The slide draft, 17 slides and a 10-slide appendix, with the script in its speaker notes | A private page of the owner's, which downloads as PowerPoint or PDF |
 | Pictures of every feature, 573 of them, one folder for each part of Knowsis | `docs/pitch/screens/`, listed in [screens.md](screens.md) |
-| The backup recording of the three demo slices, 2 min 54 s, no sound | `docs/pitch/recording/`, with its timeline in [recording.md](recording.md) |
+| The backup recording of the three demo slices, about 3 minutes, no sound | `docs/pitch/recording/`, with its timeline in [recording.md](recording.md) |
 | The eval numbers for the evidence slide | `evals/results/`, once a set has been run ([evals/README.md](../../evals/README.md)) |
 
 `screens/` and `recording/` are not in git. The pictures are about 130 MB, and the command below draws them again from the live site in about ten minutes.
@@ -22,14 +22,15 @@ So a time, a cost, a count of claims, a transcript, a Flag or a download size on
 
 ```sh
 cd apps/web
-pnpm exec playwright test -c pitch/playwright.config.ts --project desktop   # every *.capture.ts
-pnpm exec playwright test -c pitch/playwright.config.ts --project phone     # every *.phone.capture.ts
+pnpm exec playwright test -c pitch/playwright.config.ts --project=desktop   # every *.capture.ts but the phone ones
+pnpm exec playwright test -c pitch/playwright.config.ts --project=phone     # every *.phone.capture.ts
 ```
 
 - `PITCH_URL` is the Studio to photograph; the default is the live site.
 - `PITCH_CHROME` is the path of a Chrome to use where Playwright's own Chromium is not installed.
 - `PITCH_RESULTS` is where traces of a failed capture go; the default is `.audit/pitch-results` at the repo root.
-- One file at a time: add its path, for example `pitch/handout.capture.ts`. `home/06`, `home/15` and `home/16` are written by `connections.capture.ts`.
+- One file at a time: put its path before the project, as in `pitch/handout.capture.ts --project=desktop`. Written `--project desktop pitch/…`, the path is read as a project's name. `home/06`, `home/15` and `home/16` are written by `connections.capture.ts`.
+- The live site or YouTube can drop for a moment, so a capture that fails is drawn once more. When a run is cut by the network, run the captures that failed again; the pictures already drawn stay.
 - A capture reads the live site's words. When a screen's wording changes, the capture that waits for the old words fails, which is how a stale picture is noticed.
 
 A picture is `screens/<folder>/<nn>-<what-it-shows>.png`, 1280 px wide at twice the pixels, numbered in the order a person meets the screens. Phone pictures are under `screens/phone/`.
