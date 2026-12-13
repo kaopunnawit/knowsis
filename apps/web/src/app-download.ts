@@ -56,12 +56,12 @@ const BY_SYSTEM: Record<System, AppDownload> = {
     firstRun:
       'It needs a Mac with Apple silicon (M1 or newer) and macOS 14 Sonoma or newer; an Intel Mac has no download yet. ' +
       'On a Mac, Knowsis Studio reaches the Knowsis App from Chrome, Edge or Firefox, not from Safari yet. ' +
-      'The first time, macOS will not open the Knowsis App, because the download is not notarized by Apple. Steps to allow it:',
+      'The first time, macOS says it cannot open Knowsis App, because the download is not notarized by Apple. Steps to allow it:',
     steps: [
       'Move Knowsis App into your Applications folder, double-click it, and click Done or Cancel on the alert.',
       'Open the Apple menu (top left of the screen) and choose System Settings.',
       'Click Privacy & Security in the sidebar, then scroll down to Security.',
-      'Click Open Anyway next to the message about Knowsis App. The button stays for about an hour after you try to open the app.',
+      'Click Open Anyway next to the message about Knowsis App. The button typically stays for about an hour after you try to open the app.',
       'Enter your Mac login password or use Touch ID, then confirm to open the app.',
     ],
   },

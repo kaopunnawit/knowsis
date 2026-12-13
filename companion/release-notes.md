@@ -14,7 +14,7 @@ With it running, Knowsis Studio shows what the Knowsis App adds (on a Mac, in Ch
 2. Move **Knowsis App** into your **Applications** folder (drag it onto the shortcut beside it) and double-click it. macOS says it cannot open Knowsis App, because the download is not notarized by Apple (notarizing needs a paid Apple Developer ID). Click **Done** or **Cancel** on the alert.
 3. Open the Apple menu (top left of the screen) and choose **System Settings**.
 4. Click **Privacy & Security** in the sidebar, then scroll down to **Security**.
-5. Click **Open Anyway** next to the message about Knowsis App. The button stays for about an hour after you try to open the app.
+5. Click **Open Anyway** next to the message about Knowsis App. The button typically stays for about an hour after you try to open the app.
 6. Enter your Mac login password or use Touch ID, then confirm to open the app.
 7. A small window says the Knowsis App is running, and Knowsis Studio opens in Chrome, Edge or Firefox (your default browser first, if it is one of them). Close the window, or choose Quit (Command-Q), to stop the Knowsis App.
 
