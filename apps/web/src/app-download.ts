@@ -1,6 +1,6 @@
 // The Knowsis App's download for the visitor's system, and the steps for its first run: every screen that offers it
 // reads APP_DOWNLOAD, so none names a system or a step of its own. The files are the ones the release step of
-// .github/workflows/app.yml uploads; the steps are from companion/release-notes.md, which holds every one of them.
+// .github/workflows/app.yml uploads; companion/release-notes.md says the same steps.
 interface Seen {
   userAgent: string;
   platform?: string;
@@ -24,8 +24,10 @@ export interface AppDownload {
   words: string;
   /** The words on the button that goes to `href`. */
   button: string;
-  /** What the first run asks of a person, as the release notes say it. */
+  /** What a person should know before the first run, and all it asks of them when that is one sentence. For a system with `steps`, it ends where they begin. */
   firstRun: string;
+  /** The steps of the first run, in order; empty for a system with no more than one. */
+  steps: string[];
 }
 
 const RELEASE = 'https://github.com/kaopunnawit/knowsis/releases/latest/download';
@@ -36,6 +38,7 @@ const SOURCE: AppDownload = {
   words: 'Run the Companion from source',
   button: 'Run the Companion from source',
   firstRun: 'There is no download for this computer, only for Windows and for Macs with Apple silicon. companion/README.md says how to run the Companion from source.',
+  steps: [],
 };
 
 const BY_SYSTEM: Record<System, AppDownload> = {
@@ -44,6 +47,7 @@ const BY_SYSTEM: Record<System, AppDownload> = {
     words: 'Download it for Windows and open it',
     button: DOWNLOAD,
     firstRun: 'The first time, Windows asks before it runs: choose More info, then Run anyway.',
+    steps: [],
   },
   mac: {
     href: `${RELEASE}/KnowsisApp-mac.dmg`,
@@ -52,8 +56,14 @@ const BY_SYSTEM: Record<System, AppDownload> = {
     firstRun:
       'It needs a Mac with Apple silicon (M1 or newer) and macOS 14 Sonoma or newer; an Intel Mac has no download yet. ' +
       'On a Mac, Knowsis Studio reaches the Knowsis App from Chrome, Edge or Firefox, not from Safari yet. ' +
-      'The first time, macOS says it cannot open Knowsis App, because the download is not notarized by Apple. Close that message, ' +
-      'then choose Apple menu > System Settings, click Privacy & Security, go to Security and click Open Anyway.',
+      'The first time, macOS says it cannot open Knowsis App, because the download is not notarized by Apple. Steps to allow it:',
+    steps: [
+      'Move Knowsis App into your Applications folder, double-click it, and click Done or Cancel on the alert.',
+      'Open the Apple menu (top left of the screen) and choose System Settings.',
+      'Click Privacy & Security in the sidebar, then scroll down to Security.',
+      'Click Open Anyway next to the message about Knowsis App. The button typically stays for about an hour after you try to open the app.',
+      'Enter your Mac login password or use Touch ID, then confirm to open the app.',
+    ],
   },
   linux: SOURCE,
   other: SOURCE,

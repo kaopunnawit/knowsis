@@ -24,6 +24,8 @@ describe('a Windows visitor', () => {
     expect(app.firstRun).toContain('More info');
     expect(app.firstRun).toContain('Run anyway');
     expect(app.firstRun).not.toMatch(/macOS|Safari/);
+    // One sentence is all its first run asks, so there is no list.
+    expect(app.steps).toEqual([]);
   });
 });
 
@@ -33,16 +35,22 @@ describe('a Mac visitor', () => {
     expect(app.href).toBe(`${RELEASE}/KnowsisApp-mac.dmg`);
     expect(app.words).toBe('Download it for Mac and open it');
     expect(app.button).toBe('Download the Knowsis App');
-    expect(app.firstRun).toContain('Privacy & Security');
-    expect(app.firstRun).toContain('Open Anyway');
     expect(app.firstRun).toContain('Chrome, Edge or Firefox, not from Safari yet');
     expect(app.firstRun).toContain('Apple silicon');
+    expect(app.firstRun).toContain('not notarized by Apple');
     // companion/README.md: the speech-to-text extra does not install on an Intel Mac, so the Studio does not send one to the source.
     expect(app.firstRun).toContain('an Intel Mac has no download yet');
     expect(app.firstRun).not.toContain('from source');
-    // It is read in a dialog, beside a button: the release notes hold every step, the Studio the ones a person cannot guess.
-    expect(app.firstRun.split(/\s+/).length).toBeLessThan(90);
     expect(app.firstRun).not.toMatch(/Windows|More info/);
+  });
+
+  it('is told the first run as numbered steps that start with the move to Applications and end with the password', () => {
+    const { firstRun, steps } = appDownload(MAC_CHROME);
+    const mentions = [/Applications folder.*Done or Cancel/, /Apple menu.*System Settings/, /Privacy & Security/, /Open Anyway.*typically stays for about an hour/, /password or use Touch ID/];
+    expect(steps).toHaveLength(mentions.length);
+    mentions.forEach((mention, i) => expect(steps[i]).toMatch(mention));
+    // It is read in a dialog, beside a button.
+    expect([firstRun, ...steps].join(' ').split(/\s+/).length).toBeLessThan(160);
   });
 });
 
@@ -59,6 +67,7 @@ describe('anyone else', () => {
     expect(app.button).toBe('Run the Companion from source');
     expect(app.firstRun).toContain('no download for this computer');
     expect(app.firstRun).not.toMatch(/More info|Open Anyway/);
+    expect(app.steps).toEqual([]);
     expect(app).toEqual(appDownload(LINUX));
   });
 });

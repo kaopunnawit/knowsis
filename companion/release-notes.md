@@ -10,9 +10,15 @@ With it running, Knowsis Studio shows what the Knowsis App adds (on a Mac, in Ch
 
 ## macOS (Apple silicon: M1 or newer, with macOS 14 Sonoma or newer)
 
-1. Download `KnowsisApp-mac.dmg` below and open it. Drag **Knowsis App** onto the **Applications** folder beside it, then open Knowsis App from Applications.
-2. macOS says it cannot open Knowsis App, because the download is not notarized by Apple (notarizing needs a paid Apple Developer ID). Close that message. Then, as Apple's guide [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac) says: choose Apple menu > **System Settings**, then click **Privacy & Security** in the sidebar (you may need to scroll down). Go to **Security**, then click **Open**. Click **Open Anyway**; this button is available for about an hour after you try to open the app. Enter your login password, then click **OK**. On macOS 14 Sonoma, Apple's guide for that version says instead: in the Finder, Control-click the app icon, choose **Open** from the shortcut menu, then click **Open**.
-3. A small window says the Knowsis App is running, and Knowsis Studio opens in Chrome, Edge or Firefox (your default browser first, if it is one of them). Close the window, or choose Quit (Command-Q), to stop the Knowsis App.
+1. Download `KnowsisApp-mac.dmg` below and open it.
+2. Move **Knowsis App** into your **Applications** folder (drag it onto the shortcut beside it) and double-click it. macOS says it cannot open Knowsis App, because the download is not notarized by Apple (notarizing needs a paid Apple Developer ID). Click **Done** or **Cancel** on the alert.
+3. Open the Apple menu (top left of the screen) and choose **System Settings**.
+4. Click **Privacy & Security** in the sidebar, then scroll down to **Security**.
+5. Click **Open Anyway** next to the message about Knowsis App. The button typically stays for about an hour after you try to open the app.
+6. Enter your Mac login password or use Touch ID, then confirm to open the app.
+7. A small window says the Knowsis App is running, and Knowsis Studio opens in Chrome, Edge or Firefox (your default browser first, if it is one of them). Close the window, or choose Quit (Command-Q), to stop the Knowsis App.
+
+Apple's guide [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac) describes steps 3 to 6. On macOS 14 Sonoma, Apple's guide for that version says instead: in the Finder, Control-click the app icon, choose **Open** from the shortcut menu, then click **Open**.
 
 macOS asks only this once: it saves the Knowsis App as an exception to your security settings, and from then on it opens with a double-click.
 
