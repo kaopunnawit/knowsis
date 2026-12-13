@@ -169,6 +169,19 @@ def test_an_answer_openai_ends_as_incomplete_is_answered_as_openai_s_own_api_ans
         assert b"".join(streamed.iter_bytes()) == sse(CREATED, {"type": "response.incomplete", "response": stopped})
 
 
+def test_an_answer_whose_last_event_holds_no_output_is_put_together_from_the_items_openai_sent(c, openai):
+    # Seen on plan usage with reasoning on, 13 Dec 2026: the items arrive one by one, and the last event's output is empty.
+    thought = {"type": "reasoning", "id": "rs_1", "summary": []}
+    said = DONE["output"][0]
+    items = [{"type": "response.output_item.done", "output_index": 1, "item": said}, {"type": "response.output_item.done", "output_index": 0, "item": thought}]
+    openai.answers = [iter([sse(CREATED, *items, {"type": "response.completed", "response": {**DONE, "output": []}})])]
+    answer = c.post("/chatgpt/v1/responses", json=ASK, headers=FROM)
+    assert answer.status_code == 200 and answer.json() == {**DONE, "output": [thought, said]}
+    # An output the last event does hold is the answer as it is, whatever items came before it.
+    openai.answers = [iter([sse(CREATED, items[1], COMPLETED)])]
+    assert c.post("/chatgpt/v1/responses", json=ASK, headers=FROM).json() == DONE
+
+
 def test_a_token_openai_refuses_is_renewed_once_whatever_the_clock_says_and_the_call_is_sent_once_more(c, openai, tmp_path):
     openai.answers = [(401, {"error": {"code": "invalid_token", "message": "expired"}})]
     answer = c.post("/chatgpt/v1/responses", json=ASK, headers=FROM)

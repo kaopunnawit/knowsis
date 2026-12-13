@@ -190,7 +190,11 @@ async def _data(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
 
 async def _whole(answer: httpx.Response, token: str, until: float) -> dict:
     """The finished response, for a caller that asked for no stream. An incomplete one is an answer too, as from
-    OpenAI's API without a stream: the caller reads why it stopped (a length limit, a content filter)."""
+    OpenAI's API without a stream: the caller reads why it stopped (a length limit, a content filter).
+
+    On plan usage OpenAI may end with an empty `output`, having sent each item in an event of its own (seen with
+    reasoning on, 13 Dec 2026). The response then gets those items, in OpenAI's order."""
+    items: dict[int, object] = {}
     try:
         async for data in _data(_chunks(answer, until)):
             try:
@@ -198,8 +202,11 @@ async def _whole(answer: httpx.Response, token: str, until: float) -> dict:
             except ValueError:
                 continue
             kind = event.get("type") if isinstance(event, dict) else None
+            if kind == "response.output_item.done" and isinstance(event.get("output_index"), int) and isinstance(event.get("item"), dict):
+                items[event["output_index"]] = event["item"]
             if kind in ("response.completed", "response.incomplete") and isinstance(event.get("response"), dict):
-                return event["response"]
+                response = event["response"]
+                return response if response.get("output") or not items else {**response, "output": [items[at] for at in sorted(items)]}
             if kind in ("response.failed", "error"):
                 raise _refused(None, event.get("response") if kind != "error" else event, token, "OpenAI could not finish this answer.")
     except httpx.HTTPError:
