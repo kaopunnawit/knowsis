@@ -413,6 +413,7 @@ const turn = computed(() => (job.value ? halting(job.value.id) : { running: fals
       A lecture file, or a link that needs your sign-in, is transcribed on this computer by the {{ APP }}.
       <a :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.words }}</a>, then reload this page. {{ APP_DOWNLOAD.firstRun }}
     </p>
+    <ol v-if="local.checked && !local.version && APP_DOWNLOAD.steps.length" class="muted small first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
   </form>
   <p v-if="job?.source === 'file' && !busy" class="muted small">
     To play the recording beside the transcript, choose the file again:
