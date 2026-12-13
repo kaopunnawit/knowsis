@@ -31,7 +31,7 @@ import { gateway, roles } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { APP, DIGESTED } from '../brand.ts';
 import { download, printDocument } from '../files.ts';
-import { detectCompanion, local, splitBrowsers, transcribeFile, transcribeLink } from '../companion.ts';
+import { REACH, detectCompanion, local, splitBrowsers, transcribeFile, transcribeLink } from '../companion.ts';
 import { numbersLine } from '../numbers.ts';
 import { SAYS } from '../halt-words.ts';
 import { fileBytes, listJobs, listLectures, loadJob, opened, saveLecture, showing, unlessDeleted, updateJob } from '../jobs.ts';
@@ -408,11 +408,12 @@ const turn = computed(() => (job.value ? halting(job.value.id) : { running: fals
       <span class="muted small">The Companion {{ local.version }} runs Whisper with {{ local.capabilities?.auto ?? 'the best backend it finds' }}; the file never leaves this computer.</span>
       <button v-if="localFile" class="btn btn-primary" type="button" :disabled="!!busy" @click="startFile">Start: transcribe on this computer</button>
     </div>
-    <p v-if="local.checked && !local.version" class="muted small">
+    <p v-if="local.reach" class="muted small">A lecture file, or a link that needs your sign-in, is transcribed on this computer by the {{ APP }}. {{ REACH[local.reach] }}</p>
+    <p v-else-if="local.checked && !local.version" class="muted small">
       A lecture file, or a link that needs your sign-in, is transcribed on this computer by the {{ APP }}.
       <a :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.words }}</a>, then reload this page. {{ APP_DOWNLOAD.firstRun }}
     </p>
-    <ol v-if="local.checked && !local.version && APP_DOWNLOAD.steps.length" class="muted small first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
+    <ol v-if="local.checked && !local.version && !local.reach && APP_DOWNLOAD.steps.length" class="muted small first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
   </form>
   <p v-if="job?.source === 'file' && !busy" class="muted small">
     To play the recording beside the transcript, choose the file again:

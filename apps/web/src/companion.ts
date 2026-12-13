@@ -11,7 +11,34 @@ export interface Capabilities {
   cookieBrowsers?: string[];
 }
 
-export const local = reactive<{ checked: boolean; version?: string; capabilities?: Capabilities }>({ checked: false });
+/** What the browser says when it stands between this page and the Companion (#61): it is asking the person, or it refused. */
+type Reach = 'asking' | 'blocked';
+
+export const local = reactive<{ checked: boolean; version?: string; capabilities?: Capabilities; reach?: Reach }>({ checked: false });
+
+/** What every screen says in place of how to get the Knowsis App while the browser stands in the way. */
+export const REACH: Record<Reach, string> = {
+  asking: 'Your browser is asking whether this page may reach apps on this computer. Choose Allow so this page can reach the Knowsis App.',
+  blocked:
+    'Your browser is blocking this page from reaching the Knowsis App on this computer. To allow it in Chrome, click the icon at the left ' +
+    'of the address bar, choose Site settings, and set Apps on device (Local network access in an older Chrome) to Allow.',
+};
+
+/**
+ * Chrome asks a person before a page from the internet reaches an app on their own computer: newer versions call the
+ * permission `loopback-network`, older ones `local-network-access`, and Firefox and Safari have neither. Read once, it
+ * follows every later answer, and each answer has the Companion looked for again, so Allow finds it with no reload.
+ */
+let permission: Promise<PermissionStatus | undefined> | undefined;
+async function queryPermission() {
+  for (const name of ['loopback-network', 'local-network-access']) {
+    try {
+      const status = await navigator.permissions.query({ name: name as PermissionName });
+      status.addEventListener('change', () => void detectCompanion());
+      return status;
+    } catch {}
+  }
+}
 
 /**
  * Asks the Companion whether it is running; quietly answers Knowsis Web when nothing listens. It ends once the health
@@ -25,9 +52,16 @@ export async function detectCompanion(): Promise<void> {
     if (!health.ok) throw new Error(String(health.status));
     const body = (await health.json()) as { version: string };
     local.version = body.version;
-  } catch {
+    delete local.reach;
+  } catch (error) {
     delete local.version;
     delete local.capabilities;
+    const state = (await (permission ??= queryPermission()))?.state;
+    // Chrome holds the request while its question waits for an answer, so the check runs out of time; a refusal, a
+    // page on this computer (never asked about) and no App listening all end it at once.
+    if (state === 'denied') local.reach = 'blocked';
+    else if (state === 'prompt' && error instanceof DOMException && error.name === 'TimeoutError') local.reach = 'asking';
+    else delete local.reach;
   } finally {
     local.checked = true;
   }

@@ -47,6 +47,77 @@ it('ends once the Companion’s health and plan are read, and what it can transc
   await vi.waitFor(() => expect(local.capabilities).toMatchObject({ auto: 'faster-whisper-cpu' }));
 });
 
+describe('what the browser says about this page reaching the Knowsis App (#61)', () => {
+  const HEALTH = () => new Response(JSON.stringify({ version: '0.1.0' }));
+  // Chrome's refusal fails the request at once, as no App listening does.
+  const refused = async () => { throw new TypeError('Failed to fetch'); };
+  /** A browser whose permission to reach this computer is `state`, under the names it knows (Firefox and Safari know none). */
+  function browserSays(state: PermissionState, names = ['loopback-network', 'local-network-access']) {
+    const status = Object.assign(new EventTarget(), { state });
+    const query = async ({ name }: { name: string }) => {
+      if (!names.includes(name)) throw new TypeError(`'${name}' is not a valid value for enumeration PermissionName.`);
+      return status;
+    };
+    vi.stubGlobal('navigator', { permissions: { query } });
+    return status;
+  }
+  /** A page opened afresh, which has not yet asked the browser anything. */
+  async function open() {
+    vi.resetModules();
+    return import('./companion.ts');
+  }
+
+  it('says the browser blocks the page when it refused it, though the App may be running', async () => {
+    browserSays('denied');
+    vi.stubGlobal('fetch', refused);
+    const { detectCompanion, local } = await open();
+    await detectCompanion();
+    expect(local).toMatchObject({ checked: true, reach: 'blocked' });
+    expect(local.version).toBeUndefined();
+  });
+
+  it('reads the name an older Chrome gives the permission', async () => {
+    browserSays('denied', ['local-network-access']);
+    vi.stubGlobal('fetch', refused);
+    const { detectCompanion, local } = await open();
+    await detectCompanion();
+    expect(local.reach).toBe('blocked');
+  });
+
+  it('says the browser is asking while its question holds the check, ends the check on time, and finds the App once the person allows it', async () => {
+    const status = browserSays('prompt');
+    let allowed = false;
+    // An unanswered question holds the request until the Studio stops waiting for it.
+    vi.stubGlobal('fetch', (_: string, init: RequestInit) =>
+      allowed ? Promise.resolve(HEALTH()) : new Promise((_, fail) => init.signal!.addEventListener('abort', () => fail(init.signal!.reason))),
+    );
+    const { detectCompanion, local } = await open();
+    const started = Date.now();
+    await detectCompanion();
+    expect(Date.now() - started).toBeLessThan(2500);
+    expect(local).toMatchObject({ checked: true, reach: 'asking' });
+
+    allowed = true;
+    status.state = 'granted';
+    status.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(local.version).toBe('0.1.0'));
+    expect(local.reach).toBeUndefined();
+  });
+
+  it('says nothing of the browser where it has no such permission, allows the page, or is never asked', async () => {
+    vi.stubGlobal('fetch', refused);
+    // Firefox and Safari; then a browser that allows the page while no App runs; then a page on this computer, which
+    // the browser lets through without a question, so the permission stays unanswered.
+    for (const browser of [() => browserSays('denied', []), () => browserSays('granted'), () => browserSays('prompt')]) {
+      browser();
+      const { detectCompanion, local } = await open();
+      await detectCompanion();
+      expect(local.checked).toBe(true);
+      expect(local.reach).toBeUndefined();
+    }
+  });
+});
+
 describe('splitBrowsers', () => {
   it('puts Chrome, Firefox and Safari first, in that order, and the Companion’s other browsers after them', () => {
     expect(splitBrowsers(['brave', 'chrome', 'chromium', 'edge', 'firefox', 'opera', 'safari', 'vivaldi', 'whale'])).toEqual({
