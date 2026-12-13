@@ -141,6 +141,9 @@ test('with only the ChatGPT plan, the Knowsis App transcribes a pasted link on t
   await expect(page.getByRole('button', { name: 'Check link' })).toHaveCount(0);
   await expect(page.getByText('The Knowsis™ App fetches the link above and transcribes it on this computer')).toBeVisible();
   await expect(page.getByText('or a YouTube video, public or one you can watch while signed in.')).toBeVisible();
+  // Enter in the field asks for no check either, so it never leads to the start that needs a model to watch the link.
+  await page.getByLabel('YouTube link').press('Enter');
+  await expect(page.getByRole('button', { name: 'Start: transcribe and analyse' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Start: fetch and transcribe on this computer' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('CVS EP.1 สรีรวิทยา', { timeout: 30_000 });
   await expect(page.getByText('CVS EP.1 Physiology · 25:00 · transcribed on this computer by the Companion')).toBeVisible();
