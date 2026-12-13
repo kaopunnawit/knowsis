@@ -106,6 +106,7 @@ const doneLine = computed(() =>
         <template v-if="way.id === 'chatgpt'">
           <template v-if="local.checked && !local.version">
             <p>The Knowsis App is not running on this computer. {{ APP_DOWNLOAD.words }}, then come back to this page. {{ APP_DOWNLOAD.firstRun }}</p>
+            <ol v-if="APP_DOWNLOAD.steps.length" class="first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
             <a class="btn" :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.button }}</a>
           </template>
           <p v-if="planLine" class="meta" role="status">{{ planLine }}</p>

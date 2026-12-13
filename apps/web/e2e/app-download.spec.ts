@@ -21,6 +21,7 @@ test.describe('a Windows visitor', () => {
     await expect(row(page)).toContainText('Download it for Windows and open it, then reload this page.');
     await expect(row(page)).toContainText('choose More info, then Run anyway');
     await expect(row(page)).not.toContainText('macOS');
+    await expect(row(page).getByRole('listitem')).toHaveCount(0);
   });
 });
 
@@ -34,9 +35,18 @@ test.describe('a Mac visitor', () => {
     await expect(row(page)).toContainText('Download it for Mac and open it, then reload this page.');
     await expect(row(page)).toContainText('Apple silicon');
     await expect(row(page)).toContainText('Chrome, Edge or Firefox, not from Safari yet');
-    await expect(row(page)).toContainText('Privacy & Security');
-    await expect(row(page)).toContainText('Open Anyway');
+    await expect(row(page)).toContainText('Steps to allow it:');
+    await expect(row(page).getByRole('listitem')).toContainText([/Applications folder/, /System Settings/, /Privacy & Security/, /Open Anyway/, /Touch ID/]);
     await expect(row(page)).not.toContainText('Windows');
+  });
+
+  test('is given the steps in the question that asks how to connect an AI', async ({ page }) => {
+    await noCompanion(page);
+    await page.goto('#/connections');
+    await page.getByRole('button', { name: 'Choose how to connect' }).click();
+    const dialog = page.getByRole('dialog', { name: 'How do you want to connect an AI?' });
+    await dialog.getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
+    await expect(dialog.getByRole('listitem')).toContainText([/Applications folder/, /System Settings/, /Privacy & Security/, /Open Anyway/, /Touch ID/]);
   });
 
   test('is offered the same .dmg on the Lecture screen', async ({ page }) => {
@@ -45,6 +55,7 @@ test.describe('a Mac visitor', () => {
     await page.goto('#/lecture');
     await expect(page.getByRole('link', { name: 'Download it for Mac and open it' })).toHaveAttribute('href', `${RELEASE}/KnowsisApp-mac.dmg`);
     await expect(page.getByText('not from Safari yet')).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Open Anyway' })).toBeVisible();
   });
 });
 
@@ -57,5 +68,6 @@ test.describe('a Linux visitor', () => {
     await expect(row(page).getByRole('link', { name: 'Run the Companion from source' })).toHaveAttribute('href', 'https://github.com/kaopunnawit/knowsis/blob/main/companion/README.md');
     await expect(row(page)).toContainText('There is no download for this computer');
     await expect(row(page).getByRole('link', { name: 'Download the Knowsis App' })).toHaveCount(0);
+    await expect(row(page).getByRole('listitem')).toHaveCount(0);
   });
 });

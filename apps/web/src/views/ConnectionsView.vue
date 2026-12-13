@@ -285,6 +285,7 @@ const ask = () => (asking.value = true);
             </span>
             <span v-if="planNote" class="meta" role="status">{{ planNote }}</span>
             <span v-if="local.checked && !local.version" class="meta">{{ NO_APP }}</span>
+            <ol v-if="local.checked && !local.version && APP_DOWNLOAD.steps.length" class="meta first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
           </div>
           <span :class="planStatus.cls">{{ planStatus.text }}</span>
           <a v-if="local.checked && !local.version" class="btn" :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.button }}</a>
