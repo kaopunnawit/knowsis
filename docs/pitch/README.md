@@ -5,21 +5,22 @@ What the pitch needs besides the live Studio (issue #13): the script, the slides
 | What | Where |
 | --- | --- |
 | The 7-minute script, for the Studio as it is served today | [script.md](script.md) |
-| The slide draft, 17 slides, a 13-slide appendix and the backup slide, with the script in its speaker notes | A private page of the owner's, which downloads as PowerPoint or PDF |
+| The slide draft, 17 slides, a 14-slide appendix and the backup slide, with the script in its speaker notes | A private page of the owner's, which downloads as PowerPoint or PDF |
 | Pictures of every feature, 573 of them, one folder for each part of Knowsis | `docs/pitch/screens/`, listed in [screens.md](screens.md) |
 | The backup recording of the three demo slices, about 3 minutes, no sound | `docs/pitch/recording/`, with its timeline in [recording.md](recording.md) |
 | A real run on local models on a 16 GB Mac, with its times | [local-run.md](local-run.md), and its pictures in `docs/pitch/screens/local-real/` |
+| A real run on a ChatGPT plan, with its times | [plan-run.md](plan-run.md), and its pictures in `docs/pitch/screens/plan-real/` |
 | The eval numbers for the evidence slide | `evals/results/`, once a set has been run ([evals/README.md](../../evals/README.md)) |
 
 `screens/` and `recording/` are not in git. The pictures are about 130 MB, and the command below draws them again from the live site in about ten minutes.
 
-## Nothing here is a model's answer, except the local run
+## Nothing here is a model's answer, except the two real runs
 
-Every picture outside `screens/local-real/`, and the recording, were taken from https://knowsis.vercel.app with each model call answered by a recorded reply from the repo's own screen tests and fixtures. A run costs nothing and sends nothing: `apps/web/pitch/shots.ts` refuses any request to a model host, or to the Studio's own `/api` for models, that a capture did not answer itself, and fails the run.
+Every picture outside `screens/local-real/` and `screens/plan-real/`, and the recording, were taken from https://knowsis.vercel.app with each model call answered by a recorded reply from the repo's own screen tests and fixtures. A run costs nothing and sends nothing: `apps/web/pitch/shots.ts` refuses any request to a model host, or to the Studio's own `/api` for models, that a capture did not answer itself, and fails the run.
 
 So a time, a cost, a count of claims, a transcript, a Flag or a download size on a picture is sample data. The wrong claims on the Review pictures are planted in the sample on purpose. Do not present any of it as a measured result.
 
-`screens/local-real/` is the exception. It holds a real run of local models on one laptop on 13 Dec 2026, and [local-run.md](local-run.md) gives its times. What those pictures show is a model's unreviewed output. The capture command below does not draw them again.
+`screens/local-real/` and `screens/plan-real/` are the exceptions. They hold real runs on 13 Dec 2026, of local models on one laptop and of a ChatGPT plan, and [local-run.md](local-run.md) and [plan-run.md](plan-run.md) give their times. What those pictures show is a model's unreviewed output. The capture command below does not draw them again.
 
 ## Retake the pictures
 
