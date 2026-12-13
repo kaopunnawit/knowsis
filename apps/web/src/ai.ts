@@ -4,6 +4,7 @@ import { Connections, ModelChoice, PRESETS, PROVIDERS, type ProviderId, type Rol
 import { Role } from '@knowsis/core';
 import { computed, reactive, ref, toRaw, watch } from 'vue';
 import { z } from 'zod';
+import { local } from './companion.ts';
 import { judging } from './judge.ts';
 
 const AUTOMATIC_ID = 'automatic';
@@ -61,10 +62,14 @@ export const preset = computed<Plan>(() => {
   const named = PRESETS.find((p) => p.id === ai.choices.preset);
   if (named) return named;
   const connected = new Set(Object.keys(ai.connections).filter((p) => ai.connections[p as keyof Connections]) as ProviderId[]);
+  // The Knowsis App transcribes on this computer while it answers, after any connected model that watches a link.
+  if (local.version) connected.add('companion');
   const { roles, fallbacks } = automaticRoles(connected, { localModels: ai.choices.localModels, planModels: ai.choices.planModels });
   return { ...AUTOMATIC, roles, fallbacks };
 });
 export const roles = computed<Partial<Roles>>(() => ({ ...preset.value.roles, ...(judging.value ? {} : ai.choices.overrides) }));
+/** Whether the Knowsis App, while it answers, transcribes: a lecture link is then fetched and transcribed on this computer (#61). */
+export const appTranscribes = computed(() => roles.value.transcriber?.provider === 'companion' && !!local.version);
 /** The Roles no model fills, in Role order. Worked out from `roles`, so it cannot disagree with it. */
 export const unfilled = computed(() => Role.options.filter((role) => !roles.value[role]));
 // A handout calls the planner, writer, verifier and vision; the transcriber stops only a Lecture link.

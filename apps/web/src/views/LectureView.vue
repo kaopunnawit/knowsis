@@ -27,11 +27,12 @@ import BuildIntoPlayer from '../components/BuildIntoPlayer.vue';
 import RunProgress from '../components/RunProgress.vue';
 import HowItWorks from '../components/HowItWorks.vue';
 import RunControls from '../components/RunControls.vue';
-import { gateway, roles } from '../ai.ts';
+import { appTranscribes, gateway, roles } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { APP, DIGESTED } from '../brand.ts';
 import { download, printDocument } from '../files.ts';
 import { REACH, detectCompanion, local, splitBrowsers, transcribeFile, transcribeLink } from '../companion.ts';
+import { judge } from '../judge.ts';
 import { numbersLine } from '../numbers.ts';
 import { SAYS } from '../halt-words.ts';
 import { fileBytes, listJobs, listLectures, loadJob, opened, saveLecture, showing, unlessDeleted, updateJob } from '../jobs.ts';
@@ -93,7 +94,17 @@ const undecided = computed(() => flags.value.filter((f) => !reviewOf(f)).length)
 const description = computed(() => (job.value ? lectureDescription(job.value) : ''));
 const question = computed(() => lecture.value?.quiz[quizAt.value]);
 const t = (sec: number) => stamp(Math.floor(sec));
-const canFetch = computed(() => !!local.capabilities?.cookieBrowsers);
+/** Whether the Knowsis App's fetch is offered: it says it can fetch a link, or it is the transcriber, which a link goes to. */
+const canFetch = computed(() => !!local.capabilities?.cookieBrowsers || appTranscribes.value);
+/**
+ * What the Knowsis App does, said where it does not answer. With the transcriber Role empty, it is one of two ways to
+ * fill it; until the site has said whether this is a judge's session, no key is asked for, as on Home.
+ */
+const appWay = computed(() =>
+  roles.value.transcriber || judge.state === 'checking'
+    ? `A lecture file, or a link that needs your sign-in, is transcribed on this computer by the ${APP}.`
+    : `To transcribe a lecture, add a Google Gemini key in AI connections, or use the ${APP}, which transcribes on this computer.`,
+);
 const browserName = (name: string) => name[0]!.toUpperCase() + name.slice(1);
 
 // Set once the person types or picks anything in the form, checks a link, has the Companion fetch one here or a transcript
@@ -361,7 +372,8 @@ const turn = computed(() => (job.value ? halting(job.value.id) : { running: fals
   </header>
 
   <HowItWorks v-if="!job || starting || checked || localFile" pillar="lecture" :open="!job" />
-  <form v-if="!job || starting || checked || localFile" class="sheet pad start" @submit.prevent="check" @input="acted = true">
+  <!-- Check link serves a model that watches the link. Where the App transcribes, its own Start fetches the link, and Enter starts nothing. -->
+  <form v-if="!job || starting || checked || localFile" class="sheet pad start" @submit.prevent="appTranscribes || check()" @input="acted = true">
     <label class="field">
       <span>{{ canFetch ? 'YouTube link, or any lecture link' : 'YouTube link' }}</span>
       <input v-model="link" class="select" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…" required />
@@ -375,14 +387,15 @@ const turn = computed(() => (job.value ? halting(job.value.id) : { running: fals
       <span class="muted small">For a YouTube lecture, its key terms go to the transcriber, so English terms are spelled as the handout spells them. A lecture the Companion transcribes does not use them.</span>
     </label>
     <div class="actions">
-      <button class="btn" type="submit">Check link</button>
+      <button v-if="!appTranscribes" class="btn" type="submit">Check link</button>
       <button v-if="checked" class="btn btn-primary" type="button" @click="start">Start: transcribe and analyse</button>
       <button v-if="job" class="btn btn-quiet" type="button" @click="starting = false">Cancel</button>
     </div>
     <p v-if="checked" class="muted small">{{ checked.title }}{{ checked.channel ? ` · ${checked.channel}` : '' }}</p>
     <div v-if="canFetch" class="field local">
-      <span>Or let the Companion fetch the link above on this computer ({{ APP }})</span>
-      <span class="muted small">It reads Google Drive, MDCU E-Learning, an HLS stream, a video file link, or a YouTube video you can watch while signed in.</span>
+      <span v-if="appTranscribes">The {{ APP }} fetches the link above and transcribes it on this computer</span>
+      <span v-else>Or let the Companion fetch the link above on this computer ({{ APP }})</span>
+      <span class="muted small">It reads Google Drive, MDCU E-Learning, an HLS stream, a video file link, or a YouTube video, public or one you can watch while signed in.</span>
       <label class="field">
         <span>Sign-in to use</span>
         <select v-model="browser" class="select">
@@ -408,9 +421,9 @@ const turn = computed(() => (job.value ? halting(job.value.id) : { running: fals
       <span class="muted small">The Companion {{ local.version }} runs Whisper with {{ local.capabilities?.auto ?? 'the best backend it finds' }}; the file never leaves this computer.</span>
       <button v-if="localFile" class="btn btn-primary" type="button" :disabled="!!busy" @click="startFile">Start: transcribe on this computer</button>
     </div>
-    <p v-if="local.reach" class="muted small">A lecture file, or a link that needs your sign-in, is transcribed on this computer by the {{ APP }}. {{ REACH[local.reach] }}</p>
+    <p v-if="local.reach" class="muted small">{{ appWay }} {{ REACH[local.reach] }}</p>
     <p v-else-if="local.checked && !local.version" class="muted small">
-      A lecture file, or a link that needs your sign-in, is transcribed on this computer by the {{ APP }}.
+      {{ appWay }}
       <a :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.words }}</a>, then reload this page. {{ APP_DOWNLOAD.firstRun }}
     </p>
     <ol v-if="local.checked && !local.version && !local.reach && APP_DOWNLOAD.steps.length" class="muted small first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>

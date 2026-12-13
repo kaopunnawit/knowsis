@@ -58,3 +58,29 @@ it('names the local models the Roles use that the model server did not list, so 
   ai.choices.overrides = { verifier: { provider: 'local', model: 'not-on-the-server:1b' } };
   expect(unlisted.value).toEqual(['not-on-the-server:1b']);
 });
+
+it('gives the transcriber to the Knowsis App while it answers, where no connected model watches a link (#61)', async () => {
+  const { appTranscribes, roles } = await import('./ai.ts');
+  const { local } = await import('./companion.ts');
+  const transcriber = (connections: object, { app, preset = 'automatic' }: { app: boolean; preset?: string }) => {
+    for (const provider of Object.keys(ai.connections)) delete ai.connections[provider as keyof typeof ai.connections];
+    Object.assign(ai.connections, connections);
+    Object.assign(ai.choices, { preset, overrides: {}, localModels: [], planModels: ['gpt-6-luna'] });
+    if (app) local.version = '0.1.2';
+    else delete local.version;
+    return { choice: roles.value.transcriber, app: appTranscribes.value };
+  };
+  const PLAN = { chatgpt: { baseURL: 'http://127.0.0.1:8780/chatgpt/v1' } };
+  const WHISPER = { provider: 'companion', model: 'whisper-large-v3' };
+  // A ChatGPT plan cannot hear audio, so the App's own speech-to-text transcribes.
+  expect(transcriber(PLAN, { app: true })).toEqual({ choice: WHISPER, app: true });
+  expect(transcriber({ anthropic: { apiKey: 'sk-ant-test' } }, { app: true })).toEqual({ choice: WHISPER, app: true });
+  // No App, no transcriber.
+  expect(transcriber({ anthropic: { apiKey: 'sk-ant-test' } }, { app: false })).toEqual({ choice: undefined, app: false });
+  // A Gemini key still watches the link, App or not.
+  expect(transcriber({ google: { apiKey: 'AIza-test' } }, { app: true })).toEqual({ choice: { provider: 'google', model: 'gemini-4-hydrogen' }, app: false });
+  // A named Preset keeps its own transcriber; the Fully local Preset's is the App's, which transcribes only while it answers.
+  expect(transcriber(PLAN, { app: true, preset: 'balanced' })).toEqual({ choice: { provider: 'google', model: 'gemini-4-hydrogen' }, app: false });
+  expect(transcriber({}, { app: false, preset: 'local' })).toEqual({ choice: WHISPER, app: false });
+  expect(transcriber({}, { app: true, preset: 'local' })).toEqual({ choice: WHISPER, app: true });
+});
