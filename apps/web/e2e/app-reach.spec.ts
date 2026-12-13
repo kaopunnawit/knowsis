@@ -95,3 +95,18 @@ test.describe('a browser that allows the page', () => {
     await expect(row(page).locator('a.btn')).toHaveCount(1);
   });
 });
+
+test.describe('on a Mac', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36' });
+
+  test('a browser that blocks the page is not told the steps of the App’s first run, which are for an App that is not there', async ({ page, baseURL }) => {
+    await chromeSays(page, baseURL, 'denied');
+    await refused(page);
+    await page.goto('#/connections');
+    await expect(row(page)).toContainText(BLOCKED);
+    await expect(row(page).locator('ol.first-run')).toHaveCount(0);
+    await page.goto('#/lecture');
+    await expect(page.getByText(BLOCKED)).toBeVisible();
+    await expect(page.locator('ol.first-run')).toHaveCount(0);
+  });
+});
