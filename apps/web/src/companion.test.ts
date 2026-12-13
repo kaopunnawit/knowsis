@@ -47,6 +47,22 @@ it('ends once the Companion’s health and plan are read, and what it can transc
   await vi.waitFor(() => expect(local.capabilities).toMatchObject({ auto: 'faster-whisper-cpu' }));
 });
 
+it('a check that ends after a later one found the Companion does not undo what that one found', async () => {
+  // The first request is held, as Chrome holds one while its question is open; the Companion answers the second.
+  let end = (_: Error) => {};
+  const held = new Promise<Response>((_, reject) => (end = reject));
+  let asked = 0;
+  vi.stubGlobal('fetch', async (url: string) =>
+    url.endsWith('/health') && ++asked === 1 ? held : new Response(JSON.stringify(url.endsWith('/health') ? { version: '0.1.0' } : { gpus: [], auto: null, whisperCpp: [] })),
+  );
+  const first = detectCompanion();
+  await detectCompanion();
+  expect(local.version).toBe('0.1.0');
+  end(new DOMException('The operation timed out.', 'TimeoutError'));
+  await first;
+  expect(local.version).toBe('0.1.0');
+});
+
 describe('what the browser says about this page reaching the Knowsis App (#61)', () => {
   const HEALTH = () => new Response(JSON.stringify({ version: '0.1.0' }));
   // Chrome's refusal fails the request at once, as no App listening does.

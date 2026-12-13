@@ -86,7 +86,10 @@ test('a browser asking whether the page may reach this computer says so, not tha
   await expect(dialog(page)).not.toContainText(NOT_RUNNING);
   await expect(dialog(page).locator('a.btn')).toHaveCount(0);
   await dialog(page).getByRole('button', { name: 'Close' }).click();
+  await expect(dialog(page)).toBeHidden();
   await page.goto('#/lecture');
+  // The row is gone once the Lecture screen is drawn, so the words that follow are that screen's.
+  await expect(row(page)).toHaveCount(0);
   await expect(page.getByText(ASKING)).toBeVisible();
   await expect(page.getByText(NOT_RUNNING)).toHaveCount(0);
   await page.goto('#/connections');

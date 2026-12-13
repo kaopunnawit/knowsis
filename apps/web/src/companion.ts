@@ -40,23 +40,30 @@ async function queryPermission() {
   }
 }
 
+// Only the newest check writes what it found: a request the browser held while it asked can end, out of time, after a
+// later check has already found the Companion.
+let checks = 0;
+
 /**
  * Asks the Companion whether it is running; quietly answers Knowsis Web when nothing listens. It ends once the health
  * check and the ChatGPT plan are read. What the Companion can transcribe with follows into `local.capabilities`: the
  * Knowsis App's first answer to that can take seconds, and nothing that asks how to connect an AI waits for it (#431).
  */
 export async function detectCompanion(): Promise<void> {
+  const check = ++checks;
   const was = local.version;
   try {
     const health = await fetch(`${COMPANION}/health`, { signal: AbortSignal.timeout(1500) });
     if (!health.ok) throw new Error(String(health.status));
     const body = (await health.json()) as { version: string };
+    if (check !== checks) return;
     local.version = body.version;
     delete local.reach;
   } catch (error) {
+    const state = (await (permission ??= queryPermission()))?.state;
+    if (check !== checks) return;
     delete local.version;
     delete local.capabilities;
-    const state = (await (permission ??= queryPermission()))?.state;
     // Chrome holds the request while its question waits for an answer, so the check runs out of time; a refusal, a
     // page on this computer (never asked about) and no App listening all end it at once.
     if (state === 'denied') local.reach = 'blocked';
