@@ -1,7 +1,7 @@
-import { type GenerateRequest, PRESETS, type Preset, type Roles, recordedGateway } from '@knowsis/ai';
+import { type GenerateRequest, PRESETS, type Preset, type Roles, createGateway, describeChoice, recordedGateway } from '@knowsis/ai';
 import { type HandoutJob, type JobFile, type LectureJob, type TopicPage, decideNumbering, newHandoutJob } from '@knowsis/pipelines';
 import { describe, expect, it } from 'vitest';
-import { SetNotReady, claimTable, plantSeeded, runLectureSet, runSeededSet, writtenBy } from './run.ts';
+import { SetNotReady, claimTable, planFor, plantSeeded, runLectureSet, runSeededSet, writtenBy } from './run.ts';
 import type { LectureSet, Seeded, SeededSet } from './sets.ts';
 
 const best = PRESETS.find((p) => p.id === 'best')!;
@@ -164,5 +164,71 @@ describe('lecture set', () => {
     const result = await runLectureSet(lectureSet, again, { saved: afterOneWindow, save: async () => {}, fetch: oembed });
     expect(again.calls.map((c) => c.task)).toEqual(['lecture.transcribe', 'lecture.analyze']);
     expect(result.score.rows[0]!.found).toBeDefined();
+  });
+
+  it('a Claude key alone stops before any model is called, and names the key that transcribes', async () => {
+    const asked: string[] = [];
+    const plan = planFor(balanced, { anthropic: { apiKey: 'k' } });
+    const gateway = createGateway({ connections: { anthropic: { apiKey: 'k' } }, roles: plan.roles, fallbacks: plan.fallbacks, fetch: async (url) => (asked.push(String(url)), new Response('{}')) });
+    await expect(runLectureSet(lectureSet, gateway, { save: async () => {}, fetch: oembed })).rejects.toThrow(/transcribe a Lecture link.*Gemini key/);
+    expect(asked).toEqual([]);
+  });
+});
+
+describe('the Preset a run uses', () => {
+  const balanced = PRESETS.find((p) => p.id === 'balanced')!;
+  const local = PRESETS.find((p) => p.id === 'local')!;
+  const key = { apiKey: 'k' };
+  const providers = (roles: Partial<Roles>) => [...new Set(Object.values(roles).map((c) => c.provider))];
+
+  it('every key the Preset needs is there: the Preset asked for, as it is', () => {
+    expect(planFor(balanced, { anthropic: key, google: key })).toBe(balanced);
+  });
+
+  it('a Gemini key alone: Automatic fills every Role with Gemini, and says which key the Preset lacked and which models run', () => {
+    const plan = planFor(balanced, { google: key });
+    expect(plan.id).toBe('automatic');
+    expect(plan.name).toBe('Automatic');
+    expect(Object.keys(plan.roles).sort()).toEqual(Object.keys(balanced.roles).sort());
+    expect(providers(plan.roles)).toEqual(['google']);
+    expect(plan.instead).toMatch(/Balanced Preset needs a key for Anthropic/);
+    expect(plan.instead).toContain(`${describeChoice(plan.roles.transcriber!)} transcribes, ${describeChoice(plan.roles.writer!)} writes, ${describeChoice(plan.roles.verifier!)} checks.`);
+  });
+
+  it('a Claude key alone: Automatic fills what Claude can do, and no Role transcribes', () => {
+    const plan = planFor(balanced, { anthropic: key });
+    expect(plan.id).toBe('automatic');
+    expect(providers(plan.roles)).toEqual(['anthropic']);
+    expect(plan.roles.writer).toBeDefined();
+    expect(plan.roles.transcriber).toBeUndefined();
+    expect(plan.instead).toMatch(/Balanced Preset needs a key for Google Gemini/);
+    expect(plan.instead).not.toContain('transcribes');
+  });
+
+  it('no key at all: the Preset asked for stands, so the run names the key to add', () => {
+    expect(planFor(balanced, {})).toBe(balanced);
+  });
+
+  it('PRESET=automatic: the Roles come from the keys, with nothing to explain', () => {
+    const plan = planFor(undefined, { anthropic: key, google: key });
+    expect(plan.id).toBe('automatic');
+    expect(plan.roles.writer?.provider).toBe('anthropic');
+    expect(plan.roles.verifier?.provider).toBe('google');
+    expect(plan.instead).toBeUndefined();
+  });
+
+  it('Fully local is never swapped for a paid model', () => {
+    expect(planFor(local, { google: key })).toBe(local);
+  });
+
+  it('one family’s key cannot run the seeded set: its verifier would be the writer’s own family', async () => {
+    const plan = planFor(balanced, { google: key });
+    const made: Array<Partial<Roles>> = [];
+    await expect(runSeededSet(set(), file(), plan, (roles) => (made.push(roles), recordedGateway({})))).rejects.toThrow(/cannot stand for the cross-family check.*key for another model family/);
+    expect(made).toEqual([]);
+  });
+
+  it('PRESET=automatic with no key: the seeded set says no key fills the writer', async () => {
+    await expect(runSeededSet(set(), file(), planFor(undefined, {}), () => recordedGateway({}))).rejects.toThrow('No key in .env fills the writer.');
   });
 });

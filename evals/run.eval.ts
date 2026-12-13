@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { GatewayError, PRESETS, connectionsFromEnv, createGateway } from '@knowsis/ai';
 import { JobFile, LectureJob } from '@knowsis/pipelines';
 import { it } from 'vitest';
-import { runLectureSet, runSeededSet, writtenBy } from './run.ts';
+import { planFor, runLectureSet, runSeededSet, writtenBy } from './run.ts';
 import { lectureScorecard, seededScorecard } from './score.ts';
 import { EvalSet } from './sets.ts';
 
@@ -15,11 +15,14 @@ const json = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'));
 it('runs one eval set against one Preset and writes its scorecard', async () => {
   const name = process.env.SET;
   if (!name) throw new Error('Name a set from evals/sets: SET=cvs-ep1 PRESET=balanced pnpm --filter @knowsis/evals eval');
-  const preset = PRESETS.find((p) => p.id === (process.env.PRESET ?? 'balanced'));
-  if (!preset) throw new Error(`No Preset ${process.env.PRESET}. Pick one of: ${PRESETS.map((p) => p.id).join(', ')}.`);
+  const asked = process.env.PRESET ?? 'balanced';
+  const named = PRESETS.find((p) => p.id === asked);
+  if (!named && asked !== 'automatic') throw new Error(`No Preset ${asked}. Pick one of: ${PRESETS.map((p) => p.id).join(', ')}, automatic.`);
   const env = join(here, '..', '.env');
   if (existsSync(env)) process.loadEnvFile(env);
   const connections = connectionsFromEnv(process.env);
+  const preset = planFor(named, connections);
+  if (preset.instead) console.log(preset.instead);
   const set = EvalSet.parse(json(join(here, 'sets', `${name}.json`)));
   const date = new Date().toISOString().slice(0, 10);
 
@@ -37,13 +40,16 @@ it('runs one eval set against one Preset and writes its scorecard', async () => 
       return lectureScorecard(set, { preset: preset.name, models: result.models, date, tokens: result.tokens }, result.score);
     }
     const file = JobFile.parse(json(join(here, set.jobFile)));
-    const runs = await runSeededSet(set, file, preset, (roles) => createGateway({ connections, roles, fallbacks: preset.fallbacks }));
+    // Each row is labelled with its verifier, so the verifier has no fallback of its own to answer for it after a refusal.
+    const fallbacks = { ...preset.fallbacks };
+    delete fallbacks.verifier;
+    const runs = await runSeededSet(set, file, preset, (roles) => createGateway({ connections, roles, fallbacks }));
     return seededScorecard(set, { preset: preset.name, writtenBy: writtenBy(file.job), date }, runs);
   };
 
   const card = await run().catch((error: unknown) => {
     // The gateway's message names the Studio's AI connections screen; an eval reads its keys from .env.
-    if (error instanceof GatewayError && error.problem === 'missing-key') {
+    if (error instanceof GatewayError && (error.problem === 'missing-key' || error.problem === 'no-role')) {
       throw new Error(`${error.message} For evals, put the key in .env (bash scripts/wizard-keys.sh writes it).`);
     }
     throw error;

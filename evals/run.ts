@@ -1,4 +1,4 @@
-import { type Gateway, type Preset, type Roles, describeChoice, verifierFamily } from '@knowsis/ai';
+import { type Connections, type Gateway, PROVIDERS, type Preset, type ProviderId, type Roles, automaticRoles, describeChoice, verifierFamily } from '@knowsis/ai';
 import type { JobEvent } from '@knowsis/core';
 import {
   type HandoutJob,
@@ -24,6 +24,26 @@ const sum = (events: JobEvent[]): Tokens =>
 export function writtenBy(job: HandoutJob): string {
   const models = new Set(job.log.flatMap((e) => (e.stage === 'pages' && e.kind === 'call' && e.model ? [e.model] : [])));
   return [...models].join(', ') || 'a model the Job log does not name';
+}
+
+/** The Roles a run uses and the name its scorecard gives them. `instead` says why they are not the Preset asked for. */
+export type Plan = Pick<Preset, 'id' | 'name' | 'fallbacks'> & { roles: Partial<Roles>; instead?: string };
+
+/**
+ * The Preset asked for when .env holds every key it needs. With one of its keys missing, Automatic fills the Roles from
+ * the keys that are there, as the Studio does; `asked` undefined is PRESET=automatic. A Preset that runs on this computer
+ * is never swapped for a paid model, and with no key at all the Preset stands, so the run stops on the key to add.
+ */
+export function planFor(asked: Preset | undefined, connections: Connections): Plan {
+  const connected = new Set(Object.keys(connections) as ProviderId[]);
+  const lacks = [...new Set(Object.values(asked?.roles ?? {}).map((c) => c.provider))].filter((p) => p !== 'companion' && !connected.has(p));
+  if (asked && (!lacks.length || lacks.includes('local'))) return asked;
+  const { roles, fallbacks } = automaticRoles(connected);
+  if (asked && !roles.writer) return asked;
+  // The models are named before the run starts: they are not the ones asked for, and they may cost more.
+  const does = ([['transcriber', 'transcribes'], ['writer', 'writes'], ['verifier', 'checks']] as const).flatMap(([role, verb]) => (roles[role] ? [`${describeChoice(roles[role])} ${verb}`] : []));
+  const instead = `The ${asked?.name} Preset needs a key for ${lacks.map((p) => PROVIDERS[p]).join(' and ')}, which .env does not have. Automatic filled the Roles from the keys it has: ${does.join(', ')}.`;
+  return { id: 'automatic', name: 'Automatic', roles, fallbacks, ...(asked ? { instead } : {}) };
 }
 
 export class SetNotReady extends Error {
@@ -87,20 +107,29 @@ async function factcheck(gateway: Gateway, job: HandoutJob, images: JobFile['ima
  * The seeded-errors set: plants the errors once, then fact-checks the same handout twice, with the Preset's verifier
  * (another model family) and with the Preset's writer checking alone.
  */
-export async function runSeededSet(set: SeededSet, file: JobFile, preset: Preset, gatewayFor: (roles: Roles) => Gateway): Promise<SeededRun[]> {
+export async function runSeededSet<R extends Partial<Roles>>(
+  set: SeededSet,
+  file: JobFile,
+  preset: { name: string; roles: R },
+  gatewayFor: (roles: R) => Gateway,
+): Promise<SeededRun[]> {
+  const { writer, verifier } = preset.roles;
+  if (!writer || !verifier) throw new Error(`No key in .env fills the ${writer ? 'verifier' : 'writer'}. Put a key in .env (bash scripts/wizard-keys.sh writes it).`);
   if (verifierFamily(preset.roles) === 'same') {
-    throw new Error(`The ${preset.name} Preset's verifier comes from the writer's model family, so it cannot stand for the cross-family check. Pick another Preset.`);
+    throw new Error(
+      `The ${preset.name} Preset's verifier comes from the writer's model family, so it cannot stand for the cross-family check. Pick another Preset, or add a key for another model family to .env.`,
+    );
   }
   const planted = plantSeeded(file.job, set.seeded);
-  const conditions: Array<[string, Roles]> = [
-    ['Cross-family', preset.roles],
-    ['Single model', { ...preset.roles, verifier: preset.roles.writer }],
+  const conditions: Array<[string, typeof verifier]> = [
+    ['Cross-family', verifier],
+    ['Single model', writer],
   ];
   const runs: SeededRun[] = [];
-  for (const [condition, roles] of conditions) {
-    const checked = await factcheck(gatewayFor(roles), planted, file.images);
+  for (const [condition, checker] of conditions) {
+    const checked = await factcheck(gatewayFor({ ...preset.roles, verifier: checker }), planted, file.images);
     runs.push({
-      label: `${condition}: ${describeChoice(roles.verifier)}`,
+      label: `${condition}: ${describeChoice(checker)}`,
       tokens: sum(checked.log.slice(planted.log.length)),
       score: scoreSeeded(checked.flags, set.seeded, checked.verdicts),
     });
