@@ -103,6 +103,54 @@ test('Sign out says when OpenAI did not confirm, and offers the sign-in again', 
   await expect.poll(async () => await saved(page)).not.toHaveProperty('chatgpt');
 });
 
+const ANALYSIS = {
+  title: 'CVS EP.1 สรีรวิทยา',
+  overview: 'ติว excitability ของ cardiac muscle',
+  topics: [{ start: '00:00:00', end: '00:25:00', title: 'Intro', summary: 'แนะนำ', subtopics: [] }],
+  youtube: { intro: 'ติว CVS', chapters: [{ time: '00:00:00', title: 'Intro' }], hashtags: [] },
+  issues: [],
+  summary: [],
+  quiz: [],
+};
+const planReply = (data: unknown) => ({
+  id: 'resp_1', object: 'response', created_at: 1, status: 'completed', model: 'gpt-6-luna',
+  output: [{ type: 'message', id: 'm1', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify(data), annotations: [] }] }],
+  usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
+});
+
+test('with only the ChatGPT plan, the Knowsis App transcribes a pasted link on this computer and the plan’s model analyses its text (#61)', async ({ page }) => {
+  await companion(page, { ...IN });
+  // Routes added later answer first: the App's speech-to-text and the plan's model, each keeping what it was sent.
+  const fetched: string[] = [];
+  const asked: string[] = [];
+  await page.route('http://127.0.0.1:8780/transcribe**', (route) => {
+    if (route.request().method() === 'POST') return (fetched.push(route.request().postData() ?? ''), route.fulfill({ json: { id: 'job1' }, headers: CORS }));
+    return route.fulfill({ json: { status: 'done', progress: 1, message: 'Done', title: 'CVS EP.1 Physiology', durationSec: 1500, segments: [{ start: 0, end: 5, text: 'สวัสดีครับ วันนี้ติว CVS' }] }, headers: CORS });
+  });
+  await page.route('http://127.0.0.1:8780/chatgpt/v1/responses', (route) => (asked.push(route.request().postData() ?? ''), route.fulfill({ json: planReply(ANALYSIS), headers: CORS })));
+
+  await page.goto('#/');
+  await expect(page.locator('.hero .status')).toContainText(/Ready\s*GPT-6 Luna writes, GPT-6 Luna checks\. The Knowsis App transcribes a lecture on this computer\./);
+  await expect(page.locator('.hero .status')).not.toContainText('Gemini');
+  await page.goto('#/connections');
+  await expect(page.getByLabel('Transcriber model').locator('option:checked')).toHaveText('Whisper large-v3');
+
+  await page.goto('#/lecture');
+  await page.getByLabel('YouTube link').fill('https://youtu.be/QYNaUkXtS-E');
+  // No model here watches a link, so the screen offers no check for one, nor a start that would stop at it.
+  await expect(page.getByRole('button', { name: 'Check link' })).toHaveCount(0);
+  await expect(page.getByText('The Knowsis™ App fetches the link above and transcribes it on this computer')).toBeVisible();
+  await page.getByRole('button', { name: 'Start: fetch and transcribe on this computer' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('CVS EP.1 สรีรวิทยา', { timeout: 30_000 });
+  await expect(page.getByText('CVS EP.1 Physiology · 25:00 · transcribed on this computer by the Companion')).toBeVisible();
+  expect(fetched).toHaveLength(1);
+  expect(fetched[0]).toContain('https://youtu.be/QYNaUkXtS-E');
+  // The plan's model was sent the transcript's text, never the audio or the video.
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toContain('สวัสดีครับ วันนี้ติว CVS');
+  expect(asked[0]).not.toMatch(/input_file|input_audio/);
+});
+
 test('a sign-in the Companion did not start shows the Companion’s own sentence, and keeps waiting', async ({ page }) => {
   await companion(page, { ...OUT }, { notStarted: 'A ChatGPT sign-in is already open in the browser. Finish it there, or try again in half a minute.' });
   await page.goto('#/connections');

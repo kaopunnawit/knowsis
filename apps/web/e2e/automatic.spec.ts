@@ -7,8 +7,12 @@ const NO_FAMILY = 'The verifier checks every claim blind';
 const LOCAL = ['gpt-oss:20b', 'gemma4:12b', 'qwen3.6:27b'];
 
 type Stored = { connections?: object; ai?: object };
-/** Starts a person with these Connections and choices. Set once, so a reload keeps what the screen saved. */
+/**
+ * Starts a person with these Connections and choices, and no Knowsis App, whose Companion would fill the transcriber.
+ * Set once, so a reload keeps what the screen saved.
+ */
 async function startWith(page: Page, { connections, ai }: Stored = {}) {
+  await page.route('http://127.0.0.1:8780/**', (route) => route.abort('connectionrefused'));
   await page.addInitScript(
     ([c, a]) => {
       if (c && !localStorage.getItem('synapse.connections')) localStorage.setItem('synapse.connections', c);
@@ -49,7 +53,9 @@ test('one key: one family writes and checks, with one warning, and the screens n
   await expect(page.getByRole('region', { name: 'Roles' }).getByText(/model family/)).toHaveText('The verifier should come from a different model family than the writer');
 
   await page.goto('#/');
-  await expect(status(page)).toContainText(/Ready\s*Claude Sonnet 5\.5 writes, Claude Sonnet 5\.5 checks\. No transcriber yet: a Lecture link needs a Google Gemini key\./);
+  await expect(status(page)).toContainText(
+    /Ready\s*Claude Sonnet 5\.5 writes, Claude Sonnet 5\.5 checks\. No transcriber yet: a Lecture link needs a Google Gemini key, or the Knowsis App, which transcribes on this computer\./,
+  );
   await expect(status(page)).not.toContainText('not connected');
   await expect(sidebar(page)).toContainText('Preset · Automatic');
   await expect(sidebar(page)).toContainText('Claude Sonnet 5.5 writes');
@@ -187,6 +193,11 @@ window.onYouTubeIframeAPIReady && window.onYouTubeIframeAPIReady();`,
   const sent: string[] = [];
   await page.route('https://api.anthropic.com/**', (route) => (sent.push(route.request().url()), route.abort()));
   await page.goto('#/lecture');
+  // Before Start, the screen names both ways to transcribe, with how to get the App.
+  await expect(page.locator('form p', { hasText: 'Google Gemini key' })).toContainText(
+    'To transcribe a lecture, add a Google Gemini key in AI connections, or use the Knowsis™ App, which transcribes on this computer.',
+  );
+  await expect(page.locator('form p', { hasText: 'Google Gemini key' }).getByRole('link')).toHaveAttribute('href', /KnowsisApp\.exe$|companion\/README\.md$/);
   await page.getByLabel('YouTube link').fill('https://youtu.be/QYNaUkXtS-E');
   await page.getByRole('button', { name: 'Check link' }).click();
   await page.getByRole('button', { name: 'Start: transcribe and analyse' }).click();
