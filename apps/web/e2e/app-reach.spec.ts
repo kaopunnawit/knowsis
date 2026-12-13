@@ -79,6 +79,19 @@ test('a browser asking whether the page may reach this computer says so, not tha
   await expect(row(page)).not.toContainText(NOT_RUNNING);
   await expect(row(page).locator('a.btn')).toHaveCount(0);
 
+  // The question about how to connect, and the Lecture screen, say the same and offer no download.
+  await page.getByRole('button', { name: 'Choose how to connect' }).click();
+  await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
+  await expect(dialog(page)).toContainText(ASKING);
+  await expect(dialog(page)).not.toContainText(NOT_RUNNING);
+  await expect(dialog(page).locator('a.btn')).toHaveCount(0);
+  await dialog(page).getByRole('button', { name: 'Close' }).click();
+  await page.goto('#/lecture');
+  await expect(page.getByText(ASKING)).toBeVisible();
+  await expect(page.getByText(NOT_RUNNING)).toHaveCount(0);
+  await page.goto('#/connections');
+  await expect(row(page)).toContainText(ASKING);
+
   await app(page);
   await page.context().grantPermissions(['local-network-access']);
   await expect(row(page).getByRole('button', { name: 'Continue with ChatGPT' })).toBeEnabled();
