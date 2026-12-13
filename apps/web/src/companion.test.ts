@@ -63,6 +63,44 @@ it('a check that ends after a later one found the Companion does not undo what t
   expect(local.version).toBe('0.1.0');
 });
 
+it('a check that a later one overtook ends when that one ends, so whoever waited for it does not act on half an answer (#411)', async () => {
+  readPlan.mockClear();
+  let end = (_: Error) => {};
+  const held = new Promise<Response>((_, reject) => (end = reject));
+  // The plan is read slowly: a person signed in with ChatGPT must not be asked to connect an AI meanwhile.
+  let planRead = () => {};
+  readPlan.mockImplementationOnce(() => new Promise<boolean>((done) => (planRead = () => done(true))));
+  let asked = 0;
+  vi.stubGlobal('fetch', async (url: string) =>
+    url.endsWith('/health') && ++asked === 1 ? held : new Response(JSON.stringify(url.endsWith('/health') ? { version: '0.1.0' } : { gpus: [], auto: null, whisperCpp: [] })),
+  );
+  let firstEnded = false;
+  const first = detectCompanion().then(() => (firstEnded = true));
+  const second = detectCompanion();
+  end(new DOMException('The operation timed out.', 'TimeoutError'));
+  await vi.waitFor(() => expect(readPlan).toHaveBeenCalledTimes(1));
+  await new Promise((tick) => setTimeout(tick, 20));
+  expect(firstEnded).toBe(false);
+  planRead();
+  await Promise.all([first, second]);
+  expect(local.version).toBe('0.1.0');
+});
+
+it('a check that a later one overtook says nothing of its own, so no screen reads "not running" while the newest still waits', async () => {
+  local.checked = false;
+  const ends: Array<(why: Error) => void> = [];
+  vi.stubGlobal('fetch', () => new Promise<Response>((_, reject) => ends.push(reject)));
+  const first = detectCompanion();
+  const second = detectCompanion();
+  ends[0]!(new DOMException('The operation timed out.', 'TimeoutError'));
+  await new Promise((tick) => setTimeout(tick, 20));
+  expect(local.checked).toBe(false);
+  ends[1]!(new TypeError('Failed to fetch'));
+  await Promise.all([first, second]);
+  expect(local.checked).toBe(true);
+  expect(local.version).toBeUndefined();
+});
+
 describe('what the browser says about this page reaching the Knowsis App (#61)', () => {
   const HEALTH = () => new Response(JSON.stringify({ version: '0.1.0' }));
   // Chrome's refusal fails the request at once, as no App listening does.
