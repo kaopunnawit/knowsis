@@ -41,6 +41,8 @@ export const HandoutJob = z.object({
   subject: z.string().optional(),
   /** The id of the block of lectures queued together; none for a Job made on its own and for any Job saved before batches. */
   batch: z.string().min(1).optional(),
+  /** The id of the Job whose stored files hold this Job's past-paper pages: the first Job of its block, which read them for all. None when the Job holds its own, as a Job made on its own and any Job saved before this do. */
+  papersAt: z.string().min(1).optional(),
   /** The Specialty profile this Job was made with, kept whole so the Job renders the same wherever it is opened. Older Jobs are MDCU medicine. */
   profile: SpecialtyProfile.default(MDCU_MEDICINE),
   source: LectureSource,

@@ -2,7 +2,7 @@ import { CaseJob, DeckJob, HandoutJob, LectureJob, SpotJob, Workspace } from '@k
 import { createStore, del, delMany, get, getMany, keys, promisifyRequest, set, setMany } from 'idb-keyval';
 import { type Ref, onScopeDispose, ref, watchEffect } from 'vue';
 import { AnyJob, MAX_BYTES, TOO_BIG, fileKeys, fileType, packJob, unpackJob } from './job-zip.ts';
-import { tryLock } from './runs.ts';
+import { inTurn, tryLock } from './runs.ts';
 
 // Jobs, lecture PDFs and page images live in this browser's IndexedDB, never on a server.
 const jobs = createStore('synapse-jobs', 'jobs');
@@ -187,17 +187,20 @@ export type Undo = () => Promise<'restored' | 'present' | 'locked'>;
 export async function deleteJob(job: AnyJob): Promise<Undo | 'running' | 'gone'> {
   const store = stores[job.kind];
   const lock = `knowsis-job-${job.id}`;
-  const attempt = await tryLock(lock, async () => {
+  // One delete at a time, in this browser: two that overlapped would each find the other's Job still saved and keep the papers they share.
+  const attempt = await inTurn('knowsis-delete', () => tryLock(lock, async () => {
     const record = await get(job.id, store);
-    // The caller's copy may be older than the stored Job, so the files to remove are the ones either of them names.
+    // The caller's copy may be older than the stored Job, so the files to remove are the ones either of them names,
+    // except those another Job names: a block's past papers go with the last Job of the block.
     const now = AnyJob.safeParse(record);
-    const names = [...new Set([...fileKeys(job), ...(now.success ? fileKeys(now.data) : [])])];
+    const others = new Set((await listAllJobs()).filter((other) => other.id !== job.id).flatMap(fileKeys));
+    const names = [...new Set([...fileKeys(job), ...(now.success ? fileKeys(now.data) : [])])].filter((name) => !others.has(name));
     const kept = { job: record, names, files: await getMany(names, files) };
     await del(job.id, store);
     await delMany(names, files);
     stored.value++;
     return kept;
-  });
+  }));
   if (attempt.locked) return 'running';
   const kept = attempt.value;
   if (kept.job === undefined) return 'gone';
@@ -219,14 +222,16 @@ export async function deleteJob(job: AnyJob): Promise<Undo | 'running' | 'gone'>
   };
 }
 
-/** The Job and its stored files as one ZIP. */
+/** The Job and its stored files as one ZIP. A Job that uses the past papers of its block's first Job takes them in as its own. */
 export async function exportJob(job: AnyJob): Promise<Blob> {
+  const own = job.kind === 'handout' && job.papersAt ? { ...job, papersAt: undefined } : job;
+  const owned = fileKeys(own);
   const bytes = new Map<string, Uint8Array>();
-  for (const key of fileKeys(job)) {
+  for (const [i, key] of fileKeys(job).entries()) {
     const file = await storedBytes(key);
-    if (file) bytes.set(key, file);
+    if (file) bytes.set(owned[i]!, file);
   }
-  return new Blob([packJob(job, bytes)], { type: 'application/zip' });
+  return new Blob([packJob(own, bytes)], { type: 'application/zip' });
 }
 
 /**

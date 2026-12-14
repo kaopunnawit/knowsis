@@ -2,7 +2,7 @@ import type { Flag, Review } from '@knowsis/core';
 import { HandoutJob, fileLectureJob, newCaseJob, newDeckJob, newHandoutJob, newSpotJob } from '@knowsis/pipelines';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { type AnyJob, fileKeys, packJob, unpackJob, zipName } from './job-zip.ts';
+import { type AnyJob, fileKeys, packJob, pictures, unpackJob, zipName } from './job-zip.ts';
 
 const at = '2026-12-05T10:00:00.000Z';
 const pages = (n: number) => Array.from({ length: n }, (_, i) => ({ page: i + 1, text: `slide ${i + 1}`, landscape: true }));
@@ -294,5 +294,31 @@ describe('the ZIP file name', () => {
     expect(zipName(lecture())).toBe('cvs-ep-1.knowsis.zip');
     expect(zipName(caseJob())).toBe('cvs-i-case-4-acute-limb-ischemia.knowsis.zip');
     expect(zipName(spotJob())).toBe('ns-i-mock-spot-82.knowsis.zip');
+  });
+});
+
+describe("a block's past papers, stored once under the first Job that read them", () => {
+  const spotKey = { id: 'p9', name: 'AC79 spot test key.pdf', path: '', year: 'AC79', kind: 'key' as const, pages: [{ page: 4, text: '' }], stations: [{ page: 4, items: [{ number: '1', stem: 'Identify A', options: ['X', 'Y'], answer: 'A' }] }] };
+  const later = (): HandoutJob => ({
+    ...newHandoutJob('h-2', { id: 'h-2', name: 'anemia.pdf', pageCount: 2, pages: pages(2) }, { papers: [...papers, spotKey], papersAt: 'h-1', now: new Date(at) }),
+  });
+
+  it('names the lecture pages by the Job and the paper pages by the Job that holds them', () => {
+    expect(fileKeys(later())).toEqual([
+      'pdf:h-2', 'full:h-2:1', 'view:h-2:1', 'full:h-2:2', 'view:h-2:2',
+      'paper:h-1:p1:1', 'paper:h-1:p1:2', 'paper:h-1:p2:1', 'paper:h-1:p9:4', 'spot:h-1:p9:4',
+    ]);
+    expect(pictures(later()).map(([, key]) => key).slice(-1)).toEqual(['spot:h-1:p9:4']);
+    // A Job that holds its own, as every Job did before, is named as it was.
+    expect(fileKeys(handout()).slice(-1)).toEqual(['paper:h-1:p2:1']);
+  });
+
+  it('imports a ZIP that names another Job as the holder as a Job that holds its own papers', () => {
+    const own = { ...later(), papersAt: undefined };
+    const zip = zipSync({ 'job.json': strToU8(JSON.stringify({ format: 'synapse-job', version: 1, job: later() })), ...Object.fromEntries([...stored(own)].map(([key, bytes]) => [`files/${key.replaceAll(':', '/')}`, bytes])) }, { level: 0 });
+    const back = unpackJob(zip);
+    expect((back.job as HandoutJob).papersAt).toBeUndefined();
+    expect([...back.files.keys()]).toEqual(fileKeys(own));
+    expect([...back.files.keys()].some((key) => key.includes(':h-1:'))).toBe(false);
   });
 });

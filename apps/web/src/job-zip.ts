@@ -52,7 +52,8 @@ const NOT_KNOWSIS = 'This file is not a ZIP that Knowsis exported. Choose a file
 
 /**
  * The keys of every stored file a Job refers to, as the screens write them when a Job starts: the lecture PDF and the
- * 1600 px and 1024 px image of each page, then each past-paper page and spot station. A lecture Job refers to none, and a
+ * 1600 px and 1024 px image of each page, then each past-paper page and spot station, which a block's first Job holds for
+ * the whole block. A lecture Job refers to none, and a
  * spot-test Job keeps no PDF: it reads a handout only as page images, then its stations' pictures.
  */
 export function fileKeys(job: AnyJob): string[] {
@@ -60,11 +61,13 @@ export function fileKeys(job: AnyJob): string[] {
   const sources =
     job.kind === 'handout' ? [{ at: job.id, source: job.source }] : job.sources.map((source) => ({ at: `${job.id}:${source.id}`, source }));
   const papers = job.kind === 'case' || job.kind === 'spot' ? [] : job.papers;
+  // The first Job of a block holds the papers of every Job of it.
+  const heldBy = job.kind === 'handout' ? (job.papersAt ?? job.id) : job.id;
   return [
     ...sources.flatMap(({ at, source }) => [...(job.kind === 'spot' ? [] : [`pdf:${at}`]), ...source.pages.flatMap((p) => [`full:${at}:${p.page}`, `view:${at}:${p.page}`])]),
     ...papers.flatMap((file) => [
-      ...file.pages.map((p) => `paper:${job.id}:${file.id}:${p.page}`),
-      ...(file.stations ?? []).map((s) => `spot:${job.id}:${file.id}:${s.page}`),
+      ...file.pages.map((p) => `paper:${heldBy}:${file.id}:${p.page}`),
+      ...(file.stations ?? []).map((s) => `spot:${heldBy}:${file.id}:${s.page}`),
     ]),
     ...(job.kind === 'spot' ? job.stations.map((s) => `photo:${job.id}:${s.page}`) : []),
   ];
@@ -73,7 +76,7 @@ export function fileKeys(job: AnyJob): string[] {
 /** Every picture a handout can show, and the stored file that holds it: its lecture pages, then its spot stations. */
 export const pictures = (job: HandoutJob): Array<[name: number | string, key: string]> => [
   ...job.source.pages.map(({ page }): [number, string] => [page, `full:${job.id}:${page}`]),
-  ...job.papers.flatMap((file) => (file.stations ?? []).map(({ page }): [string, string] => [stationId(file.id, page), `spot:${job.id}:${file.id}:${page}`])),
+  ...job.papers.flatMap((file) => (file.stations ?? []).map(({ page }): [string, string] => [stationId(file.id, page), `spot:${job.papersAt ?? job.id}:${file.id}:${page}`])),
 ];
 
 /** The type a stored file gets back on import. A past-paper photo keeps its bytes but is labelled JPEG, which nothing reads. */
@@ -166,7 +169,8 @@ export function unpackJob(zip: Uint8Array): { job: AnyJob; files: Map<string, By
     const where = lacks ?? (parsed.error?.issues[0]?.path.join('.') || 'the Job');
     throw new Error(`This ZIP's job.json is damaged or is not a handout, deck, lecture, case or spot test (see ${where}). Nothing was imported.`);
   }
-  const job = parsed.data;
+  // A ZIP holds its own papers, so it cannot name another Job's files.
+  const job = parsed.data.kind === 'handout' && parsed.data.papersAt ? { ...parsed.data, papersAt: undefined } : parsed.data;
   const keys = fileKeys(job);
   const names = new Set(keys.map(entryName));
   const found = extract(zip, (name) => names.has(name), MAX_BYTES);

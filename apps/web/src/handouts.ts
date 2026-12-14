@@ -12,7 +12,7 @@ import { measureHandout } from './measure.ts';
 import { notifyBlockEnded, notifyRunEnded } from './notify.ts';
 import { readPaperFiles } from './papers.ts';
 import { renderPdf } from './pdf.ts';
-import { type Halt, haltRun, readDone, tryLock, unstopped } from './runs.ts';
+import { type Halt, haltRun, holdLock, readDone, tryLock, unstopped } from './runs.ts';
 import { type Sample, loadSample } from './samples.ts';
 import { JOB_ROOM, claimRoom, ensureRoom } from './storage.ts';
 import { stoppedByYou } from './status.ts';
@@ -46,7 +46,7 @@ type HandoutOptions = { subject?: string; profile: SpecialtyProfile; papers: Fil
 async function startHandout(
   id: string,
   file: File,
-  options: HandoutOptions & { batch?: string },
+  options: HandoutOptions & { batch?: string; heldBy?: HandoutJob },
   progress: Progress,
   run: Run,
 ): Promise<HandoutJob> {
@@ -59,9 +59,9 @@ async function startHandout(
       await putFile(`full:${id}:${p.info.page}`, p.full);
       await putFile(`view:${id}:${p.info.page}`, p.view);
     }
-    const papers = await readPaperFiles(id, options.papers, progress, options.profile.exam, run.halt?.signal);
+    const papers = options.heldBy?.papers ?? (await readPaperFiles(id, options.papers, progress, options.profile.exam, run.halt?.signal));
     const source: LectureSource = { id, name: file.name, pageCount: pages.length, pages: pages.map((p) => p.info) };
-    const job = newHandoutJob(id, source, { ...(options.subject ? { subject: options.subject } : {}), profile: options.profile, papers, ...(options.batch ? { batch: options.batch } : {}) });
+    const job = newHandoutJob(id, source, { ...(options.subject ? { subject: options.subject } : {}), profile: options.profile, papers, ...(options.batch ? { batch: options.batch } : {}), ...(options.heldBy ? { papersAt: options.heldBy.id } : {}) });
     readDone(run);
     await saveJob(job);
     return job;
@@ -107,7 +107,7 @@ async function runStages(job: HandoutJob, ui: { progress: Progress; show: (job: 
     pdf: () => fileBytes(`pdf:${id}`),
     image: (page, size = 'view') => fileBytes(`${size}:${id}:${page}`),
     dramas: DRAMAS,
-    paperImage: (fileId, page) => fileBytes(`paper:${id}:${fileId}:${page}`),
+    paperImage: (fileId, page) => fileBytes(`paper:${job.papersAt ?? id}:${fileId}:${page}`),
     measure: (html) => measureHandout(html),
     imageUrl: (name) => urls.get(name),
     progress: ui.progress,
@@ -158,29 +158,42 @@ export const unread = ref<string[]>([]);
  * already saved stay, whole, and `stopped` says so. PDFs that will not fit are not read at all: this throws.
  */
 export async function queueHandouts(files: File[], options: HandoutOptions): Promise<{ batch: string; stopped: boolean }> {
-  await claimRoom(bytesOf(files) + files.length * bytesOf(options.papers));
+  await claimRoom(bytesOf(files) + bytesOf(options.papers));
   const batch = `b-${Date.now().toString(36)}`;
   unread.value = [];
   let stopped = false;
-  for (const [i, file] of files.entries()) {
-    const [id, run] = newRun(`${i + 1} of ${files.length}`);
-    try {
-      await startHandout(id, file, { ...options, batch }, (text, fraction) => Object.assign(run, { step: `${i + 1} of ${files.length}: ${text}`, fraction }), run);
-    } catch (e) {
-      if (run.halt?.signal.aborted) {
-        stopped = true;
-        break;
+  // The first Job read stores the papers, and the Jobs after it use that copy. It is in use, so the Library will not delete it,
+  // until the block is read: a Job saved with `papersAt` must not find the Job it names gone.
+  let heldBy: HandoutJob | undefined;
+  let keep: (() => void) | undefined;
+  try {
+    for (const [i, file] of files.entries()) {
+      const [id, run] = newRun(`${i + 1} of ${files.length}`);
+      // Until a Job holds the papers, each is in use from before it is saved.
+      let release = heldBy ? undefined : await holdLock(`knowsis-job-${id}`);
+      try {
+        const job = await startHandout(id, file, { ...options, batch, ...(heldBy ? { heldBy } : {}) }, (text, fraction) => Object.assign(run, { step: `${i + 1} of ${files.length}: ${text}`, fraction }), run);
+        // This Job holds the papers: its lock is kept to the end of the block.
+        if (!heldBy && job.papers.length) [heldBy, keep, release] = [job, release, undefined];
+      } catch (e) {
+        if (run.halt?.signal.aborted) {
+          stopped = true;
+          break;
+        }
+        unread.value = [...unread.value, `${file.name} (${errorText(e, 'Reading the PDF')})`];
+        if (isOutOfSpace(e)) {
+          // Each PDF after this one would be drawn for nothing.
+          unread.value = [...unread.value, ...files.slice(i + 1).map((f) => `${f.name} (not read)`)];
+          break;
+        }
+      } finally {
+        // Queued, not running: the batch's runner starts its turn.
+        delete live[id];
+        release?.();
       }
-      unread.value = [...unread.value, `${file.name} (${errorText(e, 'Reading the PDF')})`];
-      if (isOutOfSpace(e)) {
-        // Each PDF after this one would be drawn for nothing.
-        unread.value = [...unread.value, ...files.slice(i + 1).map((f) => `${f.name} (not read)`)];
-        break;
-      }
-    } finally {
-      // Queued, not running: the batch's runner starts its turn.
-      delete live[id];
     }
+  } finally {
+    keep?.();
   }
   return { batch, stopped };
 }
