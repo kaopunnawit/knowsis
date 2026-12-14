@@ -18,6 +18,7 @@ import { SAYS } from '../halt-words.ts';
 import { FACTCHECK_TEXT, STAGE_TEXT, current, inHand, live, lockedNotice, makeHandout, pageUrls, queueHandouts, runBatch, runJob, turns, unread } from '../handouts.ts';
 import { runShare } from '../status.ts';
 import { listJobs, loadJob, opened, showing } from '../jobs.ts';
+import { JUDGE_ROUTE, judging } from '../judge.ts';
 import { numbersLine } from '../numbers.ts';
 import { pickedPapers } from '../papers.ts';
 import { profile } from '../profiles.ts';
@@ -280,7 +281,9 @@ const numberingLine = computed(() => {
       <h2 id="start-h">Start from a lecture PDF</h2>
       <p class="muted">
         Knowsis draws each page in this browser, reads the printed slide numbers, and plans one topic per handout page in
-        the lecturer’s order. The PDF and its pages stay on this device; only the models in your Preset see them.
+        the lecturer’s order.
+        <template v-if="judging">In judge mode the PDF and its pages {{ JUDGE_ROUTE }}.</template>
+        <template v-else>The PDF and its pages stay on this device; only the models in your Preset see them.</template>
       </p>
       <label class="field">
         <span>Lecture PDF</span>
