@@ -2,10 +2,9 @@ import { DO_ABOUT_BLOCK_SPACE, DO_ABOUT_SPACE } from './errors.ts';
 import { countPages } from './pdf.ts';
 
 /**
- * Bytes this browser stores for a page of a lecture PDF: a 1600 px and a 1024 px JPEG of it. An estimate, from decks drawn
- * here: slides of text, figures and photos, 16:9 and 4:3, stored 0.14 to 0.29 MB a page whatever their PDF weighed. A dense
- * A4 text page stores about 1.3 MB, so a block of those runs out of space after the check let it through, and a Job that
- * does says so (`isOutOfSpace`) and drops what it stored.
+ * Bytes this browser stores for a page of a lecture PDF: its 1600 px and 1024 px JPEGs. An estimate, from 16:9 and 4:3 decks of
+ * text, charts and photos drawn here, which stored 0.14 to 0.29 MB a page whatever their PDF weighed. Dense A4 text stores about
+ * 1.3 MB a page, so a block of that outruns the check, and a Job that runs out of space says so (`isOutOfSpace`).
  */
 const STORED_PER_PAGE = 300 * 1024;
 

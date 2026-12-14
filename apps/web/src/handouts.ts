@@ -79,6 +79,7 @@ export async function makeHandout(lecture: File | Sample, options: HandoutOption
   const [id, run] = newRun(lecture instanceof File ? `Reading ${lecture.name}` : `Loading the ${lecture.label} sample…`);
   try {
     const file = lecture instanceof File ? lecture : await loadSample(lecture);
+    run.step = `Reading ${file.name}`;
     await claimRoom([file], options.papers);
     run.job = await startHandout(id, file, options, (text, fraction) => Object.assign(run, { step: text, fraction }), run);
     // The pages read are not the Job's first Stage.
