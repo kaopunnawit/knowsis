@@ -1,8 +1,8 @@
 """A stand-in for the repository's releases page on GitHub, for the tests and for the workflow's checks of the built
-Knowsis App. /latest redirects to /tag/<tag>, as GitHub does. /latest/download/<name> sends the file of that name from
-`files` (with its length), or answers 200 with nothing when there is none; any other path answers 200. With `short`,
-a file is sent half-way after its whole length, as a download that breaks does. Each path asked for is kept in
-`asked`.
+Knowsis App. /latest redirects to /tag/<tag>, as GitHub does. /download/<tag>/<name> sends the file of that name from
+`files` (with its length), or answers 200 with nothing when there is none (also for any other tag); any other path
+answers 200. With `short`, a file is sent half-way after its whole length, as a download that breaks does. Each path
+asked for is kept in `asked`.
 
 As a script it serves until it is stopped, and logs each request:
 python tests/releases_stand_in.py <port> <tag> [<folder of the files to serve> [short]]
@@ -13,12 +13,12 @@ import sys
 import threading
 from pathlib import Path
 
-DOWNLOAD = "/latest/download/"
-
 
 def serve(
     tag: str, port: int = 0, files: dict[str, bytes] | None = None, short: bool = False
 ) -> http.server.ThreadingHTTPServer:
+    download = f"/download/{tag}/"
+
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             server.asked.append(self.path)
@@ -28,7 +28,7 @@ def serve(
                 self.send_header("Location", f"/tag/{tag}")
             else:
                 self.send_response(200)
-                body = (files or {}).get(self.path.removeprefix(DOWNLOAD), b"") if self.path.startswith(DOWNLOAD) else b""
+                body = (files or {}).get(self.path.removeprefix(download), b"") if self.path.startswith(download) else b""
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body[: len(body) // 2] if short else body)
