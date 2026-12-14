@@ -4,7 +4,7 @@ import { type HandoutJob, type LectureSource, PLAN_WAIT, type Stage, approvePlan
 import { reactive, ref } from 'vue';
 import { gateway } from './ai.ts';
 import { DRAMAS } from './dramas.ts';
-import { errorText } from './errors.ts';
+import { errorText, isOutOfSpace } from './errors.ts';
 import { current, live } from './handout-live.ts';
 import { pictures } from './job-zip.ts';
 import { discardFiles, fileBytes, fileUrl, listJobs, loadJob, putFile, saveJob, updateJob } from './jobs.ts';
@@ -14,6 +14,7 @@ import { readPaperFiles } from './papers.ts';
 import { renderPdf } from './pdf.ts';
 import { type Halt, haltRun, readDone, tryLock, unstopped } from './runs.ts';
 import { type Sample, loadSample } from './samples.ts';
+import { JOB_ROOM, claimRoom, ensureRoom } from './storage.ts';
 import { stoppedByYou } from './status.ts';
 
 /** The Fact-check Stage's line, by what Knowsis knows of the verifier's family, as Connections shows it. */
@@ -38,7 +39,10 @@ export type Progress = (text: string, fraction?: number) => void;
 
 type HandoutOptions = { subject?: string; profile: SpecialtyProfile; papers: File[] };
 
-/** Stores the lecture's and the papers' page images in this browser and saves the new Job, unless `run` is halted first: then no Job is saved. */
+/**
+ * Stores the lecture's and the papers' page images in this browser and saves the new Job, unless `run` is halted first: then no Job
+ * is saved. A read that ends in no saved Job, stopped or failed, keeps none of the files it stored.
+ */
 async function startHandout(
   id: string,
   file: File,
@@ -46,21 +50,28 @@ async function startHandout(
   progress: Progress,
   run: Run,
 ): Promise<HandoutJob> {
-  progress(`Reading ${file.name}`);
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const pages = await renderPdf(bytes, (done, total) => progress(`Rendering page ${done} of ${total}`, done / total), run.halt?.signal);
-  await putFile(`pdf:${id}`, bytes);
-  for (const p of pages) {
-    await putFile(`full:${id}:${p.info.page}`, p.full);
-    await putFile(`view:${id}:${p.info.page}`, p.view);
+  try {
+    progress(`Reading ${file.name}`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const pages = await renderPdf(bytes, (done, total) => progress(`Rendering page ${done} of ${total}`, done / total), run.halt?.signal);
+    await putFile(`pdf:${id}`, bytes);
+    for (const p of pages) {
+      await putFile(`full:${id}:${p.info.page}`, p.full);
+      await putFile(`view:${id}:${p.info.page}`, p.view);
+    }
+    const papers = await readPaperFiles(id, options.papers, progress, options.profile.exam, run.halt?.signal);
+    const source: LectureSource = { id, name: file.name, pageCount: pages.length, pages: pages.map((p) => p.info) };
+    const job = newHandoutJob(id, source, { ...(options.subject ? { subject: options.subject } : {}), profile: options.profile, papers, ...(options.batch ? { batch: options.batch } : {}) });
+    readDone(run);
+    await saveJob(job);
+    return job;
+  } catch (e) {
+    await discardFiles(id).catch(() => undefined);
+    throw e;
   }
-  const papers = await readPaperFiles(id, options.papers, progress, options.profile.exam, run.halt?.signal);
-  const source: LectureSource = { id, name: file.name, pageCount: pages.length, pages: pages.map((p) => p.info) };
-  const job = newHandoutJob(id, source, { ...(options.subject ? { subject: options.subject } : {}), profile: options.profile, papers, ...(options.batch ? { batch: options.batch } : {}) });
-  readDone(run);
-  await saveJob(job);
-  return job;
 }
+
+const bytesOf = (files: File[]) => files.reduce((sum, f) => sum + f.size, 0);
 
 /**
  * Reads a lecture or a sample into a new Job and runs the Job's first turn, as one run in `live` from the first step on.
@@ -70,17 +81,15 @@ export async function makeHandout(lecture: File | Sample, options: HandoutOption
   const [id, run] = newRun(lecture instanceof File ? `Reading ${lecture.name}` : `Loading the ${lecture.label} sample…`);
   try {
     const file = lecture instanceof File ? lecture : await loadSample(lecture);
+    await claimRoom(file.size + bytesOf(options.papers));
     run.job = await startHandout(id, file, options, (text, fraction) => Object.assign(run, { step: text, fraction }), run);
     // The pages read are not the Job's first Stage.
     run.fraction = undefined;
     show(run.job);
     return await runJob(id, { show });
   } catch (e) {
-    // A read the person stopped is no failure: it made no Job, and its files go.
-    if (run.halt?.signal.aborted) {
-      await discardFiles(id);
-      return { status: 'unread', job: undefined };
-    }
+    // A read the person stopped is no failure: it made no Job, and its files are gone.
+    if (run.halt?.signal.aborted) return { status: 'unread', job: undefined };
     // The turn keeps why on the run it took over; a read that fails, or a turn that never starts, ends this one with why.
     if (live[id] === run) run.error = errorText(e, 'Starting the handout');
     throw e;
@@ -145,9 +154,11 @@ export const unread = ref<string[]>([]);
 
 /**
  * One Job per PDF, all with one batch id, each saved as it is read. A PDF that cannot be read is listed in `unread`, and the others go
- * on. A Stop ends the PDF in hand and reads no other: the Jobs already saved stay, whole, and `stopped` says so.
+ * on, unless the browser is out of space: then no other PDF is read either. A Stop ends the PDF in hand and reads no other: the Jobs
+ * already saved stay, whole, and `stopped` says so. PDFs that will not fit are not read at all: this throws.
  */
 export async function queueHandouts(files: File[], options: HandoutOptions): Promise<{ batch: string; stopped: boolean }> {
+  await claimRoom(bytesOf(files) + files.length * bytesOf(options.papers));
   const batch = `b-${Date.now().toString(36)}`;
   unread.value = [];
   let stopped = false;
@@ -157,11 +168,15 @@ export async function queueHandouts(files: File[], options: HandoutOptions): Pro
       await startHandout(id, file, { ...options, batch }, (text, fraction) => Object.assign(run, { step: `${i + 1} of ${files.length}: ${text}`, fraction }), run);
     } catch (e) {
       if (run.halt?.signal.aborted) {
-        await discardFiles(id);
         stopped = true;
         break;
       }
-      unread.value = [...unread.value, `${file.name} (${e instanceof Error ? e.message : String(e)})`];
+      unread.value = [...unread.value, `${file.name} (${errorText(e, 'Reading the PDF')})`];
+      if (isOutOfSpace(e)) {
+        // Each PDF after this one would be drawn for nothing.
+        unread.value = [...unread.value, ...files.slice(i + 1).map((f) => `${f.name} (not read)`)];
+        break;
+      }
     } finally {
       // Queued, not running: the batch's runner starts its turn.
       delete live[id];
@@ -197,6 +212,7 @@ export async function runJob(
     const entry = live[id]!;
     options.show?.(fresh);
     try {
+      await ensureRoom(JOB_ROOM, 'to save this handout’s work', 'no model was asked');
       if (fresh.stopped) await updateJob((entry.job = fresh = unstopped(fresh)));
       const done = await runStages(
         fresh,

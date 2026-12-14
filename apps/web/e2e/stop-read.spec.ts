@@ -1,5 +1,5 @@
 import { type Browser, type Page, expect } from '@playwright/test';
-import { connect, longDeckPdf, openMenu, silenceModels, spotKeyPdf, test } from './fixtures.ts';
+import { connect, longDeckPdf, openMenu, silenceModels, spotKeyPdf, storedFiles, test } from './fixtures.ts';
 
 test.setTimeout(120_000);
 
@@ -16,25 +16,6 @@ async function smallPdf(browser: Browser): Promise<Buffer> {
   await page.close();
   return bytes;
 }
-
-/**
- * How many files this browser holds for Jobs: pages, PDFs and papers. Before the Studio has stored any, there is no
- * database to count, and opening one would make it with no store: the Studio would then fail to store its first page.
- */
-const storedFiles = (page: Page) =>
-  page.evaluate(async () => {
-    if (!(await indexedDB.databases()).some((db) => db.name === 'synapse-files')) return 0;
-    return new Promise<number>((done) => {
-      const open = indexedDB.open('synapse-files');
-      open.onerror = () => done(0);
-      open.onsuccess = () => {
-        const db = open.result;
-        if (!db.objectStoreNames.contains('files')) return done(0);
-        const count = db.transaction('files').objectStore('files').count();
-        count.onsuccess = () => (db.close(), done(count.result));
-      };
-    });
-  });
 
 /** Every Job of every kind the Library lists. */
 async function noJobs(page: Page) {

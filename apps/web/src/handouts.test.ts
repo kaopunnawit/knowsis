@@ -9,6 +9,8 @@ const asked: string[] = [];
 const gates = new Map<string, Promise<void>>();
 const runCalls: Array<{ id: string; done: HandoutJob['done']; until?: string | undefined }> = [];
 const discarded: string[] = [];
+/** Runs as a file is stored, so a test can make storing fail. */
+let putImpl: ((key: string) => void) | undefined;
 /** Runs as a new Job is saved, before it is stored: the moment a late Stop lands. */
 let onSave: (() => void) | undefined;
 let renderImpl: (bytes: Uint8Array, onPage: (done: number, total: number) => void, signal?: AbortSignal) => Promise<unknown[]> = async () => [];
@@ -28,7 +30,7 @@ vi.mock('./jobs.ts', () => ({
   listJobs: async () => [...store.values()].map((j) => JSON.parse(JSON.stringify(j)) as HandoutJob),
   fileBytes: async () => new Uint8Array(),
   fileUrl: async () => undefined,
-  putFile: async () => undefined,
+  putFile: async (key: string) => putImpl?.(key),
   discardFiles: async (id: string) => void discarded.push(id),
 }));
 
@@ -50,6 +52,7 @@ vi.mock('@knowsis/pipelines', async (actual) => {
 
 const { approveJobPlan, batchHalting, haltBatch, live, makeHandout, queueHandouts, runBatch, runJob, unread } = await import('./handouts.ts');
 const { haltRun } = await import('./runs.ts');
+const { OUT_OF_SPACE } = await import('./errors.ts');
 
 const makeJob = (id: string, overrides: Partial<HandoutJob> = {}): HandoutJob => ({
   ...newHandoutJob(id, { id, name: `${id}.pdf`, pageCount: 1, pages: [{ page: 1, text: 'Slide 1', landscape: true }] }, { batch: 'b-1' }),
@@ -58,8 +61,9 @@ const makeJob = (id: string, overrides: Partial<HandoutJob> = {}): HandoutJob =>
 
 const CHECKED: HandoutJob['done'] = ['inventory', 'plan', 'papers', 'pages', 'build', 'factcheck'];
 
-function stubWebLocks() {
+function stubWebLocks(storage?: unknown) {
   vi.stubGlobal('navigator', {
+    storage,
     locks: {
       request: async <T>(name: string, opts: { ifAvailable?: boolean }, cb: (lock: { name: string } | null) => Promise<T>) => {
         asked.push(name);
@@ -437,5 +441,111 @@ describe('reading lectures into new handouts the person stops', () => {
     expect([...store.values()].map((j) => [j.source.name, j.batch])).toEqual([['a.pdf', batch]]);
     expect(discarded).toEqual([id]);
     expect(unread.value).toEqual([]);
+  });
+});
+
+// A browser with no room left: the read says so before it starts, or when storing fails, and leaves no file behind.
+describe('reading lectures when the browser runs out of space', () => {
+  const MB = 2 ** 20;
+  const lecture = (name: string, mb = 0) => new File([new Uint8Array(mb * MB)], name, { type: 'application/pdf' });
+  const options = { profile: MDCU_MEDICINE, papers: [] };
+  const full = () => new DOMException('', 'QuotaExceededError');
+  const room = (leftMb: number) => ({ estimate: async () => ({ quota: (100 + leftMb) * MB, usage: 100 * MB }), persist: async () => true });
+  let rendered: string[];
+  /** Each PDF is drawn as one page and stored as its pdf, full and view files. */
+  const readsAs = (failOn?: { file: string; error: unknown }) => {
+    // A Job's id is the time it was made: a PDF that is read in the same millisecond as the last one would share its id.
+    renderImpl = async () => {
+      rendered.push('pdf');
+      await new Promise((later) => setTimeout(later, 2));
+      return [{ info: { page: 1, text: 'Heme', landscape: true }, full: new Blob(['f']), view: new Blob(['v']) }];
+    };
+    putImpl = (key) => {
+      if (failOn && live[key.split(':')[1]!]?.step?.includes(failOn.file)) throw failOn.error;
+    };
+  };
+
+  beforeEach(() => {
+    store.clear();
+    discarded.length = 0;
+    unread.value = [];
+    rendered = [];
+    for (const k of Object.keys(live)) delete live[k];
+    stubWebLocks();
+    runCalls.length = 0;
+    readsAs();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    putImpl = undefined;
+  });
+
+  it('a block that will not fit queues nothing, reads nothing and says so', async () => {
+    stubWebLocks(room(10));
+    await expect(queueHandouts([lecture('a.pdf', 4), lecture('b.pdf', 4)], options)).rejects.toThrow(
+      'Knowsis needs about 17 MB to read these files, but this browser has only 10 MB left for it, so nothing was read. Delete Jobs in the Library, or free disk space, then try again.',
+    );
+    expect(rendered).toEqual([]);
+    expect(store.size).toBe(0);
+    expect(discarded).toEqual([]);
+  });
+
+  it('a lecture that will not fit is not read, and starts no handout', async () => {
+    stubWebLocks(room(1));
+    await expect(makeHandout(lecture('Heme.pdf', 4), options, () => undefined)).rejects.toThrow(/^Knowsis needs about 9 MB to read these files, but this browser has only 1 MB left for it, so nothing was read/);
+    expect(rendered).toEqual([]);
+    expect(store.size).toBe(0);
+    expect(Object.values(live).filter((run) => run.error)).toHaveLength(1);
+  });
+
+  it('a block that fits queues every PDF, and asks the browser to keep its storage once', async () => {
+    const persist = vi.fn(async () => false);
+    stubWebLocks({ estimate: async () => ({ quota: 2 ** 30, usage: 0 }), persist });
+    const { batch } = await queueHandouts([lecture('a.pdf'), lecture('b.pdf'), lecture('c.pdf')], options);
+    expect([...store.values()].map((j) => [j.source.name, j.batch])).toEqual([['a.pdf', batch], ['b.pdf', batch], ['c.pdf', batch]]);
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  it('a PDF that cannot be stored drops its files, and no further PDF is read', async () => {
+    readsAs({ file: 'b.pdf', error: full() });
+    const { batch, stopped } = await queueHandouts([lecture('a.pdf'), lecture('b.pdf'), lecture('c.pdf')], options);
+    expect(stopped).toBe(false);
+    expect([...store.values()].map((j) => [j.source.name, j.batch])).toEqual([['a.pdf', batch]]);
+    expect(discarded).toHaveLength(1);
+    expect(rendered).toHaveLength(2);
+    expect(unread.value).toEqual([`b.pdf (${OUT_OF_SPACE})`, 'c.pdf (not read)']);
+  });
+
+  it('a PDF that cannot be read for another reason drops its files, says why, and the others go on', async () => {
+    readsAs({ file: 'b.pdf', error: new Error('') });
+    const { batch } = await queueHandouts([lecture('a.pdf'), lecture('b.pdf'), lecture('c.pdf')], options);
+    expect([...store.values()].map((j) => [j.source.name, j.batch])).toEqual([['a.pdf', batch], ['c.pdf', batch]]);
+    expect(discarded).toHaveLength(1);
+    expect(unread.value).toEqual(['b.pdf (Reading the PDF failed, and the browser gave no reason. Try again; if it fails again, try another browser.)']);
+  });
+
+  it('a lecture whose Job cannot be saved drops its files and tells why', async () => {
+    readsAs({ file: 'Heme.pdf', error: full() });
+    await expect(makeHandout(lecture('Heme.pdf'), options, () => undefined)).rejects.toMatchObject({ name: 'QuotaExceededError' });
+    expect(store.size).toBe(0);
+    expect(discarded).toHaveLength(1);
+    expect(Object.values(live).map((run) => run.error)).toEqual([OUT_OF_SPACE]);
+  });
+
+  it('a Job that starts with no room to save its Stages asks no model, and says why', async () => {
+    store.set('h-1', makeJob('h-1', { done: [] }));
+    stubWebLocks(room(1));
+    await expect(runJob('h-1')).rejects.toThrow(/^Knowsis needs about 2 MB to save this handout’s work, but this browser has only 1 MB left for it, so no model was asked/);
+    expect(runCalls).toEqual([]);
+    expect(live['h-1']!.error).toMatch(/so no model was asked/);
+  });
+
+  it('a Job whose results cannot be saved stops at its Stage and says the browser is out of space', async () => {
+    store.set('h-1', makeJob('h-1', { done: [] }));
+    runImpl = async () => {
+      throw full();
+    };
+    await expect(runJob('h-1')).rejects.toMatchObject({ name: 'QuotaExceededError' });
+    expect(live['h-1']!.error).toBe(OUT_OF_SPACE);
   });
 });
