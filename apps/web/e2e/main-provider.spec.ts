@@ -1,5 +1,5 @@
 import { type Page, expect } from '@playwright/test';
-import { CORS, advanced, geminiJson, openAdvanced, test } from './fixtures.ts';
+import { CORS, advanced, claudeJson, geminiJson, openAdvanced, test } from './fixtures.ts';
 
 // Automatic runs on one way of connecting an AI, the main one (ADR 0004). A way that passes its test becomes the main
 // one, and Advanced shows which one it is and lets the person change it. Every request here is answered by a fake.
@@ -55,7 +55,7 @@ test('with the plan signed in, a Gemini key added in the question moves every Ro
   await dialog(page).getByLabel('Provider').selectOption('google');
   await dialog(page).getByLabel('Google Gemini API key').fill('AIza-e2e-dialog');
   await dialog(page).getByRole('button', { name: 'Save and test' }).click();
-  await expect(dialog(page).locator('.done')).toHaveText('Connected. Knowsis can make a handout now.');
+  await expect(dialog(page).locator('.done')).toHaveText('Connected. Automatic now runs on Google Gemini. Change it under Advanced in AI connections.');
   await dialog(page).getByRole('button', { name: 'Done' }).click();
 
   // Gemini hears audio, so it transcribes too. The plan is still connected, and Automatic keeps to Gemini.
@@ -68,6 +68,25 @@ test('with the plan signed in, a Gemini key added in the question moves every Ro
   for (const role of ['Planner', 'Writer', 'Verifier', 'Vision', 'Coder', 'Fast']) await expect(page.getByLabel(`${role} model`)).toHaveValue('chatgpt|gpt-6-luna');
   // The plan cannot hear audio, and the Gemini key can: the one Role the plan cannot fill stays where the rule puts it.
   await expect(page.getByLabel('Transcriber model')).toHaveValue('google|gemini-4-hydrogen');
+});
+
+const claudeAnswers = (page: Page) => page.route('https://api.anthropic.com/**', (route) => route.fulfill({ json: claudeJson('OK'), headers: CORS }));
+const CHANGE_IT = 'Change it under Advanced in AI connections.';
+
+test('a person on the plan who adds a Claude key in the question is told Automatic now runs on it', async ({ page }) => {
+  await companion(page);
+  await claudeAnswers(page);
+  await page.goto('#/connections');
+  await expect(page.getByRole('region', { name: 'Sign in with ChatGPT' }).getByText('Connected', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Choose how to connect' }).click();
+  await dialog(page).getByRole('button', { name: /^An API key/ }).click();
+  await dialog(page).getByLabel('Anthropic API key').fill('sk-ant-e2e-dialog');
+  await dialog(page).getByRole('button', { name: 'Save and test' }).click();
+  await expect(dialog(page).locator('.done')).toHaveText(`Connected. Automatic now runs on Anthropic. ${CHANGE_IT}`);
+  await dialog(page).getByRole('button', { name: 'Done' }).click();
+  await openAdvanced(page);
+  await expect(page.getByLabel('Writer model')).toHaveValue('anthropic|claude-sonnet-5-5');
+  await expect(picker(page)).toHaveValue('anthropic');
 });
 
 test('a person with a Claude key who connects a model server that lists a model Knowsis does not know is not moved, and Roles stay on the main provider', async ({ page }) => {
@@ -91,7 +110,7 @@ test('a person with a Claude key who connects a model server that lists a model 
   expect(await shown(page)).toEqual(before);
 });
 
-test('a Gemini key that is refused and then passes a later Test becomes the one Automatic runs on', async ({ page }) => {
+test('a Gemini key that is refused and then passes a later Test becomes the one Automatic runs on, and AI connections says so beside the keys', async ({ page }) => {
   await noCompanion(page);
   await startWith(page, { connections: { anthropic: KEYS.anthropic } });
   let valid = false;
@@ -115,6 +134,7 @@ test('a Gemini key that is refused and then passes a later Test becomes the one 
   await expect(gemini.getByText('Connected', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Writer model')).toHaveValue('google|gemini-4-neon');
   await expect(picker(page)).toHaveValue('google');
+  await expect(page.getByRole('region', { name: 'Providers' })).toContainText('Automatic runs on Google Gemini.');
 
   // Pressing Test on a key that already passed changes nothing, whichever way the person has set Automatic.
   await picker(page).selectOption('anthropic');

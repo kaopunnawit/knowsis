@@ -2,7 +2,7 @@
 import { PROVIDERS } from '@knowsis/ai';
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import LocalReport from './LocalReport.vue';
-import { canWrite, missing, roles, stuck, unlisted } from '../ai.ts';
+import { automaticRunsOn, canWrite, missing, roles, stuck, unlisted } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
 import { REACH, detectCompanion, local } from '../companion.ts';
@@ -87,7 +87,9 @@ const doneLine = computed(() =>
       ? `Connected, but your Roles use ${and(unlisted.value)}, which your local model server did not list. Download ${unlisted.value.length > 1 ? 'them' : 'it'}, or close this and pick another Preset.`
       : stuck.value.length
         ? `Connected, but nothing you connected can fill the ${and(stuck.value)} yet. Close this and pick a model in the Roles table, or connect another AI.`
-        : 'Connected. Knowsis can make a handout now.',
+        : automaticRunsOn.value
+          ? `Connected. Automatic now runs on ${automaticRunsOn.value}. Change it under Advanced in AI connections.`
+          : 'Connected. Knowsis can make a handout now.',
 );
 </script>
 

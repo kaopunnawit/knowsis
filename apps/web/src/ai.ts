@@ -82,6 +82,11 @@ export const preset = computed<Plan>(() => {
   const { roles, fallbacks } = automatic.value;
   return { ...AUTOMATIC, roles, fallbacks };
 });
+/** The name of the way Automatic runs on, while Automatic is the Preset and two or more ways can write, so which one runs is not plain. A screen says it then. */
+export const automaticRunsOn = computed(() => {
+  const { main, mains } = automatic.value;
+  return preset.value.id === AUTOMATIC_ID && mains.length > 1 && main ? PROVIDERS[main] : undefined;
+});
 export const roles = computed<Partial<Roles>>(() => ({ ...preset.value.roles, ...(judging.value ? {} : ai.choices.overrides) }));
 /** Whether the Knowsis App, while it answers, transcribes: a lecture link is then fetched and transcribed on this computer (#61). */
 export const appTranscribes = computed(() => roles.value.transcriber?.provider === 'companion' && !!local.version);

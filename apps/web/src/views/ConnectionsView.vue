@@ -13,7 +13,7 @@ import {
 import type { Role } from '@knowsis/core';
 import { computed, reactive, ref, watch } from 'vue';
 import LocalReport from '../components/LocalReport.vue';
-import { AUTOMATIC, ai, asking, automatic, choosePreset, preset, roles } from '../ai.ts';
+import { AUTOMATIC, ai, asking, automatic, automaticRunsOn, choosePreset, preset, roles } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, readPlan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
 import { REACH, local } from '../companion.ts';
@@ -286,6 +286,7 @@ const ask = () => (asking.value = true);
   <div class="cols">
     <section class="col-wide" aria-labelledby="prov-h">
       <h2 id="prov-h">Providers</h2>
+      <p v-if="automaticRunsOn" class="muted small" role="status">Automatic runs on {{ automaticRunsOn }}. Change it under Preset, above.</p>
       <div class="sheet rows">
         <div v-for="row in KEY_ROWS" :key="row.provider" class="row">
           <div class="what">
