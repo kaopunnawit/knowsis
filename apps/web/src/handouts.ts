@@ -164,6 +164,7 @@ export async function queueHandouts(files: File[], options: HandoutOptions): Pro
   // until the block is read: a Job saved with `papersAt` must not find the Job it names gone.
   let heldBy: HandoutJob | undefined;
   let keep: (() => void) | undefined;
+  const reading = await holdLock(`knowsis-read-${batch}`);
   try {
     for (const [i, file] of files.entries()) {
       const [id, run] = newRun(`${i + 1} of ${files.length}`);
@@ -192,14 +193,22 @@ export async function queueHandouts(files: File[], options: HandoutOptions): Pro
     }
   } finally {
     keep?.();
+    reading();
   }
   return { batch, stopped };
 }
 
 const rerun = new Set<string>();
 
-export const lockedNotice = (id: string): string =>
-  live[id]?.step !== undefined ? 'This handout is already running in this tab.' : 'This handout is already running in another tab of Knowsis.';
+/** Whether the PDFs of a batch are still being read, in this tab or another: until then its first Job is in use, though nothing runs it. */
+export const beingRead = async (batch: string | undefined): Promise<boolean> => batch !== undefined && (await tryLock(`knowsis-read-${batch}`, async () => undefined)).locked;
+
+export async function lockedNotice(id: string, batch: string | undefined): Promise<string> {
+  if (live[id]?.step !== undefined) return 'This handout is already running in this tab.';
+  return (await beingRead(batch))
+    ? 'This handout is in a block that is still being read, in this tab or another. Wait until the block is read, then try again.'
+    : 'This handout is already running in another tab of Knowsis.';
+}
 
 /** `unread` is a lecture whose read the person stopped, so no Job was made. */
 export type JobRunResult = { status: 'done' | Halt; job: HandoutJob } | { status: 'locked' | 'skipped' | 'unread'; job: HandoutJob | undefined };

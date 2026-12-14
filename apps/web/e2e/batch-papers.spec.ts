@@ -179,6 +179,34 @@ test('the first Job of a block is not deleted while the block is still being rea
   for (const name of NAMES.slice(0, count)) await approveAndRead(page, name);
 });
 
+test('the first Job of a block says its block is still being read, in the Library’s Delete answer and on its own screen', async ({ page, browser }) => {
+  // Each page takes a moment to encode, so the block is still being read when the first Job is saved and for seconds after.
+  await page.addInitScript(() => {
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (...args) {
+      setTimeout(() => toBlob.apply(this, args), 150);
+    };
+  });
+  const status = page.locator('.inset[role=status]');
+  await queueKeyBlock(page, browser, 3, async () => {
+    const holder = await page.evaluate(async () => {
+      const { listAllJobs } = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
+      for (;;) {
+        const [saved] = await listAllJobs();
+        if (saved) return saved.id;
+        await new Promise((later) => setTimeout(later, 5));
+      }
+    });
+    await page.goto('#/library');
+    await page.getByRole('button', { name: 'Delete lecture-01' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(status).toHaveText('The handout “lecture-01” is in a block that is still being read, in this tab or another. Delete it when the block is read.');
+    await page.goto(`#/handout?job=${holder}`);
+    await page.getByRole('button', { name: /^Continue:/ }).click();
+    await expect(status).toHaveText('This handout is in a block that is still being read, in this tab or another. Wait until the block is read, then try again.');
+  });
+});
+
 test('two Jobs of a block deleted at the same instant leave no paper file behind', async ({ page, browser }) => {
   await connect(page);
   await silenceModels(page);

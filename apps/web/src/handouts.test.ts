@@ -54,7 +54,7 @@ vi.mock('@knowsis/pipelines', async (actual) => {
   };
 });
 
-const { approveJobPlan, batchHalting, haltBatch, live, makeHandout, queueHandouts, runBatch, runJob, unread } = await import('./handouts.ts');
+const { approveJobPlan, batchHalting, beingRead, haltBatch, live, lockedNotice, makeHandout, queueHandouts, runBatch, runJob, unread } = await import('./handouts.ts');
 const { haltRun, tryLock } = await import('./runs.ts');
 const { OUT_OF_SPACE } = await import('./errors.ts');
 
@@ -614,6 +614,26 @@ describe('reading lectures when the browser runs out of space', () => {
       };
       await runBatch(batch);
       expect(runCalls.map((call) => call.id)).toEqual([...store.keys()]);
+    });
+
+    it('says its block is still being read, not that it runs in another tab, until the whole block is read', async () => {
+      const gate = new Promise<void>((ok) => (release = ok));
+      renderImpl = async () => {
+        await (++reads === 2 ? gate : tick());
+        return [page];
+      };
+      const queue = queueHandouts([lecture('a.pdf'), lecture('b.pdf'), lecture('c.pdf')], papers);
+      await vi.waitFor(() => expect(reads).toBe(2));
+      const [holder] = [...store.values()];
+      expect(await inUse(holder!.id)).toBe(true);
+      expect(await beingRead(holder!.batch)).toBe(true);
+      expect(await lockedNotice(holder!.id, holder!.batch)).toBe('This handout is in a block that is still being read, in this tab or another. Wait until the block is read, then try again.');
+      release();
+      await queue;
+      expect(await beingRead(holder!.batch)).toBe(false);
+      expect(await lockedNotice(holder!.id, holder!.batch)).toBe('This handout is already running in another tab of Knowsis.');
+      live[holder!.id] = { step: 'Pages' };
+      expect(await lockedNotice(holder!.id, holder!.batch)).toBe('This handout is already running in this tab.');
     });
 
     it('is let go when a Stop ends the read', async () => {
