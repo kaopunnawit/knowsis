@@ -1,7 +1,7 @@
 import { type Page, expect } from '@playwright/test';
 import { CORS, DECK, HEME_PLAN, anthropicRouter, claudeJson, deckPdf, geminiJson, geminiRouter, test } from './fixtures.ts';
 
-const SAME_FAMILY = 'Checks use the same family as the writer. Add a second key for a stronger check.';
+const SAME_FAMILY = 'Checks use the same family as the writer. A verifier from another family gives a stronger check.';
 /** The Fact-check Stage's line when a Role is unfilled or a family is unknown. */
 const NO_FAMILY = 'The verifier checks every claim blind';
 const LOCAL = ['gpt-oss:20b', 'gemma4:12b', 'qwen3.6:27b'];
@@ -75,15 +75,20 @@ async function factcheckLine(page: Page) {
   return page.locator('.steps li').filter({ hasText: 'Fact-check' }).locator('.d');
 }
 
-test('the Fact-check Stage of a handout says which family will check: the writer’s own with one key, another with two', async ({ page, browser }) => {
+test('the Fact-check Stage of a handout says which family will check: the writer’s own with one key or two, another with one OpenRouter key', async ({ page, browser }) => {
   await startWith(page, { connections: ANTHROPIC });
   const one = await factcheckLine(page);
   await expect(one).toHaveText('A model from the writer’s own family checks every claim blind');
 
   const second = await (await browser.newContext()).newPage();
   await startWith(second, { connections: { ...ANTHROPIC, ...GOOGLE } });
-  await expect(await factcheckLine(second)).toHaveText('A model from another family checks every claim blind');
+  await expect(await factcheckLine(second)).toHaveText('A model from the writer’s own family checks every claim blind');
   await second.context().close();
+
+  const third = await (await browser.newContext()).newPage();
+  await startWith(third, { connections: { openrouter: { apiKey: 'sk-or-e2e' } } });
+  await expect(await factcheckLine(third)).toHaveText('A model from another family checks every claim blind');
+  await third.context().close();
 });
 
 test('two models of no known family: no screen names a family', async ({ page }) => {
@@ -92,7 +97,7 @@ test('two models of no known family: no screen names a family', async ({ page })
   await page.getByLabel('Writer model').selectOption('local|phi4:14b');
   await page.getByLabel('Verifier model').selectOption('local|mystery:1b');
   await expect(page.getByLabel('Verifier model')).toHaveValue('local|mystery:1b');
-  await expect(page.getByText('Other family')).toHaveCount(0);
+  await expect(page.getByText('Other family', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Same family as the writer', { exact: true })).toHaveCount(0);
   await expect(warning(page)).toHaveCount(0);
   await expect(await factcheckLine(page)).toHaveText(NO_FAMILY);
@@ -104,7 +109,7 @@ test('one model of no known family on both Roles: the screens say the writer’s
   await page.getByLabel('Writer model').selectOption('local|phi4:14b');
   await page.getByLabel('Verifier model').selectOption('local|phi4:14b');
   await expect(page.getByLabel('Verifier model')).toHaveValue('local|phi4:14b');
-  await expect(page.getByText('Other family')).toHaveCount(0);
+  await expect(page.getByText('Other family', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Same family as the writer', { exact: true })).toHaveCount(1);
   await expect(warning(page)).toHaveCount(1);
   await expect(await factcheckLine(page)).toHaveText('A model from the writer’s own family checks every claim blind');
@@ -118,7 +123,7 @@ test('a writer but no verifier: the Fact-check Stage names no family', async ({ 
   await expect(await factcheckLine(page)).toHaveText(NO_FAMILY);
 });
 
-test('two families: no warning, and a second key added later takes over without a stored result', async ({ page }) => {
+test('two keys: Claude does every Role it can and Gemini only transcribes, with the warning, and a key added later stores no result', async ({ page }) => {
   await startWith(page, { connections: ANTHROPIC });
   await page.goto('#/connections');
   await expect(page.getByText(SAME_FAMILY)).toHaveCount(1);
@@ -127,14 +132,14 @@ test('two families: no warning, and a second key added later takes over without 
   });
   await page.reload();
   await expect(page.getByLabel('Writer model')).toHaveValue('anthropic|claude-sonnet-5-5');
-  await expect(page.getByLabel('Verifier model')).toHaveValue('google|gemini-4-hydrogen');
+  await expect(page.getByLabel('Verifier model')).toHaveValue('anthropic|claude-sonnet-5-5');
   await expect(page.getByLabel('Transcriber model')).toHaveValue('google|gemini-4-hydrogen');
-  await expect(page.getByText('Other family')).toBeVisible();
-  await expect(warning(page)).toHaveCount(0);
+  await expect(page.getByText('Other family', { exact: true })).toHaveCount(0);
+  await expect(page.getByText(SAME_FAMILY)).toHaveCount(1);
   expect(JSON.parse((await page.evaluate(() => localStorage.getItem('synapse.ai'))) ?? '{}')).not.toHaveProperty('roles');
 
   await page.goto('#/');
-  await expect(status(page)).toContainText(/Ready\s*Claude Sonnet 5\.5 writes, Gemini 4 Hydrogen checks\./);
+  await expect(status(page)).toContainText(/Ready\s*Claude Sonnet 5\.5 writes, Claude Sonnet 5\.5 checks\./);
   await expect(status(page)).not.toContainText('No transcriber');
 });
 
@@ -238,4 +243,22 @@ test('a local server with no known model: Playground says the coder needs a mode
   await expect(page.getByText('The coder needs a model.')).toBeVisible();
   await page.getByLabel('Describe the site or the change').fill('A quiz');
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
+});
+
+test('the ChatGPT plan and a Claude key: the plan writes and checks, with the warning, and the transcriber is the App’s', async ({ page }) => {
+  await startWith(page, { connections: ANTHROPIC });
+  // Routes added later answer first: a Companion signed in to a plan that lists GPT-6 Luna.
+  await page.route('http://127.0.0.1:8780/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
+    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
+    if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: 'gpt-6-luna', display_name: 'GPT-6 Luna', visibility: 'list' }] });
+    return json({ gpus: [], auto: null, whisperCpp: [] });
+  });
+  await page.goto('#/connections');
+  for (const role of ['Planner', 'Writer', 'Verifier'] as const) await expect(page.getByLabel(`${role} model`)).toHaveValue('chatgpt|gpt-6-luna');
+  await expect(page.getByLabel('Transcriber model').locator('option:checked')).toHaveText('Whisper large-v3');
+  await expect(page.getByText('Same family as the writer', { exact: true })).toBeVisible();
+  await expect(page.getByText(SAME_FAMILY)).toHaveCount(1);
 });

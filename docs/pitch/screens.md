@@ -65,7 +65,7 @@ Rerun: `cd apps/web && PITCH_RESULTS=../../.audit/pitch-results-connect PITCH_CH
 | 21-preset-openai | OpenAI ("People with an OpenAI key"): GPT writes, Gemini checks. Tall. | Studio | slide |
 | 22-preset-fully-local | Fully local ("Private or offline work on your own computer"): gpt-oss, Gemma, Qwen and Whisper. Tall. | Studio | slide |
 | 23-roles-other-family | The Verifier row on Balanced: Gemini 4 Hydrogen, "Other family". | Studio | slide |
-| 24-warning-same-family | Verifier set to Claude Opus 5.5 on Balanced: "Same family as the writer" and the warning "Checks use the same family as the writer. Add a second key for a stronger check." Tall. | Studio | slide |
+| 24-warning-same-family | Verifier set to Claude Opus 5.5 on Balanced: "Same family as the writer" and the warning "Checks use the same family as the writer. A verifier from another family gives a stronger check." Tall. | Studio | slide |
 | 25-warning-same-family-closeup | The Verifier row with the "Same family as the writer" badge. | Studio | detail |
 | 26-role-overridden | The Preset block saying "1 role changed from Balanced". | Studio | detail |
 | 27-specialty-profile | The Specialty profile picker, MDCU medicine, "Sets the subject colours, exam labels and Hook source of new handouts." It is the only profile in data/profiles. | Studio, data/profiles | detail |

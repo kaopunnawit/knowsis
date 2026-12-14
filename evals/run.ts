@@ -1,4 +1,4 @@
-import { type Connections, type Gateway, PROVIDERS, type Preset, type ProviderId, type Roles, automaticRoles, describeChoice, verifierFamily } from '@knowsis/ai';
+import { type Connections, type Gateway, PRESETS, PROVIDERS, type Preset, type ProviderId, type Roles, automaticRoles, describeChoice, verifierFamily } from '@knowsis/ai';
 import type { JobEvent } from '@knowsis/core';
 import {
   type HandoutJob,
@@ -31,7 +31,7 @@ export type Plan = Pick<Preset, 'id' | 'name' | 'fallbacks'> & { roles: Partial<
 
 /**
  * The Preset asked for when .env holds every key it needs. With one of its keys missing, Automatic fills the Roles from
- * the keys that are there, as the Studio does; `asked` undefined is PRESET=automatic. A Preset that runs on this computer
+ * one provider among the keys that are there, as the Studio does; `asked` undefined is PRESET=automatic. A Preset that runs on this computer
  * is never swapped for a paid model, and with no key at all the Preset stands, so the run stops on the key to add.
  */
 export function planFor(asked: Preset | undefined, connections: Connections): Plan {
@@ -103,6 +103,10 @@ async function factcheck(gateway: Gateway, job: HandoutJob, images: JobFile['ima
   return runHandout(ready, deps, 'factcheck');
 }
 
+/** The keys a Preset needs, named as the Studio names providers. A Preset on this computer needs none. */
+const keysOf = (preset: Preset) =>
+  [...new Set(Object.values(preset.roles).map((c) => c.provider))].filter((p) => p !== 'companion' && p !== 'local').map((p) => PROVIDERS[p]).join(' and ') || 'a model server on your computer';
+
 /**
  * The seeded-errors set: plants the errors once, then fact-checks the same handout twice, with the Preset's verifier
  * (another model family) and with the Preset's writer checking alone.
@@ -117,7 +121,7 @@ export async function runSeededSet<R extends Partial<Roles>>(
   if (!writer || !verifier) throw new Error(`No key in .env fills the ${writer ? 'verifier' : 'writer'}. Put a key in .env (bash scripts/wizard-keys.sh writes it).`);
   if (verifierFamily(preset.roles) === 'same') {
     throw new Error(
-      `The ${preset.name} Preset's verifier comes from the writer's model family, so it cannot stand for the cross-family check. Pick another Preset, or add a key for another model family to .env.`,
+      `The ${preset.name} Preset's verifier comes from the writer's model family, so it cannot stand for the cross-family check. Automatic runs on one provider, so it cannot, even when .env holds keys for two families. Set PRESET to one whose keys .env holds: ${PRESETS.map((p) => `${p.id} (${keysOf(p)})`).join(', ')}.`,
     );
   }
   const planted = plantSeeded(file.job, set.seeded);

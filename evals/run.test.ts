@@ -209,11 +209,11 @@ describe('the Preset a run uses', () => {
     expect(planFor(balanced, {})).toBe(balanced);
   });
 
-  it('PRESET=automatic: the Roles come from the keys, with nothing to explain', () => {
+  it('PRESET=automatic: the Roles come from one provider’s key, with nothing to explain', () => {
     const plan = planFor(undefined, { anthropic: key, google: key });
     expect(plan.id).toBe('automatic');
     expect(plan.roles.writer?.provider).toBe('anthropic');
-    expect(plan.roles.verifier?.provider).toBe('google');
+    expect(plan.roles.verifier?.provider).toBe('anthropic');
     expect(plan.instead).toBeUndefined();
   });
 
@@ -224,7 +224,20 @@ describe('the Preset a run uses', () => {
   it('one family’s key cannot run the seeded set: its verifier would be the writer’s own family', async () => {
     const plan = planFor(balanced, { google: key });
     const made: Array<Partial<Roles>> = [];
-    await expect(runSeededSet(set(), file(), plan, (roles) => (made.push(roles), recordedGateway({})))).rejects.toThrow(/cannot stand for the cross-family check.*key for another model family/);
+    await expect(runSeededSet(set(), file(), plan, (roles) => (made.push(roles), recordedGateway({})))).rejects.toThrow(/cannot stand for the cross-family check/);
+    expect(made).toEqual([]);
+  });
+
+  it('two families’ keys that fit no Preset run Automatic on one provider, and the error asks for a Preset whose keys .env holds, not for another key', async () => {
+    const plan = planFor(balanced, { anthropic: key, openai: key });
+    expect(plan.id).toBe('automatic');
+    expect(providers(plan.roles)).toEqual(['anthropic']);
+    const made: Array<Partial<Roles>> = [];
+    const message = await runSeededSet(set(), file(), plan, (roles) => (made.push(roles), recordedGateway({}))).then(() => '', (error: Error) => error.message);
+    expect(message).toContain('Automatic runs on one provider');
+    expect(message).toContain('Set PRESET to one whose keys .env holds: best (Anthropic and Google Gemini)');
+    expect(message).toContain('openai (OpenAI and Google Gemini), local (a model server on your computer)');
+    expect(message).not.toMatch(/add a key/i);
     expect(made).toEqual([]);
   });
 
