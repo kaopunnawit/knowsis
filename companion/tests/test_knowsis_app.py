@@ -932,6 +932,16 @@ def test_when_the_update_itself_fails_the_app_is_as_it_was_and_the_browser_is_no
             os.kill(spare["pid"], 0)  # what the update started to prove the copy is stopped
 
 
+def test_a_plan_request_in_flight_counts_as_busy_at_yes(mac_update, monkeypatch):
+    mac, page, module, update, browser, lines = mac_update()
+    monkeypatch.setattr(knowsis_companion.server, "answering", {object()})
+    update.run("99.0.0")
+    assert update.line == module.BUSY == (
+        "The Knowsis App is working for the Studio right now, so it did not update. It asks again at the next check."
+    )
+    assert page.asked == [] and mac.exchanges == []
+
+
 def test_the_words_for_a_download_or_a_check_that_failed_say_what_may_have_happened_and_what_to_do_next():
     module = load()
     assert "the connection may have broken, GitHub may not have the file, or this Mac may be out of room" in module.INCOMPLETE
@@ -1106,6 +1116,17 @@ def test_it_does_not_ask_while_a_transcription_runs_and_asks_at_the_next_check(a
     until(lambda: asked)
     monkeypatch.setattr(app, "DAY", 3600)  # so the checks end with this test
     assert asked[:1] == ["99.0.0"]
+
+
+def test_it_does_not_ask_while_a_plan_request_is_being_answered(app, frozen, monkeypatch):
+    monkeypatch.setattr(app, "newer", lambda: "99.0.0")
+    monkeypatch.setattr(app, "DAY", 0.01)
+    monkeypatch.setattr(knowsis_companion.server, "answering", {object()})
+    asked = []
+    app.check_for_updates(asked.append)
+    time.sleep(0.2)
+    monkeypatch.setattr(app, "DAY", 3600)
+    assert asked == []
 
 
 def test_the_mac_window_asks_nothing_while_its_server_is_not_running_because_another_program_holds_the_port(
