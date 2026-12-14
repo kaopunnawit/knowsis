@@ -50,6 +50,11 @@ const gemini = (text: string) => ({
   usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
   modelVersion: 'gemini-4-carbon',
 });
+const geminiRefusal = {
+  candidates: [{ content: { role: 'model', parts: [] }, finishReason: 'SAFETY' }],
+  usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 0, totalTokenCount: 10 },
+  modelVersion: 'gemini-4-carbon',
+};
 const openaiResponse = (text: string) => ({
   id: 'resp_1',
   object: 'response',
@@ -223,6 +228,16 @@ describe('gateway', () => {
     expect(answer.model).toEqual(best.fallbacks.writer);
     expect(answer.fellBack).toEqual({ from: best.roles.writer, by: 'knowsis' });
     expect(seen.map((s) => new URL(s.url).host)).toEqual(['api.anthropic.com', 'generativelanguage.googleapis.com']);
+  });
+
+  it.each(['planner', 'writer', 'verifier'] as const)('does not ask the %s model again when it is also the Role’s fallback, and reports the refusal', async (role) => {
+    // With Claude and Gemini keys, a person picks Gemini by hand, and Automatic's fallback for the Role is that same Gemini model.
+    const picked = { provider: 'google', model: 'gemini-4-carbon' } as const;
+    const { fetch, seen } = fakeFetch(() => ({ json: geminiRefusal }));
+    const gateway = createGateway({ connections, roles: { ...best.roles, [role]: picked }, fallbacks: { ...best.fallbacks, [role]: picked }, fetch });
+
+    await expect(gateway.generate({ ...request, role })).rejects.toMatchObject({ problem: 'refused', provider: 'google' });
+    expect(seen).toHaveLength(1);
   });
 
   it('fails with a refused error when the Role has no fallback', async () => {

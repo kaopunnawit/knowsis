@@ -13,10 +13,10 @@ Evals measure how well Knowsis finds mistakes, on sets with known answers. A run
 
 1. Put the keys in `.env` at the repo root. `bash scripts/wizard-keys.sh` writes it. The lecture set needs `GEMINI_API_KEY`: only a Gemini model transcribes a Lecture link. A named Preset also needs the key for its writer.
 2. Run `SET=cvs-ep1 PRESET=balanced pnpm --filter @knowsis/evals eval`. `PRESET` is one of `best`, `balanced`, `budget`, `openai` or `local`.
-   - With one key only, the run still works where it can. When `.env` lacks a key the Preset needs, Automatic fills the Roles from the keys that are there, as the Studio does, and the run names the models before it starts. They can cost more than the Preset's own. `PRESET=automatic` asks for that outright. The scorecard is then named `automatic` and lists the models that answered.
+   - With one key only, the run still works where it can. When `.env` lacks a key the Preset needs, Automatic fills the Roles from one provider among the keys that are there, as the Studio does, and the run names the models before it starts. They can cost more than the Preset's own. `PRESET=automatic` asks for that outright. The scorecard is then named `automatic` and lists the models that answered.
    - A Gemini key alone runs the lecture set: Gemini transcribes, writes and flags.
    - Without a Gemini key, for example with a Claude key alone, the lecture set cannot run. The run stops before any model is called and names the key to add.
-   - The seeded-errors set needs a verifier from another model family than the writer: two providers' keys, or an OpenRouter key, which reaches several families.
+   - The seeded-errors set needs a verifier from another model family than the writer. A named Preset gives that when `.env` holds all its keys: `best`, `balanced` and `budget` need Anthropic and Google Gemini, `openai` needs OpenAI and Google Gemini, and `local` needs no key. Automatic runs on one provider, so it gives that only with an OpenRouter key, which reaches several families; with Claude and OpenAI keys it cannot run this set. When the run stops for this, its error lists each Preset and its keys.
 3. Read the scorecard in `evals/results/<date>-<set>-<preset>.md`. Commit it when its numbers go on a pitch slide.
 
 A lecture run saves after each 15-minute window in `evals/.runs/`. If a run stops, the next run resumes there and does not pay for the same transcript twice. Delete the file to start again.

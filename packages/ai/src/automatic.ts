@@ -2,7 +2,7 @@ import { Role } from '@knowsis/core';
 import { MODELS, type ModelChoice, type ModelInfo, PRESETS, ProviderId, type Roles, canRead, familyOf } from './catalog.ts';
 
 /** ADR 0004: shown when the verifier shares the writer's family. */
-export const SAME_FAMILY_WARNING = 'Checks use the same family as the writer. Add a second key for a stronger check.';
+export const SAME_FAMILY_WARNING = 'Checks use the same family as the writer. A verifier from another family gives a stronger check.';
 
 type Check = { sameFamily: false } | { sameFamily: true; warning: typeof SAME_FAMILY_WARNING };
 
@@ -17,8 +17,13 @@ export type Automatic = Check & { fallbacks: Partial<Roles> } &
 const FAMILY_RANK: Record<string, number> = { claude: 0, gpt: 1, gemini: 2 };
 /** Within one family, a direct key before a gateway service. A Record, so a new provider must be ranked. */
 const PROVIDER_RANK: Record<ProviderId, number> = { anthropic: 0, openai: 0, google: 0, local: 0, companion: 0, openrouter: 1, chatgpt: 1 };
-const byRank = (a: ModelChoice, b: ModelChoice) =>
-  (FAMILY_RANK[familyOf(a)] ?? 3) - (FAMILY_RANK[familyOf(b)] ?? 3) || PROVIDER_RANK[a.provider] - PROVIDER_RANK[b.provider];
+/** The main provider's models first, since Automatic does not mix providers, then by family, then direct before gateway. */
+const byRank = (main?: ProviderId) => (a: ModelChoice, b: ModelChoice) =>
+  Number(b.provider === main) - Number(a.provider === main) ||
+  (FAMILY_RANK[familyOf(a)] ?? 3) - (FAMILY_RANK[familyOf(b)] ?? 3) ||
+  PROVIDER_RANK[a.provider] - PROVIDER_RANK[b.provider];
+/** Which provider runs Automatic when the person names none, or names one that cannot write: the ChatGPT plan, then a key in this order, then the computer. */
+const MAIN_ORDER: ProviderId[] = ['chatgpt', 'anthropic', 'openai', 'google', 'openrouter', 'local'];
 
 /** What a model must read to fill a Role. The verifier is sent the pictures of pages with no text (packages/factcheck). */
 const NEEDS: Partial<Record<Role, ModelInfo['inputs'][number]>> = { transcriber: 'audio', vision: 'image', verifier: 'image' };
@@ -45,14 +50,20 @@ function candidates(role: Role, provider: ProviderId): ModelChoice[] {
  * Fills each Role from the connected providers. `localModels` are the ids the local server listed at its connection
  * test, tag included as the catalog writes them; a local model is offered only when it is named there, so with `local`
  * connected and an empty or missing list Automatic names no local model. `planModels` does the same for the ChatGPT plan.
+ * Automatic runs on one provider: the `main` the person chose, or else the first of MAIN_ORDER that serves a writer. A
+ * Role goes to another provider only when the main one has no model for it, and the verifier leaves the writer's
+ * family only for another model of the writer's own provider.
  */
 export function automaticRoles(
   connected: ReadonlySet<ProviderId>,
-  { localModels = [], planModels = [] }: { localModels?: readonly string[]; planModels?: readonly string[] } = {},
+  { localModels = [], planModels = [], main: wanted }: { localModels?: readonly string[]; planModels?: readonly string[]; main?: ProviderId } = {},
 ): Automatic {
   const providers = ProviderId.options.filter((p) => connected.has(p));
   const served = (c: ModelChoice) => (c.provider === 'local' ? localModels : c.provider === 'chatgpt' ? planModels : [c.model]).includes(c.model);
-  const options = (role: Role) => providers.flatMap((p) => candidates(role, p)).filter(served).sort(byRank);
+  const offered = (role: Role) => providers.flatMap((p) => candidates(role, p)).filter(served);
+  const writers = offered('writer');
+  const main = [wanted, ...MAIN_ORDER].find((p) => writers.some((c) => c.provider === p));
+  const options = (role: Role) => offered(role).sort(byRank(main));
 
   const roles: Partial<Roles> = {};
   for (const role of Role.options) {
@@ -60,7 +71,7 @@ export function automaticRoles(
     if (pick) roles[role] = pick;
   }
   const writer = roles.writer;
-  const other = writer && options('verifier').find((c) => familyOf(c) !== familyOf(writer));
+  const other = writer && options('verifier').find((c) => c.provider === writer.provider && familyOf(c) !== familyOf(writer));
   if (other) roles.verifier = other;
 
   const fallbacks: Partial<Roles> = {};

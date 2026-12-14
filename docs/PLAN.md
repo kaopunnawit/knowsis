@@ -97,7 +97,7 @@ Three ways to run the same pipelines:
 
 Quality survives a model switch because three parts stay fixed: your prompt rules, the output engines and the checks. Only the model behind a role changes, and the gateway uses each provider's own strongest features instead of a lowest common denominator.
 
-- **Roles:** planner (reads the whole deck, plans topics), writer (cited content), verifier (checks claims, a different model family by default), transcriber (speech to text), vision (slide numbers, figure crops), coder (Playground), fast (titles, formatting).
+- **Roles:** planner (reads the whole deck, plans topics), writer (cited content), verifier (checks claims; a different model family in the named Presets and when you pick one by hand, the writer's provider in Automatic), transcriber (speech to text), vision (slide numbers, figure crops), coder (Playground), fast (titles, formatting).
 - **Registry:** a data file plus live model lists from the Anthropic Models API and OpenRouter. Each model records context size, inputs (PDF, image, audio, video, YouTube), structured output, thinking control and price. A brand-new model id works on the day it ships; a short probe fills in its capabilities.
 - **Native features:** Claude gets PDFs with page citations, prompt caching, batches and effort levels. Gemini gets native PDF, audio, video and YouTube input with its thinking level. OpenAI gets the Responses API, structured outputs and reasoning effort.
 - **Capability fallbacks:** a model without PDF input receives slide text plus page images; a small context window gets the work split by topic.

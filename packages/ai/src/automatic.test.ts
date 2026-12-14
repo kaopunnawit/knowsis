@@ -21,6 +21,8 @@ function subsets(providers: readonly Provider[]): Set<Provider>[] {
   return providers.reduce<Set<Provider>[]>((all, p) => all.flatMap((s) => [s, new Set([...s, p])]), [new Set()]);
 }
 const COMBINATIONS = subsets(ProviderId.options);
+/** The providers Automatic runs on, in the order it picks the main one. The plan is first, but the table lists no plan model. */
+const MAIN = ['anthropic', 'openai', 'google', 'openrouter', 'local'] as const;
 const name = (s: ReadonlySet<Provider>) => `{${[...s].join(', ') || 'nothing'}}`;
 const choose = (...p: Provider[]) => auto(new Set(p));
 const model = (a: ReturnType<typeof choose>, role: Role) => a.roles[role]?.model;
@@ -55,30 +57,40 @@ describe('automaticRoles: every combination of connected providers', () => {
     expect(JSON.parse(JSON.stringify(result))).toEqual(result);
   });
 
-  it.each(COMBINATIONS.map((s) => [name(s), s] as const))('%s: writer and planner take Claude, then GPT, then Gemini, then the computer; a direct key before OpenRouter', (_n, connected) => {
+  it.each(COMBINATIONS.map((s) => [name(s), s] as const))('%s: writer and planner run on one provider: Claude, else OpenAI, Gemini, OpenRouter, then the computer', (_n, connected) => {
     const result = auto(connected);
     const offers = offered(connected, 'writer');
-    const top = ['claude', 'gpt', 'gemini'].find((f) => offers.some((m) => m.family === f));
-    for (const role of ['writer', 'planner'] as const) {
-      const choice = result.roles[role];
-      if (!offers.length) expect(choice).toBeUndefined();
-      else if (!top) expect(choice?.provider).toBe('local');
-      else {
-        expect(familyOf(choice!)).toBe(top);
-        const direct = offers.some((m) => m.family === top && m.provider !== 'openrouter');
-        expect(choice!.provider === 'openrouter').toBe(!direct);
-      }
+    const main = MAIN.find((p) => offers.some((m) => m.provider === p));
+    for (const role of ['writer', 'planner'] as const) expect(result.roles[role]?.provider, role).toBe(main);
+  });
+
+  it.each(COMBINATIONS.map((s) => [name(s), s] as const))('%s: a Role comes from another provider only when the main provider offers no model for it', (_n, connected) => {
+    const { roles } = auto(connected);
+    const main = roles.writer?.provider;
+    for (const role of Role.options) {
+      if (!roles[role] || roles[role].provider === main) continue;
+      expect(offered(connected, role).some((m) => m.provider === main), role).toBe(false);
     }
   });
 
-  it.each(COMBINATIONS.map((s) => [name(s), s] as const))('%s: the verifier is another family whenever one is offered, else the warning', (_n, connected) => {
+  it.each(COMBINATIONS.map((s) => [name(s), s] as const))('%s: the verifier stays on the writer’s provider, and is another family only when that provider offers one, else the warning', (_n, connected) => {
     const result = auto(connected);
     const { writer, verifier } = result.roles;
-    const another = !!writer && offered(connected, 'verifier').some((m) => m.family !== familyOf(writer));
+    const own = writer ? offered(connected, 'verifier').filter((m) => m.provider === writer.provider) : [];
+    const another = !!writer && own.some((m) => m.family !== familyOf(writer));
+    if (own.length) expect(verifier?.provider).toBe(writer!.provider);
     if (another) expect(familyOf(verifier!)).not.toBe(familyOf(writer!));
-    expect(result.sameFamily).toBe(!!writer && !another);
+    expect(result.sameFamily).toBe(!!writer && !!own.length && !another);
     if (result.sameFamily) expect(result.warning).toBe(SAME_FAMILY_WARNING);
     else expect('warning' in result).toBe(false);
+  });
+
+  it.each(COMBINATIONS.map((s) => [name(s), s] as const))('%s: a main provider the person names runs the planner and writer, and the verifier when it can check', (_n, connected) => {
+    for (const main of MAIN.filter((p) => offered(connected, 'writer').some((m) => m.provider === p))) {
+      const { roles } = automaticRoles(connected, { localModels: LOCAL, main });
+      for (const role of ['planner', 'writer'] as const) expect(roles[role]?.provider, `${main} ${role}`).toBe(main);
+      if (offered(connected, 'verifier').some((m) => m.provider === main)) expect(roles.verifier?.provider, `${main} verifier`).toBe(main);
+    }
   });
 
   it.each(COMBINATIONS.map((s) => [name(s), s] as const))('%s: each Role falls back to another family whenever one is offered', (_n, connected) => {
@@ -128,20 +140,51 @@ describe('automaticRoles: named cases', () => {
     expect(missing(r)).toEqual(['transcriber']);
   });
 
-  it('Claude and Gemini: Gemini checks, no warning, Gemini transcribes', () => {
+  it('Claude and Gemini: Claude writes and checks, with the warning; Gemini only transcribes', () => {
     const r = choose('anthropic', 'google');
+    for (const role of Role.options) expect(r.roles[role]?.provider, role).toBe(role === 'transcriber' ? 'google' : 'anthropic');
     expect(model(r, 'writer')).toBe('claude-sonnet-5-5');
-    expect(model(r, 'verifier')).toBe('gemini-4-hydrogen');
+    expect(model(r, 'verifier')).toBe('claude-sonnet-5-5');
     expect(model(r, 'transcriber')).toBe('gemini-4-hydrogen');
-    expect(r.sameFamily).toBe(false);
+    expect(r.sameFamily).toBe(true);
     expect(r.complete).toBe(true);
   });
 
-  it('Claude and Gemini: Gemini answers what Claude refuses, as in Balanced; the verifier has no fallback', () => {
+  it('Claude and Gemini, Gemini picked as the main provider: Gemini does every Role', () => {
+    const r = automaticRoles(new Set<Provider>(['anthropic', 'google']), { main: 'google' });
+    for (const role of Role.options) expect(r.roles[role]?.provider, role).toBe('google');
+    expect(r.sameFamily).toBe(true);
+    expect(r.complete).toBe(true);
+  });
+
+  it('a main provider that is not connected, or is the Companion, changes nothing', () => {
+    const keys = new Set<Provider>(['anthropic', 'google']);
+    for (const main of ['openai', 'chatgpt', 'local', 'companion'] as const) expect(automaticRoles(keys, { main }), main).toEqual(automaticRoles(keys));
+  });
+
+  it('OpenRouter named as the main provider, with a Gemini key too: what a model refuses is answered by another family on OpenRouter, before the Gemini key', () => {
+    const r = automaticRoles(new Set<Provider>(['openrouter', 'google']), { main: 'openrouter' });
+    expect(r.roles.writer).toMatchObject({ provider: 'openrouter' });
+    expect(r.roles.verifier).toMatchObject({ provider: 'openrouter' });
+    for (const role of ['planner', 'writer', 'verifier'] as const) {
+      const fallback = r.fallbacks[role]!;
+      expect(familyOf(fallback), role).not.toBe(familyOf(r.roles[role]!));
+      expect(fallback.provider, role).toBe('openrouter');
+    }
+  });
+
+  it('Claude, GPT and Gemini keys, Gemini named as the main provider: Gemini writes, and Claude, then GPT, answer what it refuses', () => {
+    const r = automaticRoles(new Set<Provider>(['anthropic', 'openai', 'google']), { main: 'google' });
+    for (const role of ['planner', 'writer'] as const) expect(r.fallbacks[role], role).toMatchObject({ provider: 'anthropic' });
+    expect(r.fallbacks.verifier).toMatchObject({ provider: 'openai' });
+    for (const role of ['planner', 'writer', 'verifier'] as const) expect(familyOf(r.fallbacks[role]!), role).not.toBe('gemini');
+  });
+
+  it('Claude and Gemini: Gemini answers what Claude refuses, as in Balanced, and what Claude refuses as the verifier', () => {
     const r = choose('anthropic', 'google');
     expect(r.fallbacks.writer).toEqual({ provider: 'google', model: 'gemini-4-neon' });
     expect(r.fallbacks.planner).toEqual({ provider: 'google', model: 'gemini-4-neon' });
-    expect(r.fallbacks.verifier).toBeUndefined();
+    expect(r.fallbacks.verifier).toMatchObject({ provider: 'google' });
   });
 
   it('Claude, GPT and Gemini: the verifier falls back to the third family', () => {
@@ -149,12 +192,18 @@ describe('automaticRoles: named cases', () => {
     expect(familyOf(r.fallbacks.verifier!)).toBe('gemini');
   });
 
-  it('OpenRouter alone, or Claude, GPT and Gemini: GPT checks, so Gemini writes what Claude refuses', () => {
-    for (const r of [choose('openrouter'), choose('anthropic', 'openai', 'google')]) {
-      expect(familyOf(r.roles.verifier!)).toBe('gpt');
-      expect(familyOf(r.fallbacks.writer!)).toBe('gemini');
-      expect(familyOf(r.fallbacks.planner!)).toBe('gemini');
-    }
+  it('OpenRouter alone: GPT checks, so Gemini writes what Claude refuses', () => {
+    const r = choose('openrouter');
+    expect(familyOf(r.roles.verifier!)).toBe('gpt');
+    expect(familyOf(r.fallbacks.writer!)).toBe('gemini');
+    expect(familyOf(r.fallbacks.planner!)).toBe('gemini');
+  });
+
+  it('Claude, GPT and Gemini: Claude checks Claude, and GPT answers what Claude refuses', () => {
+    const r = choose('anthropic', 'openai', 'google');
+    expect(familyOf(r.roles.verifier!)).toBe('claude');
+    expect(familyOf(r.fallbacks.writer!)).toBe('gpt');
+    expect(familyOf(r.fallbacks.planner!)).toBe('gpt');
   });
 
   it('OpenRouter and a model on your computer: Gemini writes what Claude refuses, so the verifier falls back to gemma, not Gemini', () => {
@@ -167,16 +216,18 @@ describe('automaticRoles: named cases', () => {
     expect(choose('anthropic').fallbacks).toEqual({});
   });
 
-  it('Claude and GPT: GPT checks Claude', () => {
+  it('Claude and GPT: Claude checks Claude, and the OpenAI key is only a fallback', () => {
     const r = choose('anthropic', 'openai');
-    expect(r.roles.verifier?.provider).toBe('openai');
-    expect(r.sameFamily).toBe(false);
+    expect(r.roles.verifier?.provider).toBe('anthropic');
+    expect(r.sameFamily).toBe(true);
+    expect(r.fallbacks.writer?.provider).toBe('openai');
   });
 
-  it('GPT and Gemini: GPT writes, Gemini checks', () => {
+  it('GPT and Gemini: GPT writes and checks; Gemini transcribes', () => {
     const r = choose('openai', 'google');
     expect(model(r, 'writer')).toBe('gpt-6.2-sol');
-    expect(model(r, 'verifier')).toBe('gemini-4-hydrogen');
+    expect(model(r, 'verifier')).toBe('gpt-6.2-sol');
+    expect(model(r, 'transcriber')).toBe('gemini-4-hydrogen');
   });
 
   it('Gemini only: Gemini writes and checks, with the warning', () => {
@@ -208,33 +259,33 @@ describe('automaticRoles: named cases', () => {
     expect(missing(r)).toEqual(['transcriber']);
   });
 
-  it('Claude and OpenRouter: the Anthropic key writes, GPT through OpenRouter checks, no warning', () => {
+  it('Claude and OpenRouter: the Anthropic key writes and checks, with the warning; OpenRouter is not used', () => {
     const r = choose('anthropic', 'openrouter');
     expect(r.roles.writer).toEqual({ provider: 'anthropic', model: 'claude-sonnet-5-5' });
-    expect(r.roles.verifier).toEqual({ provider: 'openrouter', model: 'openai/gpt-6.2-sol' });
-    expect(r.sameFamily).toBe(false);
+    expect(r.roles.verifier).toEqual({ provider: 'anthropic', model: 'claude-sonnet-5-5' });
+    expect(r.sameFamily).toBe(true);
   });
 
-  it('Gemini and OpenRouter: Claude through OpenRouter writes, another family checks, Gemini transcribes', () => {
+  it('Gemini and OpenRouter: Gemini writes and checks, with the warning, and transcribes', () => {
     const r = choose('google', 'openrouter');
-    expect(r.roles.writer).toEqual({ provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5' });
-    expect(familyOf(r.roles.verifier!)).not.toBe('claude');
+    expect(r.roles.writer).toEqual({ provider: 'google', model: 'gemini-4-neon' });
+    expect(r.roles.verifier?.provider).toBe('google');
     expect(model(r, 'transcriber')).toBe('gemini-4-hydrogen');
-    expect(r.sameFamily).toBe(false);
+    expect(r.sameFamily).toBe(true);
     expect(r.complete).toBe(true);
   });
 
-  it('GPT and OpenRouter: Claude through OpenRouter writes, the OpenAI key checks', () => {
+  it('GPT and OpenRouter: the OpenAI key writes and checks, with the warning', () => {
     const r = choose('openai', 'openrouter');
-    expect(r.roles.writer).toEqual({ provider: 'openrouter', model: 'anthropic/claude-sonnet-5.5' });
+    expect(r.roles.writer).toMatchObject({ provider: 'openai', model: 'gpt-6.2-sol' });
     expect(r.roles.verifier).toMatchObject({ provider: 'openai', model: 'gpt-6.2-sol' });
-    expect(r.sameFamily).toBe(false);
+    expect(r.sameFamily).toBe(true);
   });
 
-  it('every provider: cloud preference wins, the check is another family', () => {
+  it('every provider, no plan model listed: Claude does what it can, Gemini transcribes, the check is Claude’s own', () => {
     const r = auto(new Set(ProviderId.options));
-    expect(r.roles.writer?.provider).toBe('anthropic');
-    expect(r.roles.verifier?.provider).toBe('openai');
+    for (const role of Role.options) expect(r.roles[role]?.provider, role).toBe(role === 'transcriber' ? 'google' : 'anthropic');
+    expect(r.sameFamily).toBe(true);
     expect(r.complete).toBe(true);
   });
 });
@@ -300,7 +351,7 @@ describe('automaticRoles: the result drives the gateway as it is', () => {
   const claudeRefusal = { id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [], stop_reason: 'refusal', stop_details: { type: 'refusal', category: 'bio', explanation: 'Declined.' }, usage: { input_tokens: 10, output_tokens: 5 } };
   const geminiAnswer = { candidates: [{ content: { role: 'model', parts: [{ text: '{"title":"Heme"}' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 } };
 
-  it('Claude and Gemini: a request Claude refuses is answered by the fallback, and the verifier is Gemini', async () => {
+  it('Claude and Gemini: a request Claude refuses is answered by the fallback, whether Claude writes or checks', async () => {
     const r = choose('anthropic', 'google');
     if (!r.complete) throw new Error('expected every Role filled');
     const hosts: string[] = [];
@@ -317,7 +368,10 @@ describe('automaticRoles: the result drives the gateway as it is', () => {
     expect(written.fellBack).toEqual({ from: r.roles.writer, by: 'knowsis' });
     expect(hosts).toEqual(['api.anthropic.com', 'generativelanguage.googleapis.com']);
 
-    expect((await gateway.generate(ask('verifier'))).model).toEqual(r.roles.verifier);
+    // Claude checks too, and refuses here as well, so the verifier's fallback answers.
+    const checked = await gateway.generate(ask('verifier'));
+    expect(checked.model).toEqual(r.fallbacks.verifier);
+    expect(checked.fellBack).toEqual({ from: r.roles.verifier, by: 'knowsis' });
     expect(hosts.at(-1)).toBe('generativelanguage.googleapis.com');
   });
 
@@ -354,22 +408,18 @@ describe('automaticRoles: the result drives the gateway as it is', () => {
     return { wrote: await family(writes), checked: await family('verifier') };
   }
 
-  /** How many families the connected providers offer to write, read from the catalog. */
-  const families = (connected: ReadonlySet<Provider>) => new Set(offered(connected, 'writer').map((m) => m.family)).size;
-  /** How many families offered can check, outside the writer's, read from the catalog. */
-  const checkers = (connected: ReadonlySet<Provider>) => {
-    const writer = auto(connected).roles.writer;
-    return new Set(offered(connected, 'verifier').map((m) => m.family).filter((f) => !writer || f !== familyOf(writer))).size;
-  };
-  const refusals = COMBINATIONS.filter((s) => families(s) > 0).flatMap((s) => (['planner', 'writer', 'verifier'] as const).map((refuser) => [name(s), refuser, s] as const));
+  const refusals = COMBINATIONS.filter((s) => offered(s, 'writer').length > 0).flatMap((s) => (['planner', 'writer', 'verifier'] as const).map((refuser) => [name(s), refuser, s] as const));
 
-  it.each(refusals)('%s, the %s refuses: another family answers, and checks come from a family that did not write whenever three are offered', async (_n, refuser, connected) => {
-    const n = families(connected);
+  it.each(refusals)('%s, the %s refuses: another family answers, and checks come from a family that did not write whenever one is spare', async (_n, refuser, connected) => {
+    const { roles } = auto(connected);
     const outcome = answeredBy(connected, refuser === 'planner' ? 'planner' : 'writer', refuser);
-    // A fallback is another family than its Role's; the verifier's is never the writer's either, so it needs two families that check.
-    if (refuser === 'verifier' ? checkers(connected) < 2 : n < 2) return expect(outcome).rejects.toMatchObject({ problem: 'refused' });
+    // A fallback is another family than its Role's; the verifier's is never the writer's either (ADR 0004). Read from the catalog.
+    const avoid = new Set([roles[refuser], refuser === 'verifier' ? roles.writer : undefined].flatMap((c) => (c ? [familyOf(c)] : [])));
+    const others = new Set(offered(connected, refuser).filter((m) => m.provider !== 'companion' && !avoid.has(m.family)).map((m) => m.family));
+    if (!others.size) return expect(outcome).rejects.toMatchObject({ problem: 'refused' });
     const { wrote, checked } = await outcome;
-    expect(wrote !== checked).toBe(n >= 3);
+    // A refused writer's fallback is not the verifier's family while a third family is offered; a refused verifier is never answered by the writer's.
+    expect(wrote !== checked).toBe(refuser === 'verifier' || [...others].some((f) => f !== familyOf(roles.verifier!)));
   });
 });
 
@@ -391,12 +441,51 @@ describe('automaticRoles: the ChatGPT plan', () => {
     expect(plan).toMatchObject({ sameFamily: true });
   });
 
-  it('keeps a key before the plan, and checks with another family when one is connected', () => {
-    const both = automaticRoles(new Set<Provider>(['openai', 'chatgpt']), { planModels: listed });
-    expect(both.roles.writer?.provider).toBe('openai');
-    const withClaude = automaticRoles(new Set<Provider>(['anthropic', 'chatgpt']), { planModels: listed });
-    expect(familyOf(withClaude.roles.writer!)).toBe('claude');
-    expect(withClaude.roles.verifier).toMatchObject({ provider: 'chatgpt' });
-    expect(withClaude.sameFamily).toBe(false);
+  it('does not tell a person who has only the plan to add a key', () => {
+    const plan = automaticRoles(new Set<Provider>(['chatgpt']), { planModels: listed });
+    if (!plan.sameFamily) throw new Error('expected the check to share the writer’s family');
+    expect(plan.warning).toBe(SAME_FAMILY_WARNING);
+    expect(plan.warning).not.toMatch(/key/i);
+  });
+
+  const withPlan = (...keys: Provider[]) => automaticRoles(new Set<Provider>([...keys, 'chatgpt']), { localModels: LOCAL, planModels: listed });
+
+  it.each([['a Claude key', 'anthropic'], ['an OpenAI key', 'openai'], ['a Gemini key', 'google'], ['an OpenRouter key', 'openrouter']] as const)('%s too: the plan still writes and checks, so the check stays in the plan’s family', (_n, key) => {
+    const r = withPlan(key);
+    for (const role of ['planner', 'writer', 'verifier', 'vision', 'coder', 'fast'] as const) expect(r.roles[role], role).toMatchObject({ provider: 'chatgpt' });
+    expect(r.sameFamily).toBe(true);
+  });
+
+  it('a key named as the main provider keeps the plan out of the Roles it can fill', () => {
+    const r = automaticRoles(new Set<Provider>(['anthropic', 'chatgpt']), { planModels: listed, main: 'anthropic' });
+    for (const role of Role.options.filter((role) => role !== 'transcriber')) expect(r.roles[role]?.provider, role).toBe('anthropic');
+  });
+
+  it('a Gemini key too: Gemini still transcribes, as it does without the plan', () => {
+    expect(withPlan('google').roles.transcriber).toEqual(choose('google').roles.transcriber);
+  });
+
+  it('a key too: it answers what the plan refuses, when it is another family', () => {
+    expect(withPlan('anthropic').fallbacks.writer).toMatchObject({ provider: 'anthropic' });
+    expect(withPlan('google').fallbacks.verifier).toMatchObject({ provider: 'google' });
+    expect(withPlan('openai').fallbacks).toEqual({});
+  });
+
+  const WITH_PLAN = COMBINATIONS.filter((s) => s.has('chatgpt')).map((s) => [name(s), s] as const);
+  const without = (connected: ReadonlySet<Provider>) => new Set([...connected].filter((p) => p !== 'chatgpt'));
+
+  it.each(WITH_PLAN)('%s: a Role the plan can fill is the plan’s; the rest are what they are without it', (_n, connected) => {
+    const r = automaticRoles(connected, { localModels: LOCAL, planModels: listed });
+    const before = auto(without(connected));
+    for (const role of Role.options) {
+      if (openai(role)) expect(r.roles[role], role).toMatchObject({ provider: 'chatgpt' });
+      else expect(r.roles[role], role).toEqual(before.roles[role]);
+    }
+  });
+
+  it.each(WITH_PLAN)('%s: a plan that lists no model Knowsis knows changes nothing for the other providers', (_n, connected) => {
+    for (const planModels of [[], ['a-model-of-tomorrow']]) {
+      expect(automaticRoles(connected, { localModels: LOCAL, planModels })).toEqual(auto(without(connected)));
+    }
   });
 });
