@@ -254,8 +254,8 @@ def window(monkeypatch, starts=True, browser=True, answer=False, update=False, c
             self.started = self.should_exit = False
 
         def run(self):
-            self.started = starts  # with its port taken, uvicorn ends before it starts
-            while starts and not self.should_exit:
+            self.started = starts  # with its port taken, uvicorn ends before it starts; "died": it started and then ended
+            while starts is True and not self.should_exit:
                 time.sleep(0.01)
 
     def askyesno(title, message, **options):
@@ -1035,6 +1035,14 @@ def test_the_mac_window_asks_nothing_while_its_server_is_not_running_because_ano
     module, root, lines, button = window(monkeypatch, starts=False, update=True, answer=True)
     assert module.asked == []
     assert shown(lines) == [module.STOPPED, module.MAC]
+
+
+def test_the_mac_window_asks_nothing_once_its_server_has_stopped(latest, frozen, monkeypatch):
+    # After an update that did not start, for one, the server is stopped: no install until the App is opened again.
+    latest("app-v99.0.0")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    module, root, lines, button = window(monkeypatch, starts="died", update=True, answer=True)
+    assert module.asked == []
 
 
 def test_the_mac_window_shows_the_update_line_and_closes_itself_when_the_new_app_has_started(
