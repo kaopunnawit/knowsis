@@ -31,6 +31,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -279,6 +280,8 @@ class Update:
             self.install()
         except Exception as error:
             print(f"The update was not done in place: {error!r}", flush=True)
+            if not isinstance(error, (Failed, Fallback)):
+                traceback.print_exc()  # an error this code did not expect: the log says where
             if isinstance(error, Failed):
                 self.set(State.COULD_NOT, reason=error.args[0])
                 return
