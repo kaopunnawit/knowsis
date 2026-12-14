@@ -175,7 +175,7 @@ export function createGateway({ connections, roles, fallbacks = {}, fetch }: Gat
       try {
         return await call(primary, request);
       } catch (error) {
-        if (!(error instanceof GatewayError && error.problem === 'refused') || !fallback) throw error;
+        if (!(error instanceof GatewayError && error.problem === 'refused') || !fallback || sameModel(fallback, primary)) throw error;
         const answer = await call(fallback, request);
         return { ...answer, fellBack: { from: primary, by: 'knowsis' } };
       }
@@ -183,9 +183,11 @@ export function createGateway({ connections, roles, fallbacks = {}, fetch }: Gat
   };
 }
 
+const sameModel = (a: ModelChoice, b: ModelChoice) => a.provider === b.provider && a.model === b.model;
+
 /** The models of none of these families, in order, each model once. */
 const otherFamilies = (avoid: readonly string[], choices: Array<ModelChoice | undefined>): ModelChoice[] =>
-  choices.filter((c, i): c is ModelChoice => !!c && !avoid.includes(familyOf(c)) && choices.findIndex((d) => d?.provider === c.provider && d.model === c.model) === i);
+  choices.filter((c, i): c is ModelChoice => !!c && !avoid.includes(familyOf(c)) && choices.findIndex((d) => d && sameModel(c, d)) === i);
 
 /** A quota that a short wait does not bring back: the day's, one the key never had, or an account with no money in it. */
 const SPENT = /per[-_ ]?day|limit: 0\b|insufficient_quota|billing_not_active|spending cap|credit balance|credits are depleted/;
