@@ -24,6 +24,7 @@ import knowsis_companion
 import knowsis_companion.server
 import releases_stand_in
 
+PYTHON = sys.executable  # before a test sets it to the App it stands in for
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "knowsis_app.py"
 STUDIO = "https://knowsis.vercel.app"
 CHROME, EDGE, FIREFOX = "com.google.Chrome", "com.microsoft.edgemac", "org.mozilla.firefox"
@@ -799,7 +800,9 @@ class Mac:
                 self.starts("0.0.1" if self.new_app == "answers as another version" else self.version)
         elif command[0] == "ps" and self.hung:
             token = self.started[0][0][5].removeprefix("KNOWSIS_UPDATE=")
-            lines = f"{self.hung.pid} /Knowsis App KNOWSIS_UPDATE={token}\n{self.bystander.pid} /Something else\n"
+            program = f"{self.bundle}/Contents/MacOS/Knowsis App"
+            browser = f"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome KNOWSIS_UPDATE={token}"  # it inherited the token
+            lines = f"{self.hung.pid} {program} KNOWSIS_UPDATE={token}\n{self.bystander.pid} {browser}\n"
             return SimpleNamespace(returncode=0, stdout=lines.encode())
         return SimpleNamespace(returncode=0, stdout=b"")
 
@@ -1007,31 +1010,74 @@ def test_the_swap_is_one_exchange_of_two_paths_on_a_real_mac(tmp_path):
 
 def test_stopping_what_an_update_started_leaves_every_other_process_alone(monkeypatch):
     module = load()
-    ours, other = subprocess.Popen(["sleep", "60"]), subprocess.Popen(["sleep", "60"])
+    bundle = Path("/Applications/Knowsis App.app")
+    program = f"{bundle}/Contents/MacOS/Knowsis App"
+    ours, other_token, browser, nearby = (subprocess.Popen(["sleep", "60"]) for _ in range(4))
     try:
-        ps = f"{ours.pid} /Knowsis App KNOWSIS_UPDATE=abc123\n{other.pid} /Knowsis App KNOWSIS_UPDATE=zzz999\n".encode()
+        ps = (
+            f"{ours.pid} {program} KNOWSIS_UPDATE=abc123\n"
+            f"{other_token.pid} {program} KNOWSIS_UPDATE=zzz999\n"
+            f"{browser.pid} /Applications/Google Chrome.app/Contents/MacOS/Google Chrome KNOWSIS_UPDATE=abc123 PATH={bundle}/Contents\n"
+            f"{nearby.pid} {bundle}.old/Contents/MacOS/Knowsis App KNOWSIS_UPDATE=abc123\n"
+        ).encode()
         monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=ps))
-        module.stop_started("abc123")
-        assert ours.wait(5) is not None and other.poll() is None
+        module.stop_inside(bundle, "abc123")
+        assert ours.wait(5) is not None
+        assert [p.poll() for p in (other_token, browser, nearby)] == [None] * 3
     finally:
-        ours.kill()
-        other.kill()
+        for process in (ours, other_token, browser, nearby):
+            process.kill()
 
 
-def test_stopping_what_an_update_started_finds_it_by_the_token_in_its_environment_on_a_real_mac():
+def program_in(folder, wait=("-c", "import time; time.sleep(60)"), **env):
+    """A process that waits, with the path of a program in `folder` as its own: what ps shows of a running App."""
+    program = folder / "Contents" / "MacOS" / "Knowsis App"
+    program.parent.mkdir(parents=True, exist_ok=True)
+    program.touch()
+    return subprocess.Popen([str(program), *wait], executable=PYTHON, env={**os.environ, **env})
+
+
+def test_stopping_what_an_update_started_finds_it_by_its_program_and_the_token_on_a_real_mac(tmp_path):
     if sys.platform != "darwin":
         pytest.skip("ps eww is macOS's")
     token = os.urandom(8).hex()
+    bundle = tmp_path / "Knowsis App.app"
     # Not /bin/sleep: ps does not show the environment of a program that macOS itself ships.
-    wait = [sys.executable, "-c", "import time; time.sleep(60)"]
-    ours, other = subprocess.Popen(wait, env={**os.environ, "KNOWSIS_UPDATE": token}), subprocess.Popen(wait)
+    ours, other_token = program_in(bundle, KNOWSIS_UPDATE=token), program_in(bundle)
+    browser = program_in(tmp_path / "Chrome.app", KNOWSIS_UPDATE=token)  # a browser that inherited the token
     try:
         time.sleep(1)
-        load().stop_started(token)
-        assert ours.wait(5) is not None and other.poll() is None
+        load().stop_inside(bundle, token)
+        assert ours.wait(5) is not None and other_token.poll() is None and browser.poll() is None
     finally:
-        ours.kill()
-        other.kill()
+        for process in (ours, other_token, browser):
+            process.kill()
+
+
+def test_a_copy_that_a_kill_left_running_is_stopped_with_its_folder_at_the_next_ordinary_start_on_a_real_mac(
+    frozen, monkeypatch, tmp_path
+):
+    if sys.platform != "darwin":
+        pytest.skip("ps is macOS's")
+    bundle = tmp_path / "Applications" / "Knowsis App.app"
+    module = load()
+    stage = module.staging(bundle)
+    monkeypatch.setattr(sys, "executable", str(bundle / "Contents" / "MacOS" / "Knowsis App"))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
+    wait = ["-c", "import time; time.sleep(60)"]
+    orphan = program_in(stage / "Knowsis App.app")  # the copy, proved on its spare port when the App was killed
+    installed = program_in(bundle)  # another App, in the installed place
+    in_its_words = [PYTHON, *wait, str(stage / "Knowsis App.app" / "Contents" / "MacOS" / "Knowsis App")]
+    names_it = subprocess.Popen(in_its_words, env={**os.environ, "PWD": str(stage / "Knowsis App.app")})  # runs from elsewhere
+    try:
+        time.sleep(1)
+        module.remove_leftovers()
+        assert orphan.wait(5) is not None, "the copy kept serving"
+        assert installed.poll() is None and names_it.poll() is None
+        assert not stage.exists()
+    finally:
+        for process in (orphan, installed, names_it):
+            process.kill()
 
 
 def test_the_old_app_copes_with_the_new_one_having_removed_the_old_copy_already(mac_update):

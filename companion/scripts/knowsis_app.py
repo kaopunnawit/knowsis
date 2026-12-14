@@ -178,15 +178,17 @@ def staging(bundle: Path) -> Path:
 
 
 def remove_leftovers() -> None:
-    """After an update that was cut short: removes the App it set aside, or half-copied, beside this one, and its
-    temporary folder, whose disk image it detaches first. Only the built App: the Companion from source has no update.
-    Not the App an update started (it carries the update's token): the old App removes the folder when the update has
-    worked, and the next ordinary start does when it has not."""
+    """After an update that was cut short: stops the copy it was proving, if a kill left it running, and removes the App
+    it set aside, or half-copied, beside this one, and its temporary folder, whose disk image it detaches first. Only
+    the built App: the Companion from source has no update. Not the App an update started (it carries the update's
+    token): the old App removes the folder when the update has worked, and the next ordinary start does when it has not."""
     if not getattr(sys, "frozen", False):
         return
     if "KNOWSIS_UPDATE" in os.environ:
         return  # an update is still proving this App, and the old App it may need to put back is in that folder
-    shutil.rmtree(staging(installed()), ignore_errors=True)
+    stage = staging(installed())
+    stop_inside(stage)  # a copy that was being proved when a kill ended its App is still serving
+    shutil.rmtree(stage, ignore_errors=True)
     for folder in Path(tempfile.gettempdir()).glob("knowsis-update-*"):
         subprocess.run(["hdiutil", "detach", "-force", folder / "image"], capture_output=True)
         shutil.rmtree(folder, ignore_errors=True)
@@ -226,12 +228,16 @@ def exchange(first: Path, second: Path) -> None:
         raise OSError(error, os.strerror(error), str(first))
 
 
-def stop_started(token: str) -> None:
-    """Stops the processes that `open` started with this token in their environment (ps eww shows it): nothing else has it."""
+def stop_inside(folder: Path, token: str = "") -> None:
+    """Stops the other processes whose program is inside `folder` (their line in ps begins with its path) and, when a
+    token is given, that have it in their environment (ps eww shows it): a browser the new App started has the token
+    too, and its program is not in the App."""
+    prefix = os.fsencode(folder) + b"/"
     for line in subprocess.run(["ps", "eww", "-ax", "-o", "pid=,command="], capture_output=True).stdout.splitlines():
-        if token.encode() in line and (pid := int(line.split()[0])) != os.getpid():
+        pid, _, command = line.strip().partition(b" ")
+        if command.lstrip().startswith(prefix) and token.encode() in command and int(pid) != os.getpid():
             with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGTERM)
+                os.kill(int(pid), signal.SIGTERM)
 
 
 class State(enum.Enum):
@@ -415,7 +421,7 @@ class Update:
                 time.sleep(0.5)
         except Exception as error:
             print(f"The new App did not start: {error!r}", flush=True)
-            stop_started(token)
+            stop_inside(bundle, token)
             try:
                 exchange(new, bundle)  # the old App at its name again, the new one in the staging folder
             except OSError as back:
