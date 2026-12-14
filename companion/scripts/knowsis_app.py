@@ -48,6 +48,7 @@ TIMEOUT = 10  # seconds a check waits for GitHub
 UPDATE_TITLE = "Knowsis App update"
 STOP_WAIT = 15  # seconds the server has to stop, so that the new App finds its port free
 START_WAIT = 60  # seconds the new App has to answer on that port before the update is undone
+BUSY_WAIT = 5 * 60  # seconds the update waits, once it is ready to swap, for the Studio's work to end
 BUNDLE_ID = "io.github.kaopunnawit.knowsis"
 UPDATE_YES = "Yes downloads the update and restarts the Knowsis App. Anything it is transcribing or answering for the Studio stops."
 DOWNLOAD_YES = "Yes opens the download in your browser. When it has finished, close this Knowsis App and open the new one."
@@ -66,6 +67,7 @@ NOT_THE_APP = (
     "too, the release itself may be at fault."
 )
 BUSY = "The Knowsis App is working for the Studio right now, so it did not update. It asks again at the next check."
+CLOSED = "The window was closed, so the update stopped before it changed anything."
 NOT_STARTED = "The update did not start, so the old Knowsis App is back where it was. Close this window and open Knowsis App again."
 NOT_PUT_BACK = (
     "The update did not start, and the old Knowsis App could not be put back where it was. The releases page is opening "
@@ -244,6 +246,7 @@ def stop_inside(folder: Path, token: str = "") -> None:
 class State(enum.Enum):
     DOWNLOADING = "downloading"
     INSTALLING = "installing"
+    WAITING = "waiting"
     RESTARTING = "restarting"
     COULD_NOT = "could not"
 
@@ -258,20 +261,21 @@ class Failed(Exception):
 
 class Update:
     """One update in place on a Mac, as the line of text that says where it is: DOWNLOADING (with a percentage),
-    INSTALLING, RESTARTING, or COULD_NOT. Everything up to the swap leaves the installed App as it was. The swap is one
+    INSTALLING, WAITING (for the Studio's work to end), RESTARTING, or COULD_NOT. Everything up to the swap leaves the installed App as it was. The swap is one
     exchange, so the App's name always has a whole App at it; the old App is kept in the staging folder until the new
     one answers on the port, and put back if it does not. `finished` is the new App answering: this one may quit."""
 
     def __init__(self, server, report=lambda line: None):
         self.server, self.report = server, report
         self.state, self.percent, self.version, self.reason = None, 0, "", ""
-        self.finished, self.worker = False, None
+        self.finished, self.worker, self.closed = False, None, False  # closed: the person closed the window
 
     @property
     def line(self) -> str:
         return {
             State.DOWNLOADING: f"Downloading Knowsis App {self.version}: {self.percent}%",
             State.INSTALLING: f"Installing Knowsis App {self.version}.",
+            State.WAITING: f"Waiting for the Studio's work to finish, to install Knowsis App {self.version}.",
             State.RESTARTING: "Restarting the Knowsis App.",
             State.COULD_NOT: self.reason,
         }[self.state]
@@ -287,7 +291,7 @@ class Update:
     @property
     def committed(self) -> bool:
         """Whether the exit must wait: from the copy to the end the update runs what an exit would cut short."""
-        return self.running and self.state in (State.INSTALLING, State.RESTARTING)
+        return self.running and self.state in (State.INSTALLING, State.WAITING, State.RESTARTING)
 
     def start(self, version: str) -> None:
         if not self.running:
@@ -313,6 +317,19 @@ class Update:
     def idle(self) -> None:
         if busy():
             raise Failed(BUSY)
+
+    def ready(self) -> None:
+        """Just before the swap, where nothing has changed yet: gives the Studio's work, which may have started during
+        the download, BUSY_WAIT to end, and stops if the person closed the window meanwhile."""
+        if busy():
+            self.set(State.WAITING)
+            end = time.monotonic() + BUSY_WAIT
+            while busy() and not self.closed and time.monotonic() < end:
+                time.sleep(0.5)
+            self.set(State.INSTALLING)
+        if self.closed:
+            raise Failed(CLOSED)
+        self.idle()
 
     def fetch(self, to: Path) -> None:
         """The release's file for this system into `to`, with the progress in 5% steps, and its size checked."""
@@ -395,7 +412,7 @@ class Update:
                 tool("ditto", source, new)
                 self.proves(new)
                 self.genuine(new)  # the copy that is swapped in, not only the image it came from, and still whole after it ran
-                self.idle()  # a download takes minutes, and the Studio may have started work since Yes
+                self.ready()
             except BaseException:
                 shutil.rmtree(stage, ignore_errors=True)
                 raise
@@ -514,6 +531,7 @@ def window() -> int:
     def stop() -> None:
         nonlocal leaving
         companion.should_exit = True
+        update.closed = True  # an update that has not swapped yet stops there: nothing is changed, and the App quits
         if update.committed:  # an update that has swapped the App in is not left without its undo
             leaving = True
             root.withdraw()  # at once: Tk's thread must not wait, or the person will Force Quit
