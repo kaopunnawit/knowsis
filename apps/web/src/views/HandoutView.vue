@@ -158,12 +158,13 @@ function pickPapers(event: Event) {
   paperFiles.value = [...paperFiles.value, ...pickedPapers(event)];
 }
 
-/** Shows each state a run saves; a new Job closes the form it was started from. */
+/** Shows each state a run saves; a new Job closes the form it was started from and clears the last Job's preview. */
 function show(j: HandoutJob) {
   if (saved.value?.id !== j.id) {
     starting.value = false;
     lectures.value = [];
     paperFiles.value = [];
+    preview.value = undefined;
   }
   saved.value = j;
 }
