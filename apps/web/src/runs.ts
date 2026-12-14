@@ -28,6 +28,16 @@ export function holdLock(name: string): Promise<() => void> {
   });
 }
 
+const queues = new Map<string, Promise<unknown>>();
+
+/** Runs after every run that asked for `name` before it, waiting its turn: Web Locks across tabs, or a queue in this tab when Web Locks is absent. */
+export async function inTurn<T>(name: string, run: () => Promise<T>): Promise<T> {
+  if (globalThis.navigator?.locks) return navigator.locks.request(name, run);
+  const turn = (queues.get(name) ?? Promise.resolve()).then(run);
+  queues.set(name, turn.catch(() => undefined));
+  return turn;
+}
+
 /** Pause keeps a halted Job as it is; Stop marks it stopped by the person. */
 export type Halt = 'pause' | 'stop';
 /** What a turn that can be halted carries: its controller, and once halted, which button did it. */
