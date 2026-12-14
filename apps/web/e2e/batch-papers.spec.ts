@@ -179,31 +179,66 @@ test('the first Job of a block is not deleted while the block is still being rea
   for (const name of NAMES.slice(0, count)) await approveAndRead(page, name);
 });
 
-test('the first Job of a block says its block is still being read, in the Library’s Delete answer and on its own screen', async ({ page, browser }) => {
-  // Each page takes a moment to encode, so the block is still being read when the first Job is saved and for seconds after.
-  await page.addInitScript(() => {
+/** Each page takes `ms` to encode, so a block is still being read for seconds after its first Job is saved. */
+const slowPages = (page: Page, ms: number) =>
+  page.addInitScript((delay) => {
     const toBlob = HTMLCanvasElement.prototype.toBlob;
     HTMLCanvasElement.prototype.toBlob = function (...args) {
-      setTimeout(() => toBlob.apply(this, args), 150);
+      setTimeout(() => toBlob.apply(this, args), delay);
     };
-  });
+  }, ms);
+
+/** The id of the Job saved under `title`, once it is saved. */
+const savedAs = (page: Page, title: string) =>
+  page.evaluate(async (name) => {
+    const { listAllJobs } = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
+    for (;;) {
+      const saved = (await listAllJobs()).find((j) => j.kind === 'handout' && j.title === name);
+      if (saved) return saved.id;
+      await new Promise((later) => setTimeout(later, 5));
+    }
+  }, title);
+
+const STILL_READ = 'is in a block that is still being read, in this tab or another.';
+
+test('the first Job of a block says its block is still being read, in the Library’s Delete answer and on its own screen', async ({ page, browser }) => {
+  await slowPages(page, 150);
   const status = page.locator('.inset[role=status]');
   await queueKeyBlock(page, browser, 3, async () => {
-    const holder = await page.evaluate(async () => {
-      const { listAllJobs } = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
-      for (;;) {
-        const [saved] = await listAllJobs();
-        if (saved) return saved.id;
-        await new Promise((later) => setTimeout(later, 5));
-      }
-    });
+    const holder = await savedAs(page, 'lecture-01');
     await page.goto('#/library');
     await page.getByRole('button', { name: 'Delete lecture-01' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(status).toHaveText('The handout “lecture-01” is in a block that is still being read, in this tab or another. Delete it when the block is read.');
+    await expect(status).toHaveText(`The handout “lecture-01” ${STILL_READ} Delete it when the block is read.`);
     await page.goto(`#/handout?job=${holder}`);
     await page.getByRole('button', { name: /^Continue:/ }).click();
-    await expect(status).toHaveText('This handout is in a block that is still being read, in this tab or another. Wait until the block is read, then try again.');
+    await expect(status).toHaveText(`This handout ${STILL_READ} Wait until the block is read, then try again.`);
+  });
+});
+
+test('a Job another tab runs while its block is still being read is told it is running, not that its block is being read', async ({ page, browser, context }) => {
+  await slowPages(page, 400);
+  const status = page.locator('.inset[role=status]');
+  await queueKeyBlock(page, browser, 4, async () => {
+    // A second tab resumes the batch: it cannot run lecture-01, which the read holds, so it runs lecture-02 and no model answers.
+    const other = await context.newPage();
+    await connect(other);
+    await silenceModels(other);
+    await other.goto('#/handout');
+    const second = await savedAs(other, 'lecture-02');
+    await other.goto('#/library');
+    await other.getByRole('button', { name: 'Resume the batch' }).click();
+    await expect(row(other, 'lecture-02')).toContainText('Running');
+
+    // The tab that reads the block is not the one that runs lecture-02.
+    await page.goto('#/library');
+    await page.getByRole('button', { name: 'Delete lecture-02' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(status).toHaveText('The handout “lecture-02” is running. Delete it when the run ends.');
+    await page.goto(`#/handout?job=${second}`);
+    await page.getByRole('button', { name: /^Continue:/ }).click();
+    await expect(status).toHaveText('This handout is already running in another tab of Knowsis.');
+    await other.close();
   });
 });
 

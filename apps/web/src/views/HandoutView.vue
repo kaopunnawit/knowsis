@@ -219,7 +219,7 @@ async function run() {
   try {
     const res = await runJob(id, { show });
     if (res.job) saved.value = res.job;
-    if (res.status === 'locked') notice.value = await lockedNotice(id, saved.value?.batch);
+    if (res.status === 'locked') notice.value = await lockedNotice(id, saved.value);
   } catch (e) {
     fail(e, 'Running the handout', before);
   }

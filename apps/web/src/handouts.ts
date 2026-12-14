@@ -201,12 +201,12 @@ export async function queueHandouts(files: File[], options: HandoutOptions): Pro
 
 const rerun = new Set<string>();
 
-/** Whether the PDFs of a batch are still being read, in this tab or another: until then its first Job is in use, though nothing runs it. */
-export const beingRead = async (batch: string | undefined): Promise<boolean> => batch !== undefined && (await tryLock(`knowsis-read-${batch}`, async () => undefined)).locked;
+/** Whether the Job holds its block's papers and the block's PDFs are still being read, in this tab or another: until then it is in use, though nothing runs it. Any other Job in use is running. */
+export const beingRead = async (job: HandoutJob | undefined): Promise<boolean> => job?.batch !== undefined && job.papers.length > 0 && !job.papersAt && (await tryLock(`knowsis-read-${job.batch}`, async () => undefined)).locked;
 
-export async function lockedNotice(id: string, batch: string | undefined): Promise<string> {
+export async function lockedNotice(id: string, job: HandoutJob | undefined): Promise<string> {
   if (live[id]?.step !== undefined) return 'This handout is already running in this tab.';
-  return (await beingRead(batch))
+  return (await beingRead(job))
     ? 'This handout is in a block that is still being read, in this tab or another. Wait until the block is read, then try again.'
     : 'This handout is already running in another tab of Knowsis.';
 }

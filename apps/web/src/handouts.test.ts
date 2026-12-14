@@ -626,14 +626,18 @@ describe('reading lectures when the browser runs out of space', () => {
       await vi.waitFor(() => expect(reads).toBe(2));
       const [holder] = [...store.values()];
       expect(await inUse(holder!.id)).toBe(true);
-      expect(await beingRead(holder!.batch)).toBe(true);
-      expect(await lockedNotice(holder!.id, holder!.batch)).toBe('This handout is in a block that is still being read, in this tab or another. Wait until the block is read, then try again.');
+      expect(await beingRead(holder)).toBe(true);
+      expect(await lockedNotice(holder!.id, holder)).toBe('This handout is in a block that is still being read, in this tab or another. Wait until the block is read, then try again.');
+      // A Job of the block that another tab runs is not the one the read holds, whatever the block is doing.
+      const other = { ...holder!, id: 'other', papersAt: holder!.id };
+      expect(await beingRead(other)).toBe(false);
+      expect(await lockedNotice(other.id, other)).toBe('This handout is already running in another tab of Knowsis.');
       release();
       await queue;
-      expect(await beingRead(holder!.batch)).toBe(false);
-      expect(await lockedNotice(holder!.id, holder!.batch)).toBe('This handout is already running in another tab of Knowsis.');
+      expect(await beingRead(holder)).toBe(false);
+      expect(await lockedNotice(holder!.id, holder)).toBe('This handout is already running in another tab of Knowsis.');
       live[holder!.id] = { step: 'Pages' };
-      expect(await lockedNotice(holder!.id, holder!.batch)).toBe('This handout is already running in this tab.');
+      expect(await lockedNotice(holder!.id, holder)).toBe('This handout is already running in this tab.');
     });
 
     it('is let go when a Stop ends the read', async () => {
