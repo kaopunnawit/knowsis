@@ -1,7 +1,9 @@
 """How the Knowsis App's download (scripts/knowsis_app.py) runs on each system."""
 
 import ctypes
+import http.server
 import importlib.util
+import json
 import os
 import plistlib
 import shutil
@@ -9,6 +11,7 @@ import socket
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -97,18 +100,9 @@ def console(monkeypatch, platform):
     module.opened = []
     monkeypatch.setattr(module.webbrowser, "open", lambda url: module.opened.append(url) or True)
     monkeypatch.setattr(module.threading, "Timer", lambda *a: timers.append(a) or type("T", (), {"start": lambda self: None})())
-
-    class Server:  # what uvicorn's Server gives the console: a handle that can stop it, and the loop that serves
-        should_exit = False
-        config = SimpleNamespace(port=0)
-
-        def run(self):
-            served.append("serve")
-
-    monkeypatch.setattr(knowsis_companion.server, "server", Server)
-    monkeypatch.setattr(knowsis_companion.server, "end_on_console_close", lambda: served.append("console handler"))
+    monkeypatch.setattr(module, "main", lambda arguments: served.append(arguments) or 0)
     assert module.console() == 0
-    assert served == ["console handler", "serve"]
+    assert served == [["serve"]]
     return module, timers
 
 
@@ -178,7 +172,7 @@ def test_on_windows_the_studio_opens_in_the_default_browser_as_before(app, monke
     assert asked == [["default browser", STUDIO]]
 
 
-def window(monkeypatch, starts=True, browser=True, answer=False, update=False, checks_while_open=0, restarts=None):
+def window(monkeypatch, starts=True, browser=True, answer=False, update=False, checks_while_open=0, restarts=None, close_on=None):
     """Runs the Mac window with a stand-in Tk and server: the server starts (or finds its port taken), Tk's
     loop turns a few times, then the person closes the window. With `update`, the loop goes on until the pop-up
     has been asked and answered, and a few turns after; `checks_while_open` more daily checks find the release
@@ -244,7 +238,7 @@ def window(monkeypatch, starts=True, browser=True, answer=False, update=False, c
             asked_for = 0
             for turn in range(250):
                 asked_for += bool(module.asked)
-                if self.quit_asked or (turn >= 10 and (asked_for >= 10 or not update) and not restarts):
+                if self.quit_asked or (close_on and close_on.is_set()) or (turn >= 10 and (asked_for >= 10 or not update) and not restarts):
                     break  # with a newer release, until it was asked about, and a restart until the window quits
                 if self.later:
                     command, args = self.later.pop(0)
@@ -326,7 +320,8 @@ def test_the_mac_window_has_a_menu_bar_of_its_own_instead_of_tks_file_menu_and_d
 
 
 QUESTION = "Knowsis App 99.0.0 is available. You have 0.1.3. Update it now?"
-YES = "Yes downloads the update and restarts the Knowsis App. Anything it is transcribing stops."
+YES = "Yes downloads the update and restarts the Knowsis App. Anything it is transcribing or answering for the Studio stops."
+DOWNLOAD_YES = "Yes opens the download in your browser. When it has finished, close this Knowsis App and open the new one."
 BROWSER = "The download is opening in your browser. When it has finished, close this Knowsis App and open the new one."
 IDYES, IDNO = 6, 7
 MB_YESNO, MB_ICONQUESTION, MB_TOPMOST = 0x4, 0x20, 0x40000
@@ -493,18 +488,16 @@ def windows_boxes(monkeypatch, answer):
     return boxes
 
 
-def test_the_windows_console_prints_it_and_asks_yes_or_no_in_front_and_when_it_cannot_update_in_place_yes_opens_the_exe(
-    latest, frozen, monkeypatch, capsys, tmp_path
+def test_the_windows_console_prints_it_and_asks_yes_or_no_in_front_and_yes_opens_the_exe(
+    latest, frozen, monkeypatch, capsys
 ):
+    # Windows does not update in place yet: Yes opens the download in the browser, as before.
     page = latest("app-v99.0.0")
-    # This copy of the App has nothing to swap in (the page sends no file), so Yes ends in the browser.
-    (tmp_path / "KnowsisApp.exe").write_bytes(b"MZ the running one")
-    monkeypatch.setattr(sys, "executable", str(tmp_path / "KnowsisApp.exe"))
     boxes = windows_boxes(monkeypatch, answer=True)
     module, timers = console(monkeypatch, "win32")
     until(lambda: module.opened)
     text, title, flags = boxes[0]
-    assert (text, title) == (f"{QUESTION}\n\n{YES}", "Knowsis App update")
+    assert (text, title) == (f"{QUESTION.replace('Update', 'Download')}\n\n{DOWNLOAD_YES}", "Knowsis App update")
     assert flags & 0xF == MB_YESNO and flags & 0xF0 == MB_ICONQUESTION and flags & MB_TOPMOST
     assert text in capsys.readouterr().out
     assert module.opened == [f"{page.url}/latest/download/KnowsisApp.exe"]
@@ -598,11 +591,13 @@ def test_a_server_that_never_answers_offers_nothing_once_the_timeout_is_up(app, 
     assert time.monotonic() - started < 2
 
 
-# The update in place: Yes downloads the release, swaps it for the running App and starts it.
+# The update in place, on a Mac: Yes downloads the release, swaps it in, starts it, and keeps the old App until the
+# new one answers.
 
 BUNDLE_ID = "io.github.kaopunnawit.knowsis"
 GOOD_DMG = b"a good disk image " * 250_000  # about 4.5 MB: several progress steps
-GOOD_EXE = b"MZ the new one " * 250_000
+OLD, NEW = b"the old App", b"the new App"
+OPEN = ["open", "-n", "--env", "PYINSTALLER_RESET_ENVIRONMENT=1"]
 
 
 class Server:
@@ -640,26 +635,76 @@ def tree(folder):
     return {str(p.relative_to(folder)): p.read_bytes() if p.is_file() else None for p in sorted(folder.rglob("*"))}
 
 
-def make_bundle(bundle, mark, identifier=BUNDLE_ID):
+def make_bundle(bundle, mark, identifier=BUNDLE_ID, version="99.0.0"):
     (bundle / "Contents" / "MacOS").mkdir(parents=True)
     (bundle / "Contents" / "MacOS" / "Knowsis App").write_bytes(mark)
-    (bundle / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": identifier}))
+    info = {"CFBundleIdentifier": identifier, "CFBundleShortVersionString": version}
+    (bundle / "Contents" / "Info.plist").write_bytes(plistlib.dumps(info))
+
+
+@pytest.fixture(autouse=True)
+def close_what_a_test_opened():
+    opened = []
+    yield opened
+    for close in opened:
+        close()
 
 
 class Mac:
-    """A Mac with the Knowsis App installed in a folder of its own. Only the programs that macOS provides are
-    faked: hdiutil, codesign, ditto and open. Each answers as the real one does, on real files in a temporary folder."""
+    """A Mac with the Knowsis App installed in a folder of its own. Only what macOS provides is faked: hdiutil,
+    codesign, ditto, open, ps and the exchange of two paths. Each does what the real one does, on real files in a
+    temporary folder. `new_app` is what the new App does once started: "answers" on the port as the version the
+    pop-up named, "answers as another version", "never answers" or "hangs" (a release that cannot start)."""
 
-    def __init__(self, monkeypatch, tmp_path, translocated=False):
-        self.folder = tmp_path / "AppTranslocation" / "ABCD" / "d" if translocated else tmp_path / "Applications"
+    def __init__(self, monkeypatch, tmp_path, opened, translocated=False, folder="Applications"):
+        self.folder = tmp_path / "AppTranslocation" / "ABCD" / "d" if translocated else tmp_path / folder
         self.bundle = self.folder / "Knowsis App.app"
-        make_bundle(self.bundle, b"the old App")
-        self.signed, self.identifier = True, BUNDLE_ID
-        self.mounted, self.started, self.commands = [], [], []
+        self.old_copy = Path(str(self.bundle) + ".new")
+        make_bundle(self.bundle, OLD, version="0.1.3")
+        self.signed, self.copy_signed, self.identifier, self.version = True, True, BUNDLE_ID, "99.0.0"
+        self.new_app, self.refuses, self.ditto_fails, self.open_fails = "answers", False, False, False
+        self.mounted, self.started, self.commands, self.exchanges = [], [], [], []
+        self.on_attach, self.hung, self.bystander, self.apps = None, None, None, []
         self.server = Server()
+        opened.append(self.close)
         monkeypatch.setattr(sys, "platform", "darwin")
         monkeypatch.setattr(sys, "executable", str(self.bundle / "Contents" / "MacOS" / "Knowsis App"))
         monkeypatch.setattr(subprocess, "run", self.run)
+
+    def close(self):
+        for app in self.apps:
+            app.shutdown()
+            app.server_close()
+        for process in (self.hung, self.bystander):
+            if process:
+                process.kill()
+
+    def exchange(self, first, second):
+        self.exchanges.append((first, second))
+        if self.refuses:
+            raise PermissionError("macOS does not let an App change an App")
+        spare = Path(str(first) + ".spare")
+        os.rename(first, spare)
+        os.rename(second, first)
+        os.rename(spare, second)
+
+    def starts(self, version):
+        """The new App serving /health on the port."""
+
+        class Health(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"version": version}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        app = http.server.ThreadingHTTPServer(("127.0.0.1", self.server.config.port), Health)
+        threading.Thread(target=app.serve_forever, daemon=True).start()
+        self.apps.append(app)
 
     def run(self, command, check=False, **options):
         command = [str(part) for part in command]
@@ -669,44 +714,72 @@ class Mac:
             if Path(command[-1]).read_bytes() != GOOD_DMG:
                 raise failed  # not a disk image
             mount = Path(command[command.index("-mountpoint") + 1])
-            make_bundle(mount / "Knowsis App.app", b"the new App", self.identifier)
+            make_bundle(mount / "Knowsis App.app", NEW, self.identifier, self.version)
             self.mounted.append(mount)
+            if self.on_attach:
+                self.on_attach()
         elif command[:2] == ["hdiutil", "detach"]:
-            shutil.rmtree(command[2])
-            self.mounted.remove(Path(command[2]))
-            Path(command[2]).mkdir()
-        elif command[0] == "codesign" and not self.signed:
+            if Path(command[-1]).exists():
+                shutil.rmtree(command[-1])
+                self.mounted.remove(Path(command[-1]))
+                Path(command[-1]).mkdir()
+        elif command[0] == "codesign" and not (self.copy_signed if command[-1].endswith(".new") else self.signed):
             raise failed
         elif command[0] == "ditto":
             shutil.copytree(command[1], command[2], symlinks=True)
+            if self.ditto_fails:
+                shutil.rmtree(Path(command[2]) / "Contents" / "MacOS")  # half a copy, as a full disk leaves
+                raise failed
         elif command[0] == "open":
-            self.started.append((command, self.server.should_exit, self.server.listening))
-        return SimpleNamespace(returncode=0, stdout="")
+            if self.open_fails:
+                raise failed
+            kept = (self.old_copy / "Contents" / "MacOS" / "Knowsis App").read_bytes()
+            at_the_name = (self.bundle / "Contents" / "MacOS" / "Knowsis App").read_bytes()
+            self.started.append((command, self.server.should_exit, self.server.listening, kept, at_the_name))
+            if self.new_app == "hangs":
+                self.hung, self.bystander = subprocess.Popen(["sleep", "60"]), subprocess.Popen(["sleep", "61"])
+            elif self.new_app != "never answers":
+                self.starts("0.0.1" if self.new_app == "answers as another version" else self.version)
+        elif command[0] == "ps" and self.hung:
+            token = self.started[0][0][5].removeprefix("KNOWSIS_UPDATE=")
+            lines = f"{self.hung.pid} /Knowsis App KNOWSIS_UPDATE={token}\n{self.bystander.pid} /Something else\n"
+            return SimpleNamespace(returncode=0, stdout=lines.encode())
+        return SimpleNamespace(returncode=0, stdout=b"")
 
 
-def run_update(monkeypatch, tmp_path, latest, frozen, files=None, short=False, **options):
-    """The Mac of `options`, a releases page with a new App, and the update run to its end."""
-    mac = Mac(monkeypatch, tmp_path, **{k: v for k, v in options.items() if k == "translocated"})
+def run_update(monkeypatch, tmp_path, latest, frozen, close_what_a_test_opened, files=None, short=False, **options):
+    """The Mac of `options`, a releases page with a new App, and an Update that has not run."""
+    mac = Mac(monkeypatch, tmp_path, close_what_a_test_opened, **options)
     page = latest("app-v99.0.0", files={"KnowsisApp-mac.dmg": GOOD_DMG} if files is None else files, short=short)
-    browser = []
+    browser, lines = [], []
     module = load()
     monkeypatch.setattr(module.webbrowser, "open", lambda url: browser.append(url) or True)
-    lines = []
-    update = module.Update(mac.server, report=lines.append)
-    return mac, page, module, update, browser, lines
+    monkeypatch.setattr(module, "exchange", mac.exchange)
+    monkeypatch.setattr(module, "START_WAIT", 1)
+    monkeypatch.setattr(module, "STOP_WAIT", 0.3)
+    return mac, page, module, module.Update(mac.server, report=lines.append), browser, lines
 
 
-def test_yes_downloads_the_update_swaps_it_in_and_starts_the_new_app_after_the_server_has_stopped(
-    monkeypatch, tmp_path, latest, frozen
+@pytest.fixture
+def mac_update(monkeypatch, tmp_path, latest, frozen, close_what_a_test_opened):
+    return lambda **options: run_update(monkeypatch, tmp_path, latest, frozen, close_what_a_test_opened, **options)
+
+
+def test_yes_swaps_the_new_app_in_starts_it_after_the_server_has_stopped_and_keeps_the_old_one_until_it_answers(
+    mac_update,
 ):
-    mac, page, module, update, browser, lines = run_update(monkeypatch, tmp_path, latest, frozen)
+    mac, page, module, update, browser, lines = mac_update()
     update.run("99.0.0")
     assert update.state is module.State.RESTARTING and update.finished
-    assert (mac.bundle / "Contents" / "MacOS" / "Knowsis App").read_bytes() == b"the new App"
+    assert (mac.bundle / "Contents" / "MacOS" / "Knowsis App").read_bytes() == NEW
     assert os.listdir(mac.folder) == ["Knowsis App.app"], "nothing is left beside the App"
     assert mac.mounted == [] and ["hdiutil", "attach"] == mac.commands[0][:2]
-    assert [command for command, *_ in mac.started] == [["open", "-n", str(mac.bundle)]]
-    assert [(exited, listening) for _, exited, listening in mac.started] == [(True, False)], "the server had stopped"
+    [(command, stopped, listening, kept, at_the_name)] = mac.started
+    assert command[:4] == OPEN and command[4] == "--env" and command[5].startswith("KNOWSIS_UPDATE=")
+    assert command[6:] == [str(mac.bundle)]
+    assert (stopped, listening) == (True, False), "the server had stopped"
+    assert (kept, at_the_name) == (OLD, NEW), "the old App was still there, and the new one had the name"
+    assert mac.exchanges == [(mac.old_copy, mac.bundle)], "one exchange: the name is never empty"
     assert browser == []
     percents = [line for line in lines if line.endswith("%")]
     assert percents and percents[0].startswith("Downloading Knowsis App 99.0.0: ") and percents[-1].endswith(": 100%")
@@ -715,26 +788,18 @@ def test_yes_downloads_the_update_swaps_it_in_and_starts_the_new_app_after_the_s
 
 
 @pytest.mark.parametrize(
-    "case, why",
-    [
-        ("short", "The update did not download completely."),
-        ("not an image", "The downloaded update is not a good copy of the Knowsis App."),
-        ("unsigned", "The downloaded update is not a good copy of the Knowsis App."),
-        ("wrong id", "The downloaded update is not a good copy of the Knowsis App."),
-        ("locked", "This Knowsis App cannot replace itself where it is. Move it into your Applications folder and open it from there."),
-        ("translocated", "This Knowsis App cannot replace itself where it is. Move it into your Applications folder and open it from there."),
-    ],
+    "case, says",
+    [("translocated", "WHERE_MAC"), ("folder", "WHERE_MAC"), ("applications", "CANNOT_CHANGE"), ("refused", "NOT_ALLOWED")],
 )
-def test_when_the_update_cannot_be_done_the_app_on_disk_is_untouched_and_the_download_opens_in_the_browser(
-    monkeypatch, tmp_path, latest, frozen, case, why
+def test_where_this_mac_does_not_let_the_app_replace_itself_nothing_changes_and_the_download_opens_in_the_browser(
+    mac_update, tmp_path, case, says
 ):
-    files = {"KnowsisApp-mac.dmg": b"not a disk image" if case == "not an image" else GOOD_DMG}
-    mac, page, module, update, browser, lines = run_update(
-        monkeypatch, tmp_path, latest, frozen, files=files, short=case == "short", translocated=case == "translocated"
+    mac, page, module, update, browser, lines = mac_update(
+        translocated=case == "translocated", folder="Documents" if case == "folder" else "Applications"
     )
-    mac.signed, mac.identifier = case != "unsigned", "io.example.other" if case == "wrong id" else BUNDLE_ID
+    mac.refuses = case == "refused"
     before = tree(tmp_path)
-    if case == "locked":
+    if case in ("folder", "applications"):
         os.chmod(mac.folder, 0o555)
         if os.access(mac.folder, os.W_OK):
             pytest.skip("this user can write anywhere")
@@ -743,132 +808,162 @@ def test_when_the_update_cannot_be_done_the_app_on_disk_is_untouched_and_the_dow
     finally:
         os.chmod(mac.folder, 0o755)
     assert update.state is module.State.COULD_NOT and not update.finished
-    assert update.line == f"{why} {BROWSER}"
+    assert update.line == f"{getattr(module, says)} {BROWSER}"
     assert browser == [f"{page.url}/latest/download/KnowsisApp-mac.dmg"]
-    assert tree(tmp_path) == before
+    assert tree(tmp_path) == before, "no .new is left behind, and the App is as it was"
     assert mac.mounted == [] and mac.started == []
 
 
-def test_when_the_server_does_not_stop_the_update_is_installed_but_the_app_asks_to_be_opened_again(
-    monkeypatch, tmp_path, latest, frozen
+def test_an_account_that_cannot_change_the_applications_folder_is_not_told_to_move_the_app_there():
+    module = load()
+    assert module.CANNOT_CHANGE == "This account cannot change your Applications folder, so this Knowsis App cannot replace itself."
+    assert "Move it" in module.WHERE_MAC and "Move it" not in module.CANNOT_CHANGE
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["short", "not an image", "unsigned", "wrong id", "wrong version", "copy is not signed", "busy at yes", "busy after the download"],
+)
+def test_when_the_update_itself_fails_the_app_is_as_it_was_and_the_browser_is_not_sent_for_the_same_file(
+    mac_update, tmp_path, monkeypatch, case
 ):
-    mac, page, module, update, browser, lines = run_update(monkeypatch, tmp_path, latest, frozen)
-    mac.server.stops = False
-    monkeypatch.setattr(module, "STOP_WAIT", 0.3)
-    update.run("99.0.0")
-    assert update.state is module.State.COULD_NOT and not update.finished
-    assert update.line == "The update is installed, but this Knowsis App could not restart. Close it and open Knowsis App again."
-    assert (mac.bundle / "Contents" / "MacOS" / "Knowsis App").read_bytes() == b"the new App"
-    assert browser == [] and mac.started == []
-
-
-def test_a_half_finished_swap_beside_the_app_is_removed_when_the_next_app_starts(app, frozen, monkeypatch, tmp_path):
-    mac = Mac(monkeypatch, tmp_path)
-    monkeypatch.setattr(app, "on_screen", lambda: True)  # this computer may not be a Mac
-    for name in ("Knowsis App.app.old", "Knowsis App.app.new"):
-        make_bundle(mac.folder / name, b"left over")
-    app.run([])
-    assert os.listdir(mac.folder) == ["Knowsis App.app"]
-    assert (mac.bundle / "Contents" / "MacOS" / "Knowsis App").read_bytes() == b"the old App"
-
-
-def test_the_companion_from_source_removes_nothing_at_start(app, monkeypatch, tmp_path):
-    on(monkeypatch, app, "darwin")
-    monkeypatch.setattr(sys, "executable", str(tmp_path / "bin" / "python"))
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "python.old").write_bytes(b"mine")
-    app.run([])
-    assert (tmp_path / "bin" / "python.old").exists()
-
-
-class Windows:
-    """A PC with KnowsisApp.exe in a folder. Only what Windows does is faked: starting a program."""
-
-    def __init__(self, monkeypatch, tmp_path):
-        self.folder = tmp_path / "Downloads"
-        self.folder.mkdir()
-        self.exe = self.folder / "KnowsisApp.exe"
-        self.exe.write_bytes(b"MZ the old one")
-        self.server, self.started = Server(), []
-        monkeypatch.setattr(sys, "platform", "win32")
-        monkeypatch.setattr(sys, "executable", str(self.exe))
-
-        def popen(command, **options):
-            self.started.append((command, options, self.server.should_exit, self.server.listening))
-
-        monkeypatch.setattr(subprocess, "Popen", popen)
-
-
-def windows_update(monkeypatch, tmp_path, latest, file=GOOD_EXE, short=False):
-    pc = Windows(monkeypatch, tmp_path)
-    page = latest("app-v99.0.0", files={"KnowsisApp.exe": file}, short=short)
-    module, browser, lines = load(), [], []
-    monkeypatch.setattr(module.webbrowser, "open", lambda url: browser.append(url) or True)
-    return pc, page, module, module.Update(pc.server, report=lines.append), browser, lines
-
-
-def test_on_windows_yes_swaps_the_running_exe_aside_and_starts_the_new_one_in_a_console_of_its_own(
-    monkeypatch, tmp_path, latest, frozen
-):
-    monkeypatch.setenv("KEEP", "this")
-    pc, page, module, update, browser, lines = windows_update(monkeypatch, tmp_path, latest)
-    update.run("99.0.0")
-    assert update.state is module.State.RESTARTING and update.finished
-    assert pc.exe.read_bytes() == GOOD_EXE
-    assert sorted(os.listdir(pc.folder)) == ["KnowsisApp.exe", "KnowsisApp.exe.old"]
-    assert (pc.folder / "KnowsisApp.exe.old").read_bytes() == b"MZ the old one"
-    [(command, options, exited, listening)] = pc.started
-    assert command == [str(pc.exe)] and (exited, listening) == (True, False)
-    # PyInstaller (6.9 and later): a copy that outlives this one must not reuse the files this one unpacked.
-    assert options["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1" and options["env"]["KEEP"] == "this"
-    assert options["creationflags"] == 0x10  # CREATE_NEW_CONSOLE
-    assert lines[-2:] == ["Installing Knowsis App 99.0.0.", "Restarting the Knowsis App."]
-    assert browser == []
-
-
-@pytest.mark.parametrize("case", ["short", "not a program", "locked"])
-def test_on_windows_a_bad_download_or_a_folder_it_cannot_change_leaves_the_exe_as_it_was(
-    monkeypatch, tmp_path, latest, frozen, case
-):
-    pc, page, module, update, browser, lines = windows_update(
-        monkeypatch, tmp_path, latest, file=b"<html>not found</html>" * 1000 if case == "not a program" else GOOD_EXE, short=case == "short"
+    mac, page, module, update, browser, lines = mac_update(
+        files={"KnowsisApp-mac.dmg": b"not a disk image" if case == "not an image" else GOOD_DMG}, short=case == "short"
     )
-    if case == "locked":
-        os.chmod(pc.folder, 0o555)
-        if os.access(pc.folder, os.W_OK):
-            pytest.skip("this user can write anywhere")
-    try:
-        update.run("99.0.0")
-    finally:
-        os.chmod(pc.folder, 0o755)
-    assert update.state is module.State.COULD_NOT and not update.finished
-    assert os.listdir(pc.folder) == ["KnowsisApp.exe"] and pc.exe.read_bytes() == b"MZ the old one"
-    if case == "locked":
-        assert update.line.startswith("This Knowsis App cannot replace itself in this folder.")
-    assert update.line.endswith(BROWSER) and update.line != BROWSER
-    assert browser == [f"{page.url}/latest/download/KnowsisApp.exe"] and pc.started == []
-
-
-def test_on_windows_when_the_new_exe_cannot_take_its_place_the_old_one_comes_back(monkeypatch, tmp_path, latest, frozen):
-    pc, page, module, update, browser, lines = windows_update(monkeypatch, tmp_path, latest)
-    rename = os.rename
-
-    def refuse_the_new_one(source, destination):
-        if str(source).endswith(".new"):
-            raise PermissionError("held by a virus scanner")
-        rename(source, destination)
-
-    monkeypatch.setattr(module.os, "rename", refuse_the_new_one)
+    mac.signed, mac.copy_signed = case != "unsigned", case != "copy is not signed"
+    mac.identifier = "io.example.other" if case == "wrong id" else BUNDLE_ID
+    mac.version = "99.0.1" if case == "wrong version" else "99.0.0"
+    working = {tmp_path: threading.Event()}
+    if case == "busy at yes":
+        monkeypatch.setattr(knowsis_companion.server, "in_use", working)
+    if case == "busy after the download":  # a transcription starts while the update downloads
+        mac.on_attach = lambda: monkeypatch.setattr(knowsis_companion.server, "in_use", working)
+    before = tree(tmp_path)
     update.run("99.0.0")
-    assert os.listdir(pc.folder) == ["KnowsisApp.exe"] and pc.exe.read_bytes() == b"MZ the old one"
-    assert browser == [f"{page.url}/latest/download/KnowsisApp.exe"]
+    expected = {"short": module.INCOMPLETE, "busy at yes": module.BUSY, "busy after the download": module.BUSY}
+    assert update.state is module.State.COULD_NOT and not update.finished
+    assert update.line == expected.get(case, module.NOT_THE_APP)
+    assert browser == [] and mac.exchanges == [] and mac.started == []
+    assert tree(tmp_path) == before and mac.mounted == []
 
 
-def test_on_windows_the_exe_an_earlier_update_set_aside_is_removed_when_the_next_one_starts(app, frozen, monkeypatch, tmp_path):
-    pc = Windows(monkeypatch, tmp_path)
-    (pc.folder / "KnowsisApp.exe.old").write_bytes(b"MZ the one before")
-    app.run([])
-    assert os.listdir(pc.folder) == ["KnowsisApp.exe"]
+def test_a_plan_request_in_flight_counts_as_busy_at_yes(mac_update, monkeypatch):
+    mac, page, module, update, browser, lines = mac_update()
+    monkeypatch.setattr(knowsis_companion.server, "answering", {object()})
+    update.run("99.0.0")
+    assert update.line == module.BUSY == (
+        "The Knowsis App is working for the Studio right now, so it did not update. It asks again at the next check."
+    )
+    assert page.asked == [] and mac.exchanges == []
+
+
+def test_the_words_for_a_download_or_a_check_that_failed_say_what_may_have_happened_and_what_to_do_next():
+    module = load()
+    assert "the connection may have broken, GitHub may not have the file, or this Mac may be out of room" in module.INCOMPLETE
+    assert module.INCOMPLETE.endswith("Nothing was changed. It asks again within a day.")
+    assert "did not pass its check" in module.NOT_THE_APP and "release itself may be at fault" in module.NOT_THE_APP
+
+
+def test_a_copy_that_cannot_be_made_is_removed_whole_and_the_app_is_as_it_was(mac_update, tmp_path):
+    mac, page, module, update, browser, lines = mac_update()
+    mac.ditto_fails = True
+    before = tree(tmp_path)
+    update.run("99.0.0")
+    assert tree(tmp_path) == before and mac.exchanges == [] and mac.mounted == []
+    assert update.line == f"{module.NOT_INSTALLED} {BROWSER}" and len(browser) == 1
+
+
+@pytest.mark.parametrize("case", ["never answers", "answers as another version", "hangs", "open fails", "server does not stop"])
+def test_a_release_that_cannot_start_costs_the_person_nothing_the_old_app_is_back_at_its_name(mac_update, tmp_path, case):
+    mac, page, module, update, browser, lines = mac_update()
+    mac.new_app, mac.open_fails = case, case == "open fails"
+    mac.server.stops = case != "server does not stop"
+    before = tree(tmp_path)
+    update.run("99.0.0")
+    assert (mac.bundle / "Contents" / "MacOS" / "Knowsis App").read_bytes() == OLD
+    assert os.listdir(mac.folder) == ["Knowsis App.app"], "the bad copy is gone"
+    assert tree(tmp_path) == before, "and everything is as it was"
+    assert update.state is module.State.COULD_NOT and not update.finished
+    assert update.line == "The update did not start, so this Knowsis App is as it was. Close this window and open Knowsis App again."
+    assert browser == [], "the download is what just failed"
+    assert mac.exchanges == [(mac.old_copy, mac.bundle)] * 2, "swapped in, and swapped back"
+    if case == "hangs":  # what the update started is stopped, and nothing else
+        assert mac.hung.wait(5) is not None and mac.bystander.poll() is None
+
+
+def test_the_swap_is_one_exchange_of_two_paths_on_a_real_mac(tmp_path):
+    if sys.platform != "darwin":
+        pytest.skip("renamex_np is macOS's")
+    module = load()
+    for name in "ab":
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "who").write_text(name)
+    module.exchange(tmp_path / "a", tmp_path / "b")
+    assert [(tmp_path / name / "who").read_text() for name in "ab"] == ["b", "a"]
+    with pytest.raises(FileNotFoundError):
+        module.exchange(tmp_path / "a", tmp_path / "nothing")
+
+
+def test_stopping_what_an_update_started_leaves_every_other_process_alone(monkeypatch):
+    module = load()
+    ours, other = subprocess.Popen(["sleep", "60"]), subprocess.Popen(["sleep", "60"])
+    try:
+        ps = f"{ours.pid} /Knowsis App KNOWSIS_UPDATE=abc123\n{other.pid} /Knowsis App KNOWSIS_UPDATE=zzz999\n".encode()
+        monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=ps))
+        module.stop_started("abc123")
+        assert ours.wait(5) is not None and other.poll() is None
+    finally:
+        ours.kill()
+        other.kill()
+
+
+def test_the_old_app_copes_with_the_new_one_having_removed_the_old_copy_already(mac_update):
+    mac, page, module, update, browser, lines = mac_update()
+    starts = mac.starts
+    mac.starts = lambda version: (shutil.rmtree(mac.old_copy), starts(version))  # the new App cleans up as it serves
+    update.run("99.0.0")
+    assert update.finished and os.listdir(mac.folder) == ["Knowsis App.app"]
+
+
+def test_a_quit_during_a_restart_waits_for_it_to_end(mac_update):
+    mac, page, module, update, browser, lines = mac_update()
+    go = threading.Event()
+    module.Update.install = lambda self: self.set(module.State.RESTARTING) or go.wait(5)
+    update.start("99.0.0")
+    until(lambda: update.state is module.State.RESTARTING)
+    threading.Timer(0.2, go.set).start()
+    started = time.monotonic()
+    update.wait()
+    assert not update.running and time.monotonic() - started >= 0.15
+
+
+def test_a_leftover_from_a_cut_short_update_is_removed_once_the_new_app_serves_and_not_before(
+    frozen, monkeypatch, tmp_path, close_what_a_test_opened
+):
+    monkeypatch.setenv("KNOWSIS_APP_RELEASES", "http://127.0.0.1:9")
+    mac = Mac(monkeypatch, tmp_path, close_what_a_test_opened)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
+    make_bundle(mac.old_copy, b"left over")
+    crashed = tmp_path / "temp" / "knowsis-update-abc"
+    (crashed / "image").mkdir(parents=True)
+    (crashed / "KnowsisApp-mac.dmg").write_bytes(b"half")
+    mac.mounted.append(crashed / "image")
+    window(monkeypatch, starts=False)
+    time.sleep(0.2)
+    assert mac.old_copy.exists() and crashed.exists(), "the server is not running, so nothing is removed"
+    window(monkeypatch)
+    until(lambda: not crashed.exists() and not mac.old_copy.exists())
+    assert os.listdir(mac.folder) == ["Knowsis App.app"] and not crashed.exists()
+    assert ["hdiutil", "detach", "-force", str(crashed / "image")] in mac.commands, "the image is detached first"
+    assert (mac.bundle / "Contents" / "MacOS" / "Knowsis App").read_bytes() == OLD
+
+
+def test_the_companion_from_source_removes_nothing_at_start(monkeypatch, tmp_path, close_what_a_test_opened):
+    mac = Mac(monkeypatch, tmp_path, close_what_a_test_opened)
+    make_bundle(mac.old_copy, b"mine")
+    window(monkeypatch)
+    time.sleep(0.2)
+    assert mac.old_copy.exists()
 
 
 def test_it_does_not_ask_while_a_transcription_runs_and_asks_at_the_next_check(app, frozen, monkeypatch, tmp_path):
@@ -886,6 +981,27 @@ def test_it_does_not_ask_while_a_transcription_runs_and_asks_at_the_next_check(a
     assert asked[:1] == ["99.0.0"]
 
 
+def test_it_does_not_ask_while_a_plan_request_is_being_answered(app, frozen, monkeypatch):
+    monkeypatch.setattr(app, "newer", lambda: "99.0.0")
+    monkeypatch.setattr(app, "DAY", 0.01)
+    monkeypatch.setattr(knowsis_companion.server, "answering", {object()})
+    asked = []
+    app.check_for_updates(asked.append)
+    time.sleep(0.2)
+    monkeypatch.setattr(app, "DAY", 3600)
+    assert asked == []
+
+
+def test_the_mac_window_asks_nothing_while_its_server_is_not_running_because_another_program_holds_the_port(
+    latest, frozen, monkeypatch
+):
+    latest("app-v99.0.0")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    module, root, lines, button = window(monkeypatch, starts=False, update=True, answer=True)
+    assert module.asked == []
+    assert shown(lines) == [module.STOPPED, module.MAC]
+
+
 def test_the_mac_window_shows_the_update_line_and_closes_itself_when_the_new_app_has_started(
     latest, frozen, monkeypatch
 ):
@@ -894,15 +1010,31 @@ def test_the_mac_window_shows_the_update_line_and_closes_itself_when_the_new_app
     seen = []
 
     def run(self, version):  # the update, as far as the window can see it
-        self.version, self.state, self.percent = version, type(self.state).DOWNLOADING, 40
+        State = self.set.__func__.__globals__["State"]
+        self.version, self.state, self.percent = version, State.DOWNLOADING, 40
         time.sleep(0.1)
         seen.append(self.line)
-        self.state, self.finished = type(self.state).RESTARTING, True
+        self.state, self.finished = State.RESTARTING, True
 
     module, root, lines, button = window(monkeypatch, update=True, answer=True, restarts=run)
     assert "Downloading Knowsis App 99.0.0: 40%" in seen
     assert "Downloading Knowsis App 99.0.0: 40%" in shown(lines) or "Restarting the Knowsis App." in shown(lines)
     assert root.ended_itself, "the window did not close when the update had started the new App"
+
+
+def test_closing_the_window_during_a_restart_waits_for_the_restart_to_end(latest, frozen, monkeypatch):
+    latest("app-v99.0.0")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    begun, ended = threading.Event(), []
+
+    def run(self, version):  # a restart that takes a while, as waiting for the new App does
+        self.set(self.set.__func__.__globals__["State"].RESTARTING)
+        begun.set()
+        time.sleep(0.5)
+        ended.append(True)
+
+    window(monkeypatch, update=True, answer=True, restarts=run, close_on=begun)  # the person closes the window at once
+    assert ended == [True], "the window closed while the restart was still going"
 
 
 def test_when_it_cannot_update_in_place_the_mac_window_says_why_and_stays_open(latest, frozen, monkeypatch):
