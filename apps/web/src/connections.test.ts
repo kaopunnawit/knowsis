@@ -7,10 +7,11 @@ const { testConnection, pullModel } = vi.hoisted(() => ({
 }));
 vi.mock('@knowsis/ai', async (actual) => ({ ...(await actual<typeof import('@knowsis/ai')>()), testConnection }));
 vi.mock('@knowsis/ai/pull', () => ({ pullModel }));
-// ai.ts reads localStorage, which Node does not have.
-vi.mock('./ai.ts', async () => {
-  const { reactive, ref } = await import('vue');
-  return { ai: reactive({ connections: {} as Record<string, unknown>, choices: { localModels: [] as string[], main: undefined as string | undefined } }), roles: ref({}) };
+// ai.ts reads localStorage, which Node does not have. Its Connections, choices and Automatic are the real ones; only the Roles are set by the tests.
+vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+vi.mock('./ai.ts', async (original) => {
+  const { ref } = await import('vue');
+  return { ...(await original<typeof import('./ai.ts')>()), roles: ref({}) };
 });
 vi.stubGlobal('location', { origin: 'http://localhost:5173' });
 
@@ -18,6 +19,7 @@ const { ai, roles } = (await import('./ai.ts')) as unknown as {
   ai: { connections: Record<string, unknown>; choices: { localModels: string[]; main?: string } };
   roles: { value: Record<string, { provider: string; model: string }> };
 };
+const { automatic } = await import('./ai.ts');
 const { connected, drafts, editing, remove, report, save, saveLocal, setup, status, test, tests } = await import('./connections.ts');
 const { pullAll, pulls } = await import('./pulls.ts');
 
@@ -232,6 +234,50 @@ describe('the main provider, which Automatic runs on', () => {
     second(ok);
     await replacing;
     expect(ai.choices.main).toBe('google');
+  });
+
+  it('is not taken by a model server that lists no model Knowsis knows, since Automatic cannot run on it and every Role would move to another way', async () => {
+    Object.assign(ai.connections, { anthropic: { apiKey: 'sk-ant-unit' }, google: { apiKey: 'AIza-unit' } });
+    ai.choices.main = 'google';
+    testConnection.mockResolvedValueOnce({ ...ok, models: ['a-model-of-tomorrow'] });
+    drafts.local = 'http://localhost:11434/v1';
+    await saveLocal();
+    expect(status('local')).toMatchObject({ text: 'Connected' });
+    expect(ai.choices.main).toBe('google');
+    expect(automatic.value.roles.writer?.provider).toBe('google');
+  });
+
+  it('is taken by a key that failed its test and passes a later one, and by a model server that does so once it has the models', async () => {
+    Object.assign(ai.connections, { anthropic: { apiKey: 'sk-ant-unit' } });
+    testConnection.mockResolvedValueOnce(refused);
+    drafts.google = 'AIza-unit';
+    await save('google');
+    expect(ai.choices.main).toBeUndefined();
+    testConnection.mockResolvedValueOnce(ok);
+    await test('google');
+    expect(ai.choices.main).toBe('google');
+    expect(automatic.value.roles.writer?.provider).toBe('google');
+
+    testConnection.mockResolvedValueOnce({ ok: false, problem: 'no-model', message: 'The server is running but has no models yet. Download one, then test again.' });
+    drafts.local = 'http://localhost:11434/v1';
+    await saveLocal();
+    expect(ai.choices.main).toBe('google');
+    testConnection.mockResolvedValueOnce({ ...ok, models: ['gpt-oss:20b'] });
+    await test('local');
+    expect(ai.choices.main).toBe('local');
+  });
+
+  it('is not taken when a key that passed is tested again, or a key saved before this tab was opened is tested for the first time', async () => {
+    testConnection.mockResolvedValue(ok);
+    drafts.google = 'AIza-unit';
+    await save('google');
+    ai.choices.main = 'anthropic';
+    await test('google');
+    expect(ai.choices.main).toBe('anthropic');
+
+    ai.connections.openai = { apiKey: 'sk-unit' };
+    await test('openai');
+    expect(ai.choices.main).toBe('anthropic');
   });
 
   it('stays what it was when a Connection is removed, and when a saved one is tested again', async () => {

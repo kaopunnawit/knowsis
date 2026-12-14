@@ -70,6 +70,60 @@ test('with the plan signed in, a Gemini key added in the question moves every Ro
   await expect(page.getByLabel('Transcriber model')).toHaveValue('google|gemini-4-hydrogen');
 });
 
+test('a person with a Claude key who connects a model server that lists a model Knowsis does not know is not moved, and Roles stay on the main provider', async ({ page }) => {
+  await noCompanion(page);
+  await startWith(page, { connections: KEYS, ai: { main: 'google' } });
+  await page.route('http://localhost:11434/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/v1/models') return route.fulfill({ json: { data: [{ id: 'a-model-of-tomorrow' }] }, headers: CORS });
+    if (pathname === '/api/ps') return route.fulfill({ json: { models: [{ name: 'a-model-of-tomorrow', context_length: 32_768 }] }, headers: CORS });
+    const reply = { id: 'c1', object: 'chat.completion', created: 1, model: 'a-model-of-tomorrow', choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } };
+    return route.fulfill({ json: reply, headers: CORS });
+  });
+  await page.goto('#/connections');
+  await expect(page.getByLabel('Writer model')).toHaveValue('google|gemini-4-neon');
+  const before = await shown(page);
+  await page.getByRole('button', { name: 'Save and test' }).click();
+  await expect(page.locator('.row', { hasText: 'Models on your computer' }).getByText('Connected', { exact: true })).toBeVisible();
+  expect(await shown(page)).toEqual(before);
+  await expect(picker(page)).toHaveValue('google');
+  await page.reload();
+  expect(await shown(page)).toEqual(before);
+});
+
+test('a Gemini key that is refused and then passes a later Test becomes the one Automatic runs on', async ({ page }) => {
+  await noCompanion(page);
+  await startWith(page, { connections: { anthropic: KEYS.anthropic } });
+  let valid = false;
+  await page.route('https://generativelanguage.googleapis.com/**', (route) =>
+    valid
+      ? route.fulfill({ json: geminiJson('OK'), headers: CORS })
+      : route.fulfill({ status: 400, json: { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }, headers: CORS }),
+  );
+  await page.goto('#/connections');
+  const gemini = page.locator('.row', { hasText: 'Google Gemini' });
+  await expect(page.getByLabel('Writer model')).toHaveValue('anthropic|claude-sonnet-5-5');
+  await expect(page.getByLabel('Automatic runs on')).toHaveCount(0);
+  await gemini.getByRole('button', { name: 'Add key' }).click();
+  await page.getByLabel('Google Gemini API key').fill('AIza-e2e-typo');
+  await gemini.getByRole('button', { name: 'Save and test' }).click();
+  await expect(gemini.getByText('Not working', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Writer model')).toHaveValue('anthropic|claude-sonnet-5-5');
+
+  valid = true;
+  await gemini.getByRole('button', { name: 'Test' }).click();
+  await expect(gemini.getByText('Connected', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Writer model')).toHaveValue('google|gemini-4-neon');
+  await expect(picker(page)).toHaveValue('google');
+
+  // Pressing Test on a key that already passed changes nothing, whichever way the person has set Automatic.
+  await picker(page).selectOption('anthropic');
+  await gemini.getByRole('button', { name: 'Test' }).click();
+  await expect(gemini.getByText(/answered in/)).toBeVisible();
+  await expect(picker(page)).toHaveValue('anthropic');
+  await expect(page.getByLabel('Writer model')).toHaveValue('anthropic|claude-sonnet-5-5');
+});
+
 test('the person’s choice survives a reload', async ({ page }) => {
   await noCompanion(page);
   await startWith(page, { connections: KEYS });

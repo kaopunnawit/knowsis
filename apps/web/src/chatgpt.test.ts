@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { ai } = vi.hoisted(() => ({ ai: { connections: {} as Record<string, unknown>, choices: { planModels: [] as string[], main: undefined as string | undefined } } }));
-vi.mock('./ai.ts', () => ({ ai }));
+// ai.ts keeps the Connections and choices in localStorage, which Node does not have. Set outright, since the tests unstub their globals.
+vi.hoisted(() => Object.assign(globalThis, { localStorage: { getItem: () => null, setItem: () => {} } }));
 
+import { ai } from './ai.ts';
 import { plan, readPlan, signInPlan, signOutPlan, unplacedNote } from './chatgpt.ts';
 
 const OUT = { signedIn: false, email: null, planUsage: false };
@@ -16,9 +17,9 @@ beforeEach(() => {
   companion = { 'GET /chatgpt': { json: OUT }, 'POST /chatgpt/sign-in': { json: { started: true } }, 'GET /chatgpt/v1/models': { json: { models: [{ slug: 'gpt-6-luna', display_name: 'GPT-6 Luna', visibility: 'list' }] } } };
   calls = [];
   Object.assign(plan, { state: 'out', email: null, usable: false, note: undefined });
-  ai.connections = {};
+  for (const provider of Object.keys(ai.connections)) delete ai.connections[provider as keyof typeof ai.connections];
   ai.choices.planModels = [];
-  ai.choices.main = undefined;
+  delete ai.choices.main;
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const call = `${init?.method ?? 'GET'} ${url.replace('http://127.0.0.1:8780', '')}`;
     calls.push(call);
@@ -67,6 +68,19 @@ describe('the ChatGPT sign-in', () => {
     await again;
     expect(plan).toMatchObject({ state: 'in', usable: true });
     expect(ai.choices.main).toBe('chatgpt');
+  });
+
+  it('leaves the main provider alone when the signed-in plan lists no model Knowsis knows, since Automatic cannot run on it', async () => {
+    Object.assign(ai.connections, { anthropic: { apiKey: 'sk-ant-test' }, google: { apiKey: 'AIza-test' } });
+    ai.choices.main = 'google';
+    companion['GET /chatgpt'] = { json: IN };
+    companion['GET /chatgpt/v1/models'] = { json: { models: [{ slug: 'a-model-of-tomorrow' }] } };
+    const done = signInPlan();
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+    expect(plan).toMatchObject({ state: 'in', usable: true });
+    expect(ai.choices.planModels).toEqual(['a-model-of-tomorrow']);
+    expect(ai.choices.main).toBe('google');
   });
 
   it('leaves the main provider alone when the plan is only read, as the screen does each time it opens', async () => {
