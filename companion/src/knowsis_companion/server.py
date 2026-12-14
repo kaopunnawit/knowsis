@@ -111,6 +111,11 @@ def remove(folder: Path, waits: tuple[float, ...] = (0.2, 1, 3, 10)) -> None:
 in_use: dict[Path, threading.Event] = {}
 
 
+# The ChatGPT plan requests being answered for the Studio, from the request's arrival until its answer has been sent.
+# A plan request can run for many minutes and the Studio never retries it, so the Knowsis App updates only between them.
+answering: set[object] = set()
+
+
 def folder_for(stop: threading.Event, prefix: str) -> Path:
     folder = Path(tempfile.mkdtemp(prefix=prefix))
     in_use[folder] = stop
@@ -372,8 +377,25 @@ def create_app(transcriber: Transcriber = default_transcriber, fetcher: Fetcher 
 
     @app.post("/chatgpt/v1/responses", dependencies=[Depends(from_knowsis)])
     async def chatgpt_responses(request: Request):
-        answer = await chatgpt_api.responses(signin, request)
-        return answer if isinstance(answer, dict) else StreamingResponse(answer, media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+        this = object()
+        answering.add(this)
+        try:
+            answer = await chatgpt_api.responses(signin, request)
+        except BaseException:
+            answering.discard(this)
+            raise
+        if isinstance(answer, dict):
+            answering.discard(this)
+            return answer
+
+        async def sent():
+            try:
+                async for chunk in answer:
+                    yield chunk
+            finally:
+                answering.discard(this)
+
+        return StreamingResponse(sent(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
     @app.get("/chatgpt/v1/models", dependencies=[Depends(from_knowsis)])
     async def chatgpt_models(request: Request) -> dict:
@@ -390,8 +412,11 @@ def server(port: int = PORT):
     return uvicorn.Server(uvicorn.Config(create_app(port=port), host="127.0.0.1", port=port, log_level="info"))
 
 
-def end_on_console_close() -> None:
-    """Windows: ends the transcriptions when the console window closes. Nothing elsewhere."""
+def serve(host: str = "127.0.0.1", port: int = PORT) -> None:
+    import uvicorn
+
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        raise SystemExit("The Companion only listens on this computer (127.0.0.1).")
     if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
@@ -399,12 +424,4 @@ def end_on_console_close() -> None:
         global CONSOLE_HANDLER  # kept for as long as the process lives, since Windows may call it until the end
         CONSOLE_HANDLER = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(console_closed)
         ctypes.windll.kernel32.SetConsoleCtrlHandler(CONSOLE_HANDLER, True)
-
-
-def serve(host: str = "127.0.0.1", port: int = PORT) -> None:
-    import uvicorn
-
-    if host not in ("127.0.0.1", "localhost", "::1"):
-        raise SystemExit("The Companion only listens on this computer (127.0.0.1).")
-    end_on_console_close()
     uvicorn.run(create_app(port=port), host=host, port=port, log_level="info")
