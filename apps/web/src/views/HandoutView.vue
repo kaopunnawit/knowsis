@@ -18,7 +18,7 @@ import { SAYS } from '../halt-words.ts';
 import { FACTCHECK_TEXT, STAGE_TEXT, current, inHand, live, lockedNotice, makeHandout, pageUrls, queueHandouts, runBatch, runJob, turns, unread } from '../handouts.ts';
 import { runShare } from '../status.ts';
 import { listJobs, loadJob, opened, showing } from '../jobs.ts';
-import { JUDGE_ROUTE, judging } from '../judge.ts';
+import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
 import { numbersLine } from '../numbers.ts';
 import { pickedPapers } from '../papers.ts';
 import { profile } from '../profiles.ts';
@@ -158,12 +158,13 @@ function pickPapers(event: Event) {
   paperFiles.value = [...paperFiles.value, ...pickedPapers(event)];
 }
 
-/** Shows each state a run saves; a new Job closes the form it was started from. */
+/** Shows each state a run saves; a new Job closes the form it was started from and clears the last Job's preview. */
 function show(j: HandoutJob) {
   if (saved.value?.id !== j.id) {
     starting.value = false;
     lectures.value = [];
     paperFiles.value = [];
+    preview.value = undefined;
   }
   saved.value = j;
 }
@@ -227,13 +228,18 @@ async function pages(of: HandoutJob) {
 async function showPreview() {
   if (job.value) preview.value = await pages(job.value);
 }
+/** Whether a print is being prepared, from the click until the browser has it; a second click then prints nothing more. */
+const printing = ref(false);
 async function printHandout() {
-  if (!job.value || printLock.value) return;
+  if (!job.value || printLock.value || printing.value) return;
+  printing.value = true;
   error.value = undefined;
   try {
     await printDocument(preview.value ?? (await pages(job.value)));
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    printing.value = false;
   }
 }
 const built = computed(() => job.value?.done.includes('build') ?? false);
@@ -271,7 +277,7 @@ const numberingLine = computed(() => {
         <RunControls v-if="job" :name="job.title" :turn="halting(job.id)" :next="next && !running ? STAGE_TEXT[next][0] : undefined" :stopped="stoppedByYou(job)" :says="SAYS.screen" @pause="haltRun(job!.id, 'pause')" @stop="haltRun(job!.id, 'stop')" @continue="run" />
         <RouterLink v-if="report && report.flags" class="btn" :to="{ path: '/review', query: { job: job!.id } }">Review {{ report.open }} {{ report.open === 1 ? 'flag' : 'flags' }}</RouterLink>
         <button v-if="built && !preview" class="btn" type="button" @click="showPreview">Preview pages</button>
-        <button v-if="built" class="btn" type="button" :disabled="Boolean(printLock)" :title="printLock" @click="printHandout">Print to PDF</button>
+        <button v-if="built" class="btn" type="button" :disabled="Boolean(printLock) || printing" :title="printLock" @click="printHandout">Print to PDF</button>
         <button v-if="job && !starting" class="btn" type="button" :disabled="running" @click="starting = true">New handout</button>
         <RouterLink v-if="job && !starting" class="btn btn-quiet" :to="{ path: '/library', query: { delete: job.id } }">Delete</RouterLink>
       </div>
@@ -285,7 +291,7 @@ const numberingLine = computed(() => {
         Knowsis draws each page in this browser, reads the printed slide numbers, and plans one topic per handout page in
         the lecturer’s order.
         <template v-if="judging">In judge mode the PDF and its pages {{ JUDGE_ROUTE }}.</template>
-        <template v-else>The PDF and its pages stay on this device; only the models in your Preset see them.</template>
+        <template v-else-if="judge.state !== 'checking'">The PDF and its pages stay on this device; only the models in your Preset see them.</template>
       </p>
       <label class="field">
         <span>Lecture PDF</span>

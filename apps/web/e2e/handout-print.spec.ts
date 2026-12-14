@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { type Browser, type Page, expect } from '@playwright/test';
 import { DECK, anthropicRouter, connect, deckPdf, geminiRouter, test } from './fixtures.ts';
 
 test.setTimeout(90_000);
@@ -47,4 +47,54 @@ test('prints the handout at A4 size whatever the screen width, once the high-sev
   await expect(page.frameLocator('iframe.preview').locator('section.page')).toHaveCount(pages);
   await print.click();
   await expect.poll(printed).toEqual([{ zoom: '', pages, fitted: pages }, { zoom: '', pages, fitted: pages }]);
+});
+
+/** Opens the handout screen with the models answering and every frame's print() recording the lecture file named on the cover of what it would have printed. */
+async function openHandouts(page: Page) {
+  await page.addInitScript(() => {
+    window.print = () => {
+      (window.top as unknown as { printed: string[] }).printed ??= [];
+      (window.top as unknown as { printed: string[] }).printed.push(/Source: (.*?) \(/.exec(document.body.textContent ?? '')?.[1] ?? '');
+    };
+  });
+  await connect(page);
+  await page.route('https://generativelanguage.googleapis.com/**', geminiRouter(DECK));
+  await page.route('https://api.anthropic.com/**', anthropicRouter());
+  await page.goto('#/handout');
+  return () => page.evaluate(() => (window as unknown as { printed?: string[] }).printed ?? []);
+}
+
+/** Makes a handout from the lecture PDF `name` and waits until it is built and nothing holds its printing back. */
+async function makeHandout(page: Page, browser: Browser, name: string) {
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles({ name: `${name}.pdf`, mimeType: 'application/pdf', buffer: await deckPdf(browser) });
+  await page.getByRole('button', { name: 'Start the handout' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(name);
+  await expect(page.getByRole('button', { name: 'Print to PDF' })).toBeEnabled({ timeout: 60_000 });
+}
+
+test('a second handout shows its own pages and prints its own pages, not the previewed one', async ({ page, browser }) => {
+  const printed = await openHandouts(page);
+  await makeHandout(page, browser, 'Heme alpha');
+  await page.getByRole('button', { name: 'Preview pages' }).click();
+  await expect(page.locator('iframe.preview')).toHaveAttribute('srcdoc', /Heme alpha/);
+
+  await page.getByRole('button', { name: 'New handout' }).click();
+  await makeHandout(page, browser, 'Heme beta');
+  await expect(page.getByRole('button', { name: 'Preview pages' })).toBeVisible();
+  await expect(page.locator('iframe.preview')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Print to PDF' }).click();
+  await expect.poll(printed).toEqual(['Heme beta.pdf']);
+});
+
+test('a second click on Print while the first is preparing prints once', async ({ page, browser }) => {
+  const printed = await openHandouts(page);
+  await makeHandout(page, browser, 'Heme alpha');
+  await page.getByRole('button', { name: 'Print to PDF' }).dblclick();
+  await expect.poll(printed).toHaveLength(1);
+  // A second print would come within moments of the first, as both frames lay out together.
+  await page.waitForTimeout(1000);
+  expect(await printed()).toHaveLength(1);
+  // Once the first is handed to the browser, Print is there again.
+  await expect(page.getByRole('button', { name: 'Print to PDF' })).toBeEnabled();
 });
