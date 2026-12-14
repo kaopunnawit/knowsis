@@ -32,7 +32,8 @@ export const router = createRouter({
 
 // The router hears the browser change the address, as when one is typed in, only once its first screen has opened. A
 // change while that screen still loads would be lost and the bar set back, so until then it opens the screen asked for.
-const early = () => void router.replace(router.options.history.location);
+// A screen whose code fails to load is said on screen by App.vue; the rejection is not also left unhandled.
+const early = () => void router.replace(router.options.history.location).catch(() => undefined);
 const stop = () => removeEventListener('popstate', early);
 addEventListener('popstate', early);
 void router.isReady().then(stop, stop);
