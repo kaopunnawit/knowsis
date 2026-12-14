@@ -3,7 +3,7 @@ import { DECK, anthropicRouter, connect, deckPdf, geminiRouter, test } from './f
 
 test.setTimeout(90_000);
 
-test('prints the handout at A4 size whatever the screen width, once the high-severity flag is decided', async ({ page, browser }) => {
+test('prints the handout at A4 size whatever the screen width, once the high-severity flag is decided, with or without a preview first', async ({ page, browser }) => {
   // Every frame's print() records what it would have printed instead of opening the dialog.
   await page.addInitScript(() => {
     window.print = () => {
@@ -23,8 +23,9 @@ test('prints the handout at A4 size whatever the screen width, once the high-sev
   await page.goto('#/handout');
   await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles({ name: 'heme_metabolism_2026.pdf', mimeType: 'application/pdf', buffer: await deckPdf(browser) });
   await page.getByRole('button', { name: 'Start the handout' }).click();
-  await page.getByRole('button', { name: 'Preview pages' }).click({ timeout: 60_000 });
   const print = page.getByRole('button', { name: 'Print to PDF' });
+  // The built handout offers its PDF beside Preview pages, before anyone has previewed it.
+  await expect(page.getByRole('button', { name: 'Preview pages' })).toBeVisible({ timeout: 60_000 });
   await expect(print).toBeDisabled();
   await expect(print).toHaveAttribute('title', 'Review the high-severity flags first');
 
@@ -35,11 +36,15 @@ test('prints the handout at A4 size whatever the screen width, once the high-sev
   await expect(page.locator('.flag').first()).toContainText('Approved');
   await page.goBack();
 
-  await page.getByRole('button', { name: 'Preview pages' }).click();
   // The cover, three topic pages and the Summary page.
   const pages = 5;
-  await expect(page.frameLocator('iframe.preview').locator('section.page')).toHaveCount(pages);
+  const printed = () => page.evaluate(() => (window as unknown as { printed?: unknown[] }).printed);
   await expect(print).toBeEnabled();
   await print.click();
-  await expect.poll(() => page.evaluate(() => (window as unknown as { printed?: unknown[] }).printed)).toEqual([{ zoom: '', pages, fitted: pages }]);
+  await expect.poll(printed).toEqual([{ zoom: '', pages, fitted: pages }]);
+
+  await page.getByRole('button', { name: 'Preview pages' }).click();
+  await expect(page.frameLocator('iframe.preview').locator('section.page')).toHaveCount(pages);
+  await print.click();
+  await expect.poll(printed).toEqual([{ zoom: '', pages, fitted: pages }, { zoom: '', pages, fitted: pages }]);
 });

@@ -219,16 +219,18 @@ async function run() {
 
 const preview = ref<string>();
 const frame = ref<HTMLIFrameElement>();
+async function pages(of: HandoutJob) {
+  const urls = await pageUrls(of);
+  return handoutHtml(of, (name) => urls.get(name));
+}
 async function showPreview() {
-  if (!job.value) return;
-  const urls = await pageUrls(job.value);
-  preview.value = handoutHtml(job.value, (name) => urls.get(name));
+  if (job.value) preview.value = await pages(job.value);
 }
 async function printHandout() {
-  if (!preview.value || printLock.value) return;
+  if (!job.value || printLock.value) return;
   error.value = undefined;
   try {
-    await printDocument(preview.value);
+    await printDocument(preview.value ?? (await pages(job.value)));
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   }
@@ -268,7 +270,7 @@ const numberingLine = computed(() => {
         <RunControls v-if="job" :name="job.title" :turn="halting(job.id)" :next="next && !running ? STAGE_TEXT[next][0] : undefined" :stopped="stoppedByYou(job)" :says="SAYS.screen" @pause="haltRun(job!.id, 'pause')" @stop="haltRun(job!.id, 'stop')" @continue="run" />
         <RouterLink v-if="report && report.flags" class="btn" :to="{ path: '/review', query: { job: job!.id } }">Review {{ report.open }} {{ report.open === 1 ? 'flag' : 'flags' }}</RouterLink>
         <button v-if="built && !preview" class="btn" type="button" @click="showPreview">Preview pages</button>
-        <button v-if="preview" class="btn" type="button" :disabled="Boolean(printLock)" :title="printLock" @click="printHandout">Print to PDF</button>
+        <button v-if="built" class="btn" type="button" :disabled="Boolean(printLock)" :title="printLock" @click="printHandout">Print to PDF</button>
         <button v-if="job && !starting" class="btn" type="button" :disabled="running" @click="starting = true">New handout</button>
         <RouterLink v-if="job && !starting" class="btn btn-quiet" :to="{ path: '/library', query: { delete: job.id } }">Delete</RouterLink>
       </div>
