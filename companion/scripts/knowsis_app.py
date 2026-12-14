@@ -310,10 +310,12 @@ class Update:
     def install_windows(self):
         """Windows lets a running .exe be renamed, not overwritten: the new one comes in beside it and the swap is two renames."""
         exe = installed()
-        if not os.access(exe.parent, os.W_OK):
-            raise Fallback(WHERE_WINDOWS)
         new, old = beside(exe, ".new"), beside(exe, ".old")
         try:
+            try:
+                new.touch()  # os.access does not read a Windows folder's permissions, so the folder is tried
+            except OSError as error:
+                raise Fallback(WHERE_WINDOWS) from error
             self.fetch(new)
             if new.read_bytes()[:2] != b"MZ":
                 raise Fallback(NOT_THE_APP)
@@ -395,7 +397,7 @@ def window() -> int:
     serving.start()
     updates = queue.SimpleQueue()  # Tk is not thread-safe: the window asks, on its own thread, what the check found
     check_for_updates(updates.put)
-    update = Update(companion)
+    update = Update(companion, report=lambda line: print(line, flush=True))  # in the log too, as the Studio's browsers line is
 
     root = tkinter.Tk()
     root.title("Knowsis App")

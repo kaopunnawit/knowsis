@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -336,6 +337,9 @@ def latest(monkeypatch):
     """Serves a releases page whose newest release is the given tag, and points the Knowsis App at it, as the
     environment does for the workflow's checks. Answers the page's server; its `url` is the page's address."""
     servers = []
+    # urllib builds its opener on the first request, and with sys.platform set to "win32" for a test it would look for
+    # Windows' certificate store: build it now, while this is still the real platform.
+    urllib.request.install_opener(urllib.request.build_opener())
 
     def serve(tag, **options):
         server = releases_stand_in.serve(tag, **options)
@@ -829,10 +833,17 @@ def test_on_windows_a_bad_download_or_a_folder_it_cannot_change_leaves_the_exe_a
         monkeypatch, tmp_path, latest, file=b"<html>not found</html>" * 1000 if case == "not a program" else GOOD_EXE, short=case == "short"
     )
     if case == "locked":
-        monkeypatch.setattr(module.os, "access", lambda path, mode: False)
-    update.run("99.0.0")
+        os.chmod(pc.folder, 0o555)
+        if os.access(pc.folder, os.W_OK):
+            pytest.skip("this user can write anywhere")
+    try:
+        update.run("99.0.0")
+    finally:
+        os.chmod(pc.folder, 0o755)
     assert update.state is module.State.COULD_NOT and not update.finished
     assert os.listdir(pc.folder) == ["KnowsisApp.exe"] and pc.exe.read_bytes() == b"MZ the old one"
+    if case == "locked":
+        assert update.line.startswith("This Knowsis App cannot replace itself in this folder.")
     assert update.line.endswith(BROWSER) and update.line != BROWSER
     assert browser == [f"{page.url}/latest/download/KnowsisApp.exe"] and pc.started == []
 
