@@ -121,7 +121,7 @@ export async function runSeededSet<R extends Partial<Roles>>(
   if (!writer || !verifier) throw new Error(`No key in .env fills the ${writer ? 'verifier' : 'writer'}. Put a key in .env (bash scripts/wizard-keys.sh writes it).`);
   if (verifierFamily(preset.roles) === 'same') {
     throw new Error(
-      `The ${preset.name} Preset's verifier comes from the writer's model family, so it cannot stand for the cross-family check. Automatic runs on one provider, so it cannot, even when .env holds keys for two families. Set PRESET to one whose keys .env holds: ${PRESETS.map((p) => `${p.id} (${keysOf(p)})`).join(', ')}.`,
+      `The ${preset.name} Preset's verifier comes from the writer's model family, so it cannot stand for the cross-family check. Automatic runs on one provider, so a second key does not give it another family. Add the keys one of these Presets needs to .env, then set PRESET to it: ${PRESETS.map((p) => `${p.id} (${keysOf(p)})`).join(', ')}.`,
     );
   }
   const planted = plantSeeded(file.job, set.seeded);

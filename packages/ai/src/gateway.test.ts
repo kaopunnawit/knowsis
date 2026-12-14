@@ -240,6 +240,15 @@ describe('gateway', () => {
     expect(seen).toHaveLength(1);
   });
 
+  it('does not ask the same model again at another effort, since a refusal does not depend on effort', async () => {
+    const picked = { provider: 'google', model: 'gemini-4-carbon' } as const;
+    const { fetch, seen } = fakeFetch(() => ({ json: geminiRefusal }));
+    const gateway = createGateway({ connections, roles: { ...best.roles, writer: { ...picked, effort: 'high' } }, fallbacks: { ...best.fallbacks, writer: { ...picked, effort: 'low' } }, fetch });
+
+    await expect(gateway.generate(request)).rejects.toMatchObject({ problem: 'refused', provider: 'google' });
+    expect(seen).toHaveLength(1);
+  });
+
   it('fails with a refused error when the Role has no fallback', async () => {
     const { fetch } = fakeFetch(() => ({ json: claudeRefusal }));
     const gateway = createGateway({ connections, roles: best.roles, fetch });
