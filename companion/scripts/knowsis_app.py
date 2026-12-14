@@ -160,8 +160,7 @@ def download(version: str) -> str:
 
 
 def busy() -> bool:
-    """Whether the App is working for the Studio: a transcription runs (the Companion keeps the folder of each one until
-    it ends)."""
+    """Whether the App is working for the Studio: a transcription runs."""
     from knowsis_companion.server import in_use
 
     return bool(in_use)
@@ -173,8 +172,8 @@ def installed() -> Path:
 
 
 def staging(bundle: Path) -> Path:
-    """A hidden folder beside the App, for the copy that is swapped in and then, until the update is proved, the old App.
-    The copy is inside it, not named .new, because codesign takes only a folder named .app for a bundle."""
+    """A hidden folder beside the App for the copy and then, until the update is proved, the old App (codesign takes
+    only a folder named .app for a bundle, so the copy is not named .new)."""
     return bundle.parent / f".{bundle.stem}-update"
 
 
@@ -220,8 +219,7 @@ def free_port() -> int:
 
 
 def exchange(first: Path, second: Path) -> None:
-    """Swaps two paths in one step (macOS renamex_np with RENAME_SWAP), so that the name of the App never has nothing
-    at it. The App that was at one is at the other afterwards."""
+    """Swaps two paths in one step (macOS renamex_np with RENAME_SWAP): the App's name never has nothing at it."""
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.renamex_np(os.fsencode(first), os.fsencode(second), 2):
         error = ctypes.get_errno()
@@ -244,13 +242,11 @@ class State(enum.Enum):
 
 
 class Fallback(Exception):
-    """This Mac does not let the App update itself, and nothing on disk has changed: the download opens in the browser.
-    Its text is the sentence the person reads."""
+    """This Mac does not let the App update itself and nothing has changed: the download opens in the browser."""
 
 
 class Failed(Exception):
-    """The update itself failed, and nothing on disk has changed or all is put back: the browser would only fetch the
-    same file, so it is not opened."""
+    """The update failed and nothing has changed or all is put back: the browser would fetch the same file."""
 
 
 class Update:
@@ -283,8 +279,7 @@ class Update:
 
     @property
     def committed(self) -> bool:
-        """Whether the exit has to wait for the update: from the copy to the end it runs what the exit would cut short
-        (a spare App, the swap, the new App's first minute)."""
+        """Whether the exit must wait: from the copy to the end the update runs what an exit would cut short."""
         return self.running and self.state in (State.INSTALLING, State.RESTARTING)
 
     def start(self, version: str) -> None:
@@ -339,16 +334,13 @@ class Update:
             raise Failed(NOT_THE_APP)
 
     def proves(self, app: Path) -> None:
-        """Runs the copy itself, as `serve` on a spare port, until it answers: it must serve the version the pop-up
-        named. A release that cannot start, or is not what it says, ends here, where nothing has changed. No window, no
-        browser: with arguments the App is the command line."""
+        """Runs the copy as `serve` on a spare port (with arguments the App has no window and opens no browser) until
+        it serves the version the pop-up named. A release that cannot start, or is not what it says, ends here."""
         port = free_port()
-        # PYINSTALLER_RESET_ENVIRONMENT, as for the new App: it must not reuse the files this one unpacked.
-        env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
         command = [app / "Contents" / "MacOS" / Path(sys.executable).name, "serve", "--port", port]
+        env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}  # as for the new App: not the files this one unpacked
         try:
-            quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-            spare = subprocess.Popen([str(part) for part in command], env=env, **quiet)
+            spare = subprocess.Popen([str(c) for c in command], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as error:
             raise Failed(NOT_THE_APP) from error
         try:
@@ -444,8 +436,7 @@ class Update:
 
 
 def ask_in_console(version: str) -> None:
-    """Windows: the words in the console and in a Yes or No box, brought in front; Yes opens the download. A Mac that
-    cannot draw its window: the words and the link."""
+    """Windows: the words in the console and a Yes or No box in front; Yes opens the download. A Mac with no window: the link."""
     if sys.platform == "darwin":
         print(f"{available(version)} Download it: {download(version)}", flush=True)
         return
