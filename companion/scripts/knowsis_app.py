@@ -68,9 +68,10 @@ NOT_THE_APP = (
 BUSY = "The Knowsis App is working for the Studio right now, so it did not update. It asks again at the next check."
 NOT_STARTED = "The update did not start, so the old Knowsis App is back where it was. Close this window and open Knowsis App again."
 NOT_PUT_BACK = (
-    "The update did not start, and the old Knowsis App could not be put back where it was, so the Knowsis App may "
-    "need to be downloaded again."
+    "The update did not start, and the old Knowsis App could not be put back where it was. The releases page is opening "
+    "in your browser, for an earlier release."
 )
+KEPT = " The old App is kept in the hidden folder {} beside this App. In Finder, Command-Shift-Period shows hidden folders."
 RUNNING = f"The Knowsis App is running on this computer. Use it in Knowsis Studio: {STUDIO}"
 STOP = "Close this window to stop it."
 STOPPED = "The Knowsis App has stopped. Another Knowsis App or Companion may be running already. Close this window."
@@ -252,7 +253,7 @@ class Fallback(Exception):
 
 
 class Failed(Exception):
-    """The update failed and nothing has changed or all is put back: the browser would fetch the same file."""
+    """The update failed: the browser would fetch the same file."""
 
 
 class Update:
@@ -425,7 +426,9 @@ class Update:
             try:
                 exchange(new, bundle)  # the old App at its name again, the new one in the staging folder
             except OSError as back:
-                raise Fallback(NOT_PUT_BACK) from back  # the old App stays in the staging folder: it may be what is left
+                webbrowser.open(RELEASES)  # not the download: that release is what just failed
+                kept = KEPT.format(stage.name) if new.exists() else ""  # the new App may have removed it
+                raise Failed(NOT_PUT_BACK + kept) from back
             shutil.rmtree(stage, ignore_errors=True)
             raise Failed(NOT_STARTED) from error
         shutil.rmtree(stage, ignore_errors=True)  # the new App may have removed it already

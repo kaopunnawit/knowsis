@@ -981,17 +981,19 @@ def test_a_release_that_cannot_start_costs_the_person_nothing_the_old_app_is_bac
 
 
 @pytest.mark.parametrize("case", ["the new App removed the old copy", "macOS refuses the exchange back"])
-def test_when_the_old_app_cannot_be_put_back_the_words_say_so_and_the_download_opens(mac_update, case):
+def test_when_the_old_app_cannot_be_put_back_the_releases_page_opens_and_the_words_say_where_the_old_app_is(mac_update, case):
     mac, page, module, update, browser, lines = mac_update()
     mac.new_app, mac.cleans = "answers as another version", case == "the new App removed the old copy"
     mac.refuses_back = case == "macOS refuses the exchange back"
     update.run("99.0.0")
     assert update.state is module.State.COULD_NOT and not update.finished
-    assert update.line == f"{module.NOT_PUT_BACK} {BROWSER}"
-    assert "may need to be downloaded again" in module.NOT_PUT_BACK and "as it was" not in update.line
-    assert browser == [f"{page.url}/download/app-v99.0.0/KnowsisApp-mac.dmg"]
-    assert mac.exchanges == [(mac.old_copy, mac.bundle)] * 2, "it tried"
-    if not mac.cleans:
+    assert update.line.startswith(module.NOT_PUT_BACK) and "as it was" not in update.line
+    assert browser == [page.url], "the releases page, not the download of the release that just failed"
+    assert "download" not in update.line and mac.exchanges == [(mac.old_copy, mac.bundle)] * 2, "it tried"
+    if mac.cleans:
+        assert "kept" not in update.line, "the old App is not there to be found"
+    else:
+        assert update.line.endswith(module.KEPT.format(".Knowsis App-update"))
         assert (mac.old_copy / "Contents" / "MacOS" / "Knowsis App").read_bytes() == OLD, "the old App is kept for the person"
 
 
