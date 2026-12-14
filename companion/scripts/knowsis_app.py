@@ -513,12 +513,14 @@ def window() -> int:
     root.config(menu=tkinter.Menu(root))
     frame = ttk.Frame(root, padding=20)
     frame.pack()
+    usual = ttk.Frame(frame)  # what the window says of the running App, which is not true while the update restarts it
+    usual.pack(fill="x")
     said = tkinter.StringVar(value=RUNNING)
-    ttk.Label(frame, textvariable=said, wraplength=380).pack(anchor="w")
-    stop_line = ttk.Label(frame, text=STOP)
+    ttk.Label(usual, textvariable=said, wraplength=380).pack(anchor="w")
+    stop_line = ttk.Label(usual, text=STOP)
     stop_line.pack(anchor="w", pady=(8, 0))
     browsers = tkinter.StringVar(value=MAC)
-    ttk.Label(frame, textvariable=browsers, wraplength=380).pack(anchor="w", pady=(8, 16))
+    ttk.Label(usual, textvariable=browsers, wraplength=380).pack(anchor="w", pady=(8, 16))
     update_line = tkinter.StringVar()
     update_label = ttk.Label(frame, textvariable=update_line, wraplength=380)
 
@@ -526,7 +528,7 @@ def window() -> int:
         browsers.set(MAC if studio() else NO_BROWSER)
         print(browsers.get(), flush=True)  # in the log too, for a person who started the App in the Terminal
 
-    ttk.Button(frame, text="Open Knowsis Studio", command=open_studio).pack(anchor="e")
+    ttk.Button(usual, text="Open Knowsis Studio", command=open_studio).pack(anchor="e")
 
     def stop() -> None:
         nonlocal leaving
@@ -556,12 +558,16 @@ def window() -> int:
             # Only now: an update's old App, which an earlier App still waits for, goes once this one serves.
             cleaning = threading.Thread(target=remove_leftovers, daemon=True)
             cleaning.start()
-        if not serving.is_alive() and update.state is not State.RESTARTING:  # stopped on its own (another program holds the port) or by an update that did not start
+        if not serving.is_alive():  # stopped on its own (another program holds the port) or by an update
             said.set(STOPPED if update.state is None else STOPPED_BY_UPDATE)
             stop_line.pack_forget()
         if update.state:  # the update's line, from its thread, in the window's own
             update_line.set(update.line)
-            update_label.pack(anchor="w", pady=(0, 16))
+            update_label.pack(anchor="w", pady=(0, 16), side="bottom")
+            if update.state is State.RESTARTING:  # the server is stopped: only this line is true
+                usual.pack_forget()
+            else:
+                usual.pack(fill="x")
         if update.finished:  # the new App has started: quit now, or, if its thread has not ended, when it has
             stop()
             root.after(200, watch, opened)

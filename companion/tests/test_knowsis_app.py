@@ -196,8 +196,11 @@ def window(monkeypatch, starts=True, browser=True, answer=False, update=False, c
 
     class Widget:
         def __init__(self, *args, **options):
-            self.options, self.shown = options, False
+            self.options, self.shown, self.parent = options, False, args[0] if args else None
             made.append(self)
+
+        def visible(self):  # packed itself, and so is what holds it
+            return self.shown and (self.parent is None or self.parent.visible())
 
         def pack(self, **options):
             self.shown = True
@@ -220,6 +223,7 @@ def window(monkeypatch, starts=True, browser=True, answer=False, update=False, c
     class Tk(Widget):
         def __init__(self):
             super().__init__()
+            self.shown = True
             self.later, self.handlers, self.quit_asked, self.ended_itself = [], {}, False, False
             self.hidden_at = self.quit_at = None
 
@@ -297,7 +301,7 @@ def window(monkeypatch, starts=True, browser=True, answer=False, update=False, c
 
 
 def shown(lines):
-    return [line.options.get("text") or line.options["textvariable"].get() for line in lines if line.shown]
+    return [line.options.get("text") or line.options["textvariable"].get() for line in lines if line.visible()]
 
 
 def test_the_mac_window_opens_the_studio_once_its_server_answers_and_names_the_browsers(monkeypatch):
@@ -1314,6 +1318,22 @@ def test_after_an_update_that_did_not_start_the_window_says_the_app_has_stopped_
     module, root, lines, button = window(monkeypatch, update=True, answer=True, restarts=run, close_on=done)
     assert shown(lines) == [module.STOPPED_BY_UPDATE, module.MAC, module.NOT_STARTED]
     assert module.RUNNING not in shown(lines) and module.STOP not in shown(lines)
+
+
+def test_while_the_update_restarts_the_window_says_only_that_and_not_that_the_app_is_running(latest, frozen, monkeypatch):
+    latest("app-v99.0.0")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    done = threading.Event()
+
+    def run(self, version):  # the server is stopped for the restart, and the new App has not answered yet
+        self.set(self.set.__func__.__globals__["State"].RESTARTING)
+        self.server.should_exit = True
+        time.sleep(0.3)  # the window's own turns see it
+        done.set()
+        time.sleep(0.3)
+
+    module, root, lines, button = window(monkeypatch, update=True, answer=True, restarts=run, close_on=done)
+    assert shown(lines) == ["Restarting the Knowsis App."]
 
 
 def test_when_it_cannot_update_in_place_the_mac_window_says_why_and_stays_open(latest, frozen, monkeypatch):
