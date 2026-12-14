@@ -162,6 +162,24 @@ describe('automaticRoles: named cases', () => {
     for (const main of ['openai', 'chatgpt', 'local', 'companion'] as const) expect(automaticRoles(keys, { main }), main).toEqual(automaticRoles(keys));
   });
 
+  it('OpenRouter named as the main provider, with a Gemini key too: what a model refuses is answered by another family on OpenRouter, before the Gemini key', () => {
+    const r = automaticRoles(new Set<Provider>(['openrouter', 'google']), { main: 'openrouter' });
+    expect(r.roles.writer).toMatchObject({ provider: 'openrouter' });
+    expect(r.roles.verifier).toMatchObject({ provider: 'openrouter' });
+    for (const role of ['planner', 'writer', 'verifier'] as const) {
+      const fallback = r.fallbacks[role]!;
+      expect(familyOf(fallback), role).not.toBe(familyOf(r.roles[role]!));
+      expect(fallback.provider, role).toBe('openrouter');
+    }
+  });
+
+  it('Claude, GPT and Gemini keys, Gemini named as the main provider: Gemini writes, and Claude, then GPT, answer what it refuses', () => {
+    const r = automaticRoles(new Set<Provider>(['anthropic', 'openai', 'google']), { main: 'google' });
+    for (const role of ['planner', 'writer'] as const) expect(r.fallbacks[role], role).toMatchObject({ provider: 'anthropic' });
+    expect(r.fallbacks.verifier).toMatchObject({ provider: 'openai' });
+    for (const role of ['planner', 'writer', 'verifier'] as const) expect(familyOf(r.fallbacks[role]!), role).not.toBe('gemini');
+  });
+
   it('Claude and Gemini: Gemini answers what Claude refuses, as in Balanced, and what Claude refuses as the verifier', () => {
     const r = choose('anthropic', 'google');
     expect(r.fallbacks.writer).toEqual({ provider: 'google', model: 'gemini-4-neon' });
