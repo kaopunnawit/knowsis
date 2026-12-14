@@ -29,7 +29,7 @@ The clock starts at the click on Home's link "Try the Medicine sample handout". 
 
 ## Two things to say with it
 
-- **The writer and the checker were the same model.** The Studio warns about this and says to add a second key for a stronger check.
+- **The writer and the checker were the same model.** The Studio warns about this.
 - **It needed a fix.** Twice, through the Knowsis App 0.1.2, the run stopped at the Topic plan after about 40 seconds with "returned an answer in the wrong shape twice". With reasoning on, OpenAI ended its answer with an empty output and the Companion passed that on (#449). The run above went through the Companion from source with that fix. The fix is in the Knowsis App from 0.1.3.
 
 ## What was not measured
