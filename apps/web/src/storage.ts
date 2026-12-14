@@ -32,9 +32,9 @@ export async function ensureRoom(need: number, toDo: string, outcome: string, re
  * by its pages; one pdf.js cannot open counts by its bytes, and the read says why it cannot be read. The papers of a block
  * are stored once, so they count once, by their bytes (`counts` ends with the lectures).
  */
-export async function claimRoom(lectures: File[], papers: File[]): Promise<void> {
+export async function claimRoom(lectures: File[], papers: File[], signal?: AbortSignal): Promise<void> {
   void navigator.storage?.persist?.().catch(() => undefined);
-  const counts = await countPages(lectures);
+  const counts = await countPages(lectures, signal);
   const need = [...lectures, ...papers].reduce((sum, file, i) => sum + (counts[i] === undefined ? file.size * STORED_PER_PDF_BYTE : file.size + counts[i]! * STORED_PER_PAGE), 0);
   await ensureRoom(Math.ceil(need), 'to read these files', 'nothing was read', lectures.length > 1 ? DO_ABOUT_BLOCK_SPACE : DO_ABOUT_SPACE);
 }

@@ -30,9 +30,9 @@ export async function openPdf(bytes: Uint8Array) {
 
 /**
  * How many pages each file has, nothing drawn; undefined for a file pdf.js cannot open. One worker opens them all: a worker
- * for each costs about 0.3 s a file, most of what counting a block takes.
+ * for each costs about 0.3 s a file, most of what counting a block takes. When `signal` aborts, no further file is opened.
  */
-export async function countPages(files: File[]): Promise<Array<number | undefined>> {
+export async function countPages(files: File[], signal?: AbortSignal): Promise<Array<number | undefined>> {
   const pdfjs = await loadPdfjs();
   const worker = new pdfjs.PDFWorker();
   const count = async (file: File) => {
@@ -45,7 +45,10 @@ export async function countPages(files: File[]): Promise<Array<number | undefine
   };
   try {
     const counts: Array<number | undefined> = [];
-    for (const file of files) counts.push(await count(file).catch(() => undefined));
+    for (const file of files) {
+      signal?.throwIfAborted();
+      counts.push(await count(file).catch(() => undefined));
+    }
     return counts;
   } finally {
     worker.destroy();

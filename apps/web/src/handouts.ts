@@ -157,8 +157,16 @@ export const unread = ref<string[]>([]);
  * already saved stay, whole, and `stopped` says so. PDFs that will not fit are not read at all: this throws.
  */
 export async function queueHandouts(files: File[], options: HandoutOptions): Promise<{ batch: string; stopped: boolean }> {
-  await claimRoom(files, options.papers);
   const batch = `b-${Date.now().toString(36)}`;
+  // The count takes as long as the files take to open, so the block's first run starts before it: the screen shows the block, and Stop works, from the click.
+  const [first, counting] = newRun(`Counting the pages of ${files.length} PDFs…`);
+  try {
+    await claimRoom(files, options.papers, counting.halt?.signal);
+  } catch (e) {
+    delete live[first];
+    if (counting.halt?.signal.aborted) return { batch, stopped: true };
+    throw e;
+  }
   unread.value = [];
   let stopped = false;
   // The first Job read stores the papers, and the Jobs after it use that copy. It is in use, so the Library will not delete it,
@@ -168,7 +176,7 @@ export async function queueHandouts(files: File[], options: HandoutOptions): Pro
   const reading = await holdLock(`knowsis-read-${batch}`);
   try {
     for (const [i, file] of files.entries()) {
-      const [id, run] = newRun(`${i + 1} of ${files.length}`);
+      const [id, run] = i ? newRun(`${i + 1} of ${files.length}`) : [first, counting];
       // Until a Job holds the papers, each is in use from before it is saved.
       let release = heldBy ? undefined : await holdLock(`knowsis-job-${id}`);
       try {

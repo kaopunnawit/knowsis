@@ -6,6 +6,7 @@ test.setTimeout(180_000);
 // A block of lecture PDFs that the browser has no room for: refused before it is read, or named when storing gives out.
 const MB = 1_000_000;
 const pdfs = (buffer: Buffer, count: number) => Array.from({ length: count }, (_, i) => ({ name: `lecture-${String(i + 1).padStart(2, '0')}.pdf`, mimeType: 'application/pdf', buffer }));
+const STOPPED = 'Stopped. No Job was made from the file being read, and nothing of it was kept.';
 const OUT_OF_SPACE = 'This browser is out of space for Knowsis. Delete Jobs in the Library, or free disk space, then try again.';
 
 /** Forces the room this origin's IndexedDB has, as Chrome's DevTools do: a write past it fails with a QuotaExceededError. */
@@ -64,6 +65,38 @@ test('a second click on Queue while the size check runs queues the block once', 
   await page.getByRole('button', { name: 'Queue 3 handouts' }).dblclick();
   await expect(page.getByText('Batch of 3 handouts').first()).toBeVisible({ timeout: 60_000 });
   await expect.poll(() => jobsAndOrphans(page)).toEqual({ names: ['lecture-01.pdf', 'lecture-02.pdf', 'lecture-03.pdf'], orphans: [] });
+});
+
+test('while the files of a block are slow to open, the screen says so and Stop works from the click, and a Stop leaves nothing', async ({ page, browser }) => {
+  await connect(page);
+  await silenceModels(page);
+  // A synced or cold folder: each file's first read takes 1.5 s, so counting the pages of 6 PDFs takes 9 s.
+  await page.addInitScript(() => {
+    const seen = new WeakSet<Blob>();
+    const arrayBuffer = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function () {
+      if (!seen.has(this)) {
+        seen.add(this);
+        await new Promise((later) => setTimeout(later, 1500));
+      }
+      return arrayBuffer.call(this);
+    };
+  });
+  await page.goto('#/handout');
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles(pdfs(await deckPdf(browser), 6));
+  const queue = page.getByRole('button', { name: 'Queue 6 handouts' });
+  await queue.click();
+  // Not nine seconds of an empty screen: the block's status and Stop are there from the click, and a second click has nothing to press.
+  await expect(page.getByRole('status').filter({ hasText: /^Counting the pages of 6 PDFs/ })).toBeVisible({ timeout: 1000 });
+  await expect(queue).toBeDisabled();
+  await page.getByRole('button', { name: 'Stop reading the lecture' }).click();
+  // Stop ends the count at the file in hand, not after the sixth.
+  await expect(page.getByRole('status').filter({ hasText: /^Stopped/ })).toHaveText(STOPPED, { timeout: 3000 });
+  await expect(queue).toBeEnabled();
+  expect(await jobsAndOrphans(page)).toEqual({ names: [], orphans: [] });
+  expect(await storedKeys(page)).toEqual([]);
+  expect(await page.evaluate(async () => (await navigator.locks.query()).held)).toEqual([]);
+  await expect.poll(() => page.workers().length).toBe(0);
 });
 
 test('the page count the room check rests on: a deck counts its pages, a file that is not a PDF counts as unknown without stopping the others, and no worker is left', async ({ page }) => {
