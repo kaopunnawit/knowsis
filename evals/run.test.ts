@@ -209,11 +209,11 @@ describe('the Preset a run uses', () => {
     expect(planFor(balanced, {})).toBe(balanced);
   });
 
-  it('PRESET=automatic: the Roles come from the keys, with nothing to explain', () => {
+  it('PRESET=automatic: the Roles come from one provider’s key, with nothing to explain', () => {
     const plan = planFor(undefined, { anthropic: key, google: key });
     expect(plan.id).toBe('automatic');
     expect(plan.roles.writer?.provider).toBe('anthropic');
-    expect(plan.roles.verifier?.provider).toBe('google');
+    expect(plan.roles.verifier?.provider).toBe('anthropic');
     expect(plan.instead).toBeUndefined();
   });
 
