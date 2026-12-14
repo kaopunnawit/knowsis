@@ -49,11 +49,11 @@ export const jobClaims = (job: HandoutJob) =>
 export function newHandoutJob(
   id: string,
   source: LectureSource,
-  options: { subject?: string; profile?: SpecialtyProfile; now?: Date; papers?: PaperFile[]; batch?: string } = {},
+  options: { subject?: string; profile?: SpecialtyProfile; now?: Date; papers?: PaperFile[]; batch?: string; papersAt?: string } = {},
 ): HandoutJob {
   const title = source.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim() || 'Lecture';
   const createdAt = (options.now ?? new Date()).toISOString();
-  return HandoutJob.parse({ id, kind: 'handout', title, createdAt, subject: options.subject, batch: options.batch, profile: options.profile, source, papers: options.papers ?? [], done: [] });
+  return HandoutJob.parse({ id, kind: 'handout', title, createdAt, subject: options.subject, batch: options.batch, papersAt: options.papersAt, profile: options.profile, source, papers: options.papers ?? [], done: [] });
 }
 
 /**

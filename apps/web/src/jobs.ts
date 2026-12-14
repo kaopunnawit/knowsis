@@ -189,9 +189,11 @@ export async function deleteJob(job: AnyJob): Promise<Undo | 'running' | 'gone'>
   const lock = `knowsis-job-${job.id}`;
   const attempt = await tryLock(lock, async () => {
     const record = await get(job.id, store);
-    // The caller's copy may be older than the stored Job, so the files to remove are the ones either of them names.
+    // The caller's copy may be older than the stored Job, so the files to remove are the ones either of them names,
+    // except those another Job names: a block's past papers go with the last Job of the block.
     const now = AnyJob.safeParse(record);
-    const names = [...new Set([...fileKeys(job), ...(now.success ? fileKeys(now.data) : [])])];
+    const others = new Set((await listAllJobs()).filter((other) => other.id !== job.id).flatMap(fileKeys));
+    const names = [...new Set([...fileKeys(job), ...(now.success ? fileKeys(now.data) : [])])].filter((name) => !others.has(name));
     const kept = { job: record, names, files: await getMany(names, files) };
     await del(job.id, store);
     await delMany(names, files);
@@ -219,14 +221,16 @@ export async function deleteJob(job: AnyJob): Promise<Undo | 'running' | 'gone'>
   };
 }
 
-/** The Job and its stored files as one ZIP. */
+/** The Job and its stored files as one ZIP. A Job that uses the past papers of its block's first Job takes them in as its own. */
 export async function exportJob(job: AnyJob): Promise<Blob> {
+  const own = job.kind === 'handout' && job.papersAt ? { ...job, papersAt: undefined } : job;
+  const owned = fileKeys(own);
   const bytes = new Map<string, Uint8Array>();
-  for (const key of fileKeys(job)) {
+  for (const [i, key] of fileKeys(job).entries()) {
     const file = await storedBytes(key);
-    if (file) bytes.set(key, file);
+    if (file) bytes.set(owned[i]!, file);
   }
-  return new Blob([packJob(job, bytes)], { type: 'application/zip' });
+  return new Blob([packJob(own, bytes)], { type: 'application/zip' });
 }
 
 /**

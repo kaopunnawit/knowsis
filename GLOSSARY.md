@@ -86,7 +86,7 @@ One run of a Pipeline on one person's Sources.
 _Avoid_: task, run (in prose)
 
 **Batch**:
-The Jobs queued together from one block of lecture PDFs, one Job per PDF, run one at a time. Each Job keeps its own Flags, Reviews and publish gate.
+The Jobs queued together from one block of lecture PDFs, one Job per PDF, run one at a time. Each Job keeps its own Flags, Reviews and publish gate. The block's past papers are read once, by its first Job, and the other Jobs use that copy.
 
 **Unit**:
 The part of the Material one model answer became, such as a handout's topic plan, topic 2's page or its summary. The Job's log names it for each answer, so the fact-check knows which model families wrote each Claim and the text the Claim was written from.
