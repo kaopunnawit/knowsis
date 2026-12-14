@@ -535,8 +535,9 @@ def window() -> int:
         if update.state:  # the update's line, from its thread, in the window's own
             update_line.set(update.line)
             update_label.pack(anchor="w", pady=(0, 16))
-        if update.finished:  # the new App has started
+        if update.finished:  # the new App has started: quit now, or, if its thread has not ended, when it has
             stop()
+            root.after(200, watch, opened)
             return
         # No update for a server that is not running, and none while the clean-up could remove what the update makes.
         if not updates.empty() and cleaning and not cleaning.is_alive() and serving.is_alive():

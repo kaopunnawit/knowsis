@@ -1233,3 +1233,18 @@ def test_one_update_runs_at_a_time_and_one_that_ended_in_the_browser_does_not_st
     update.start("3.0.0")
     update.worker.join(5)
     assert runs == ["1.0.0", "3.0.0"]
+
+
+def test_when_the_update_has_worked_the_old_app_quits_even_if_its_worker_has_not_quite_ended(latest, frozen, monkeypatch):
+    # The worker sets `finished` as its last step; a turn of the window may read it while the thread still lives.
+    latest("app-v99.0.0")
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+    def run(self, version):
+        self.set(self.set.__func__.__globals__["State"].RESTARTING)
+        self.server.should_exit = True
+        self.finished = True  # the new App answered
+        time.sleep(0.5)  # the thread has not ended when the window looks
+
+    module, root, lines, button = window(monkeypatch, update=True, answer=True, restarts=run)
+    assert root.ended_itself, "the old App stayed open, hidden, after the update had worked"
