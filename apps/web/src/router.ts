@@ -29,3 +29,10 @@ export const router = createRouter({
     { path: '/:rest(.*)*', name: 'no-screen', component: () => import('./views/NoScreenView.vue') },
   ],
 });
+
+// The router hears the browser change the address, as when one is typed in, only once its first screen has opened. A
+// change while that screen still loads would be lost and the bar set back, so until then it opens the screen asked for.
+const early = () => void router.replace(router.options.history.location);
+const stop = () => removeEventListener('popstate', early);
+addEventListener('popstate', early);
+void router.isReady().then(stop, stop);
