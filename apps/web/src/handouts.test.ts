@@ -584,6 +584,8 @@ describe('reading lectures when the browser runs out of space', () => {
     const papers = { ...options, papers: [lecture('AC72.pdf')] };
     let release!: () => void;
     let reads: number;
+    // A Job's id is the time it was made, so each read takes a moment.
+    const tick = () => new Promise((later) => setTimeout(later, 2));
     beforeEach(() => {
       paperFiles = [{ id: 'p1', name: 'AC72.pdf', path: '', year: 'AC72', kind: 'paper', pages: [{ page: 1, text: 'one' }] }];
       reads = 0;
@@ -591,7 +593,10 @@ describe('reading lectures when the browser runs out of space', () => {
 
     it('stays in use until the whole block is read, then the batch runs it', async () => {
       const gate = new Promise<void>((ok) => (release = ok));
-      renderImpl = async () => (++reads === 2 && (await gate), [page]);
+      renderImpl = async () => {
+        await (++reads === 2 ? gate : tick());
+        return [page];
+      };
       const queue = queueHandouts([lecture('a.pdf'), lecture('b.pdf'), lecture('c.pdf')], papers);
       await vi.waitFor(() => expect(reads).toBe(2));
       const [holder] = [...store.keys()];
@@ -601,7 +606,11 @@ describe('reading lectures when the browser runs out of space', () => {
       const { batch } = await queue;
       expect(store.size).toBe(3);
       for (const id of store.keys()) expect(await inUse(id)).toBe(false);
-      runImpl = async (job) => ({ ...job, done: ['inventory', 'plan'] });
+      runImpl = async (job, save) => {
+        const next = { ...job, done: ['inventory', 'plan'] as HandoutJob['done'] };
+        await save(next);
+        return next;
+      };
       await runBatch(batch);
       expect(runCalls.map((call) => call.id)).toEqual([...store.keys()]);
     });
@@ -609,6 +618,7 @@ describe('reading lectures when the browser runs out of space', () => {
     it('is let go when a Stop ends the read', async () => {
       let heldAtStop = false;
       renderImpl = async () => {
+        await tick();
         if (++reads === 2) {
           heldAtStop = await inUse([...store.keys()][0]!);
           haltRun(Object.keys(live)[0]!, 'stop');

@@ -21,6 +21,13 @@ export async function tryLock<T>(name: string, run: () => Promise<T>): Promise<{
   }
 }
 
+/** Takes a lock at once and keeps it until the function returned is called, so a Job that only waits is as much in use as one that runs. */
+export function holdLock(name: string): Promise<() => void> {
+  return new Promise((taken) => {
+    void tryLock(name, () => new Promise<void>((release) => taken(release))).then((attempt) => attempt.locked && taken(() => undefined));
+  });
+}
+
 /** Pause keeps a halted Job as it is; Stop marks it stopped by the person. */
 export type Halt = 'pause' | 'stop';
 /** What a turn that can be halted carries: its controller, and once halted, which button did it. */

@@ -12,7 +12,7 @@ import { measureHandout } from './measure.ts';
 import { notifyBlockEnded, notifyRunEnded } from './notify.ts';
 import { readPaperFiles } from './papers.ts';
 import { renderPdf } from './pdf.ts';
-import { type Halt, haltRun, readDone, tryLock, unstopped } from './runs.ts';
+import { type Halt, haltRun, holdLock, readDone, tryLock, unstopped } from './runs.ts';
 import { type Sample, loadSample } from './samples.ts';
 import { JOB_ROOM, claimRoom, ensureRoom } from './storage.ts';
 import { stoppedByYou } from './status.ts';
@@ -162,28 +162,38 @@ export async function queueHandouts(files: File[], options: HandoutOptions): Pro
   const batch = `b-${Date.now().toString(36)}`;
   unread.value = [];
   let stopped = false;
-  // The first Job read stores the papers, and the Jobs after it use that copy.
+  // The first Job read stores the papers, and the Jobs after it use that copy. It is in use, so the Library will not delete it,
+  // until the block is read: a Job saved with `papersAt` must not find the Job it names gone.
   let heldBy: HandoutJob | undefined;
-  for (const [i, file] of files.entries()) {
-    const [id, run] = newRun(`${i + 1} of ${files.length}`);
-    try {
-      const job = await startHandout(id, file, { ...options, batch, ...(heldBy ? { heldBy } : {}) }, (text, fraction) => Object.assign(run, { step: `${i + 1} of ${files.length}: ${text}`, fraction }), run);
-      if (!heldBy && job.papers.length) heldBy = job;
-    } catch (e) {
-      if (run.halt?.signal.aborted) {
-        stopped = true;
-        break;
+  let keep: (() => void) | undefined;
+  try {
+    for (const [i, file] of files.entries()) {
+      const [id, run] = newRun(`${i + 1} of ${files.length}`);
+      // Until a Job holds the papers, each is in use from before it is saved.
+      let release = heldBy ? undefined : await holdLock(`knowsis-job-${id}`);
+      try {
+        const job = await startHandout(id, file, { ...options, batch, ...(heldBy ? { heldBy } : {}) }, (text, fraction) => Object.assign(run, { step: `${i + 1} of ${files.length}: ${text}`, fraction }), run);
+        // This Job holds the papers: its lock is kept to the end of the block.
+        if (!heldBy && job.papers.length) [heldBy, keep, release] = [job, release, undefined];
+      } catch (e) {
+        if (run.halt?.signal.aborted) {
+          stopped = true;
+          break;
+        }
+        unread.value = [...unread.value, `${file.name} (${errorText(e, 'Reading the PDF')})`];
+        if (isOutOfSpace(e)) {
+          // Each PDF after this one would be drawn for nothing.
+          unread.value = [...unread.value, ...files.slice(i + 1).map((f) => `${f.name} (not read)`)];
+          break;
+        }
+      } finally {
+        // Queued, not running: the batch's runner starts its turn.
+        delete live[id];
+        release?.();
       }
-      unread.value = [...unread.value, `${file.name} (${errorText(e, 'Reading the PDF')})`];
-      if (isOutOfSpace(e)) {
-        // Each PDF after this one would be drawn for nothing.
-        unread.value = [...unread.value, ...files.slice(i + 1).map((f) => `${f.name} (not read)`)];
-        break;
-      }
-    } finally {
-      // Queued, not running: the batch's runner starts its turn.
-      delete live[id];
     }
+  } finally {
+    keep?.();
   }
   return { batch, stopped };
 }
