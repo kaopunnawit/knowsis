@@ -181,10 +181,10 @@ def staging(bundle: Path) -> Path:
 
 
 def remove_leftovers() -> None:
-    """After an update that was cut short: stops the copy it was proving, if a kill left it running, and removes the App
-    it set aside, or half-copied, beside this one, and its temporary folder, whose disk image it detaches first. Only
-    the built App: the Companion from source has no update. Not the App an update started (it carries the update's
-    token): the old App removes the folder when the update has worked, and the next ordinary start does when it has not."""
+    """After an update that was cut short: removes the App it set aside, or half-copied, beside this one, and its
+    temporary folder, whose disk image it detaches first. Only the built App: the Companion from source has no update.
+    Not the App an update started (it carries the update's token): the old App removes the folder when the update has
+    worked, and the next ordinary start does when it has not."""
     if not getattr(sys, "frozen", False):
         return
     if "KNOWSIS_UPDATE" in os.environ:
@@ -232,9 +232,8 @@ def exchange(first: Path, second: Path) -> None:
 
 
 def stop_inside(folder: Path, token: str = "") -> None:
-    """Stops the other processes whose program is inside `folder` (their line in ps begins with its path) and, when a
-    token is given, that have it in their environment (ps eww shows it): a browser the new App started has the token
-    too, and its program is not in the App."""
+    """Stops the other processes whose program is in `folder` (their ps line begins with its path) and, with a token,
+    that have it in their environment (ps eww shows it). A browser the new App started has it too, and is not in the App."""
     prefix = os.fsencode(folder) + b"/"
     for line in subprocess.run(["ps", "eww", "-ax", "-o", "pid=,command="], capture_output=True).stdout.splitlines():
         pid, _, command = line.strip().partition(b" ")
@@ -261,9 +260,10 @@ class Failed(Exception):
 
 class Update:
     """One update in place on a Mac, as the line of text that says where it is: DOWNLOADING (with a percentage),
-    INSTALLING, WAITING (for the Studio's work to end), RESTARTING, or COULD_NOT. Everything up to the swap leaves the installed App as it was. The swap is one
-    exchange, so the App's name always has a whole App at it; the old App is kept in the staging folder until the new
-    one answers on the port, and put back if it does not. `finished` is the new App answering: this one may quit."""
+    INSTALLING, WAITING (for the Studio's work to end), RESTARTING, or COULD_NOT. Everything up to the swap leaves the
+    installed App as it was. The swap is one exchange, so the App's name always has a whole App at it; the old App is
+    kept in the staging folder until the new one answers on the port, and put back if it does not. `finished` is the new
+    App answering: this one may quit."""
 
     def __init__(self, server, report=lambda line: None):
         self.server, self.report = server, report
@@ -319,8 +319,7 @@ class Update:
             raise Failed(BUSY)
 
     def ready(self) -> None:
-        """Just before the swap, where nothing has changed yet: gives the Studio's work, which may have started during
-        the download, BUSY_WAIT to end, and stops if the person closed the window meanwhile."""
+        """Just before the swap, with nothing changed yet: gives the Studio's work BUSY_WAIT to end, and stops if the window was closed."""
         if busy():
             self.set(State.WAITING)
             end = time.monotonic() + BUSY_WAIT
