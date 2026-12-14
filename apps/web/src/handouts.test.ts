@@ -1,5 +1,5 @@
 import { type Flag, MDCU_MEDICINE, type Review } from '@knowsis/core';
-import { type HandoutJob, newHandoutJob } from '@knowsis/pipelines';
+import { type HandoutJob, type PaperFile, newHandoutJob } from '@knowsis/pipelines';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const store = new Map<string, HandoutJob>();
@@ -37,7 +37,10 @@ vi.mock('./jobs.ts', () => ({
 vi.mock('./ai.ts', () => ({ gateway: async () => ({}) }));
 vi.mock('./measure.ts', () => ({ measureHandout: async () => ({ overflow: [], diagramErrors: [] }) }));
 vi.mock('./pdf.ts', () => ({ renderPdf: (...args: Parameters<typeof renderImpl>) => renderImpl(...args) }));
-vi.mock('./papers.ts', () => ({ readPaperFiles: async () => [] }));
+/** The Job ids `readPaperFiles` was asked to store papers for, and the papers it read. */
+const paperReads: string[] = [];
+let paperFiles: PaperFile[] = [];
+vi.mock('./papers.ts', () => ({ readPaperFiles: async (id: string) => (paperReads.push(id), paperFiles) }));
 
 vi.mock('@knowsis/pipelines', async (actual) => {
   const real = await actual<typeof import('@knowsis/pipelines')>();
@@ -473,6 +476,9 @@ describe('reading lectures when the browser runs out of space', () => {
     for (const k of Object.keys(live)) delete live[k];
     stubWebLocks();
     runCalls.length = 0;
+    paperReads.length = 0;
+    paperFiles = [];
+    runImpl = async (job) => job;
     readsAs();
   });
   afterEach(() => {
@@ -547,5 +553,45 @@ describe('reading lectures when the browser runs out of space', () => {
     };
     await expect(runJob('h-1')).rejects.toMatchObject({ name: 'QuotaExceededError' });
     expect(live['h-1']!.error).toBe(OUT_OF_SPACE);
+  });
+
+  it('stores the past papers of a block once, under its first Job, and the other Jobs name that Job', async () => {
+    paperFiles = [{ id: 'p1', name: 'AC72.pdf', path: '', year: 'AC72', kind: 'paper', pages: [{ page: 1, text: 'one' }] }];
+    const { batch } = await queueHandouts([lecture('a.pdf'), lecture('b.pdf'), lecture('c.pdf')], { ...options, papers: [lecture('AC72.pdf')] });
+    const jobs = [...store.values()];
+    expect(paperReads).toHaveLength(1);
+    expect(jobs.map((j) => [j.source.name, j.batch, j.papersAt, j.papers])).toEqual([
+      ['a.pdf', batch, undefined, paperFiles],
+      ['b.pdf', batch, jobs[0]!.id, paperFiles],
+      ['c.pdf', batch, jobs[0]!.id, paperFiles],
+    ]);
+    expect(paperReads).toEqual([jobs[0]!.id]);
+  });
+
+  it('holds the papers in the first Job that is read, when an earlier PDF fails', async () => {
+    paperFiles = [{ id: 'p1', name: 'AC72.pdf', path: '', year: 'AC72', kind: 'paper', pages: [{ page: 1, text: 'one' }] }];
+    readsAs({ file: 'a.pdf', error: new Error('The PDF has no pages.') });
+    await queueHandouts([lecture('a.pdf'), lecture('b.pdf'), lecture('c.pdf')], { ...options, papers: [lecture('AC72.pdf')] });
+    const jobs = [...store.values()];
+    expect(jobs.map((j) => [j.source.name, j.papersAt])).toEqual([['b.pdf', undefined], ['c.pdf', jobs[0]!.id]]);
+    expect(paperReads).toEqual([jobs[0]!.id]);
+  });
+
+  it('keeps its papers in a lecture made on its own, and none are shared for a block with no papers', async () => {
+    paperFiles = [{ id: 'p1', name: 'AC72.pdf', path: '', year: 'AC72', kind: 'paper', pages: [{ page: 1, text: 'one' }] }];
+    await makeHandout(lecture('Heme.pdf'), { ...options, papers: [lecture('AC72.pdf')] }, () => undefined);
+    expect([...store.values()].map((j) => j.papersAt)).toEqual([undefined]);
+    store.clear();
+    paperFiles = [];
+    await queueHandouts([lecture('a.pdf'), lecture('b.pdf')], options);
+    expect([...store.values()].map((j) => j.papersAt)).toEqual([undefined, undefined]);
+  });
+
+  it('counts the papers of a block once when it checks what the block needs', async () => {
+    // Two 1 MB lectures and 1 MB of papers: 3 MB, which is 6.3 MB stored. 6 MB is left.
+    stubWebLocks(room(6));
+    await expect(queueHandouts([lecture('a.pdf', 1), lecture('b.pdf', 1)], { ...options, papers: [lecture('AC72.pdf', 1)] })).rejects.toThrow(/^Knowsis needs about 7 MB to read these files, but this browser has only 6 MB left/);
+    stubWebLocks(room(7));
+    await expect(queueHandouts([lecture('a.pdf', 1), lecture('b.pdf', 1)], { ...options, papers: [lecture('AC72.pdf', 1)] })).resolves.toMatchObject({ stopped: false });
   });
 });
