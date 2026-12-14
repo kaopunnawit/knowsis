@@ -16,15 +16,18 @@ const card = (page: Page) => page.getByRole('region', { name: 'Sign in with Chat
 const noCompanion = (page: Page) => page.route('http://127.0.0.1:8780/**', (route) => route.abort('connectionrefused'));
 
 interface Plan { signedIn: boolean; email: string | null; planUsage: boolean }
-/** A Companion that answers as the real one does for the plan's sign-in and its models. */
-async function companion(page: Page, plan: Plan, models: unknown[] = [{ slug: 'gpt-6-luna' }]) {
+interface Answers { signIn?: 'refused'; revoked?: boolean }
+/** A Companion that answers as the real one does for the plan's sign-in and its models. `models` null is a list the Companion cannot read. */
+async function companion(page: Page, plan: Plan, models: unknown[] | null = [{ slug: 'gpt-6-luna' }], answers: Answers = {}) {
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const call = `${route.request().method()} ${new URL(route.request().url()).pathname}`;
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body, headers: CORS });
     if (call === 'GET /health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
     if (call === 'GET /capabilities') return json({ gpus: [], auto: null, whisperCpp: [] });
     if (call === 'GET /chatgpt') return json(plan);
-    if (call === 'GET /chatgpt/v1/models') return json({ models });
+    if (call === 'POST /chatgpt/sign-in') return answers.signIn === 'refused' ? route.abort('connectionrefused') : json({ started: true });
+    if (call === 'POST /chatgpt/sign-out') return (Object.assign(plan, SIGNED_OUT), json({ signedIn: false, revoked: answers.revoked ?? true }));
+    if (call === 'GET /chatgpt/v1/models') return models ? json({ models }) : json({ detail: 'The list is not ready.' }, 502);
     return json({ detail: 'Not Found' }, 404);
   });
 }
@@ -137,6 +140,57 @@ test('a person with only the ChatGPT plan finds it connected, Advanced closed, a
   await expect(note).toHaveCSS('color', await colour(page, 'ink-2'));
   await expect(inset).toBeHidden();
 });
+
+test('Continue with ChatGPT on the card leaves Advanced closed while it waits and once the plan is signed in', async ({ page }) => {
+  const plan = { ...SIGNED_OUT };
+  await companion(page, plan);
+  await page.goto('#/connections');
+  await card(page).getByRole('button', { name: 'Continue with ChatGPT' }).click();
+  await expect(card(page).getByText('Waiting for sign-in…')).toBeVisible();
+  await expect(card(page).getByRole('status')).toContainText('Finish signing in');
+  await expect(advanced(page)).not.toHaveAttribute('open');
+
+  Object.assign(plan, IN);
+  await expect(card(page).getByText('Signed in as student@example.com')).toBeVisible({ timeout: 10_000 });
+  await expect(card(page).getByText('Connected', { exact: true })).toBeVisible();
+  await expect(advanced(page)).not.toHaveAttribute('open');
+});
+
+test('Continue with ChatGPT in the question leaves Advanced closed while it waits, once signed in and after Done', async ({ page }) => {
+  const plan = { ...SIGNED_OUT };
+  await companion(page, plan);
+  await page.goto('#/connections');
+  await page.getByRole('button', { name: 'Choose how to connect' }).click();
+  await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
+  await dialog(page).getByRole('button', { name: 'Continue with ChatGPT' }).click();
+  await expect(dialog(page).getByRole('status')).toContainText('Finish signing in');
+  await expect(advanced(page)).not.toHaveAttribute('open');
+
+  Object.assign(plan, IN);
+  await expect(dialog(page).locator('.done')).toBeVisible({ timeout: 10_000 });
+  await expect(advanced(page)).not.toHaveAttribute('open');
+  await dialog(page).getByRole('button', { name: 'Done' }).click();
+  await expect(dialog(page)).toBeHidden();
+  await expect(card(page).getByText('Connected', { exact: true })).toBeVisible();
+  await expect(advanced(page)).not.toHaveAttribute('open');
+});
+
+// A note about the plan or the App is the card's to say. Only a note that points at the Roles table (the one above) opens Advanced.
+const NOTES: Array<{ what: string; plan: Plan; models?: unknown[] | null; answers?: Answers; act?: 'Continue with ChatGPT' | 'Sign out of ChatGPT'; says: string }> = [
+  { what: 'the sign-in does not allow plan usage', plan: { ...IN, planUsage: false }, says: 'does not allow plan usage' },
+  { what: 'the plan’s models could not be read', plan: { ...IN }, models: null, says: 'could not be read just now' },
+  { what: 'the App does not answer a sign-in', plan: { ...SIGNED_OUT }, answers: { signIn: 'refused' }, act: 'Continue with ChatGPT', says: 'The Knowsis App did not answer' },
+  { what: 'OpenAI did not confirm a sign-out', plan: { ...IN }, answers: { revoked: false }, act: 'Sign out of ChatGPT', says: 'did not confirm' },
+];
+for (const note of NOTES) {
+  test(`Advanced stays closed when ${note.what}`, async ({ page }) => {
+    await companion(page, note.plan, note.models, note.answers);
+    await page.goto('#/connections');
+    if (note.act) await card(page).getByRole('button', { name: note.act }).click();
+    await expect(card(page).getByRole('status')).toContainText(note.says);
+    await expect(advanced(page)).not.toHaveAttribute('open');
+  });
+}
 
 const OWN: Array<[string, { connections?: object; ai?: object }]> = [
   ['an API key is saved', { connections: { anthropic: { apiKey: 'sk-ant-e2e' } } }],

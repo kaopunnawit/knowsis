@@ -121,8 +121,9 @@ const NO_APP = computed(() => (local.reach ? REACH[local.reach] : `The Knowsis A
 const weaker = computed(() => plan.usable && family.value === 'same');
 
 // Advanced starts closed for a person with only the ChatGPT plan, or nothing. It opens, and never closes by itself, once
-// something in it is the person's own or needs them: a key or a local server, a Preset or a changed Role, a note about the Roles table.
-const own = computed(() => Object.entries(ai.connections).some(([provider, c]) => c && provider !== 'chatgpt') || ai.choices.preset !== AUTOMATIC.id || customised.value > 0 || !!planNote.value);
+// something in it is the person's own or needs them: a key or a local server, a Preset or a changed Role, or the note that
+// points at the Roles table. The other notes (signing in, no plan usage, an App that did not answer) are the card's to say.
+const own = computed(() => Object.entries(ai.connections).some(([provider, c]) => c && provider !== 'chatgpt') || ai.choices.preset !== AUTOMATIC.id || customised.value > 0 || !!unplacedNote(roles.value));
 const advanced = ref(false);
 watch(own, (now) => now && (advanced.value = true), { immediate: true });
 
