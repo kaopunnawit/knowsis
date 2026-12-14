@@ -66,6 +66,19 @@ test('a second click on Queue while the size check runs queues the block once', 
   await expect.poll(() => jobsAndOrphans(page)).toEqual({ names: ['lecture-01.pdf', 'lecture-02.pdf', 'lecture-03.pdf'], orphans: [] });
 });
 
+test('the page count the room check rests on: a deck counts its pages, a file that is not a PDF counts as unknown without stopping the others, and no worker is left', async ({ page }) => {
+  await page.goto('#/handout');
+  // The sample decks have 11 and 10 pages (samples.spec.ts). The page's own pdf.js counts them, not a stand-in.
+  const counts = await page.evaluate(async () => {
+    const { countPages } = await import(/* @vite-ignore */ '/knowsis/src/pdf.ts');
+    const { SAMPLES, loadSample } = await import(/* @vite-ignore */ '/knowsis/src/samples.ts');
+    const [cellular, cardiac] = await Promise.all([loadSample(SAMPLES[0]), loadSample(SAMPLES[1])]);
+    return countPages([cellular, new File(['not a PDF'], 'notes.pdf'), cardiac]);
+  });
+  expect(counts).toEqual([11, undefined, 10]);
+  await expect.poll(() => page.workers().length).toBe(0);
+});
+
 test('storage that gives out while a block is read names the cause, keeps the PDFs read before, and leaves no file without a Job', async ({ page, browser }) => {
   await connect(page);
   await silenceModels(page);
