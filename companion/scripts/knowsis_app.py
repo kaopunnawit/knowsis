@@ -30,8 +30,9 @@ STUDIO = "https://knowsis.vercel.app"
 # The App's releases on GitHub. A variable, so that the workflow's checks of the built App never reach GitHub.
 RELEASES = os.environ.get("KNOWSIS_APP_RELEASES", "https://github.com/kaopunnawit/knowsis/releases")
 DAY = 24 * 60 * 60
+TIMEOUT = 10  # seconds a check waits for GitHub
 UPDATE_TITLE = "Knowsis App update"
-UPDATE_YES = "Yes opens the download in your browser. Open it when it has finished to replace this Knowsis App."
+UPDATE_YES = "Yes opens the download in your browser. When it has finished, close this Knowsis App and open the new one."
 RUNNING = f"The Knowsis App is running on this computer. Use it in Knowsis Studio: {STUDIO}"
 STOP = "Close this window to stop it."
 STOPPED = "The Knowsis App has stopped. Another Knowsis App or Companion may be running already. Close this window."
@@ -82,9 +83,9 @@ def newer() -> str | None:
     cannot be reached. GitHub sends /releases/latest on to .../releases/tag/app-v<version>, so the address says which
     release is the newest and no page is read."""
     try:
-        with urllib.request.urlopen(f"{RELEASES}/latest", timeout=10) as reply:
+        with urllib.request.urlopen(f"{RELEASES}/latest", timeout=TIMEOUT) as reply:
             tag = reply.geturl().rsplit("/", 1)[-1]
-    except (OSError, http.client.HTTPException):
+    except (OSError, ValueError, http.client.HTTPException):  # ValueError: an address with no scheme, as a mistyped KNOWSIS_APP_RELEASES
         return None
     version = re.fullmatch(r"app-v(\d+(?:\.\d+)*)", tag)
     if version and numbers(version[1]) > numbers(knowsis_companion.__version__):
@@ -204,6 +205,8 @@ def window() -> int:
             stop_line.pack_forget()
         if not updates.empty():
             ask_in_window(root, updates.get())
+            while not updates.empty():  # the checks that ran while the pop-up was open are settled by its answer
+                updates.get()
 
     watch(False)
     root.mainloop()

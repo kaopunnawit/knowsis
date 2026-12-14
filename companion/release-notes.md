@@ -2,7 +2,7 @@ The Knowsis App: the Companion as one program, with nothing to install, for Wind
 
 With it running, Knowsis Studio shows what the Knowsis App adds (on a Mac, in Chrome, Edge or Firefox; see below): Continue with ChatGPT on AI connections, and on the Lecture screen a lecture file or link transcribed on this computer. Speech-to-text runs on the processor in this download, which is slow for a long lecture; a graphics card needs the Companion from source.
 
-When a newer release is out, the Knowsis App asks in a pop-up whether to download it, when it starts and every 24 hours while it stays open: **Yes** opens the download in your browser, and **No** does nothing until it asks again.
+When a newer release is out, the Knowsis App asks in a pop-up whether to download it, when it starts and every 24 hours while it stays open: **Yes** opens the download in your browser; when it has finished, close this Knowsis App and open the new one. **No** does nothing until it asks again.
 
 ## Windows (64-bit)
 
