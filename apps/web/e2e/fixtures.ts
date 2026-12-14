@@ -315,3 +315,25 @@ export function anthropicRouter(bullets: Record<number, string> = {}, checkOptio
     return route.fulfill({ json: claudeJson(reply), headers: CORS });
   };
 }
+
+/**
+ * The keys of the files this browser holds for Jobs: pages, PDFs and papers. Before the Studio has stored any, there is no
+ * database to read, and opening one would make it with no store: the Studio would then fail to store its first page.
+ */
+export const storedKeys = (page: Page) =>
+  page.evaluate(async () => {
+    if (!(await indexedDB.databases()).some((db) => db.name === 'synapse-files')) return [];
+    return new Promise<string[]>((done) => {
+      const open = indexedDB.open('synapse-files');
+      open.onerror = () => done([]);
+      open.onsuccess = () => {
+        const db = open.result;
+        if (!db.objectStoreNames.contains('files')) return done([]);
+        const keys = db.transaction('files').objectStore('files').getAllKeys();
+        keys.onsuccess = () => (db.close(), done(keys.result.map(String)));
+      };
+    });
+  });
+
+/** How many files this browser holds for Jobs. */
+export const storedFiles = async (page: Page) => (await storedKeys(page)).length;
