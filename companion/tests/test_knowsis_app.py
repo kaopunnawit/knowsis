@@ -415,6 +415,7 @@ def test_the_mac_window_asks_whether_to_download_a_newer_app_and_yes_opens_the_m
     latest, frozen, monkeypatch
 ):
     page = latest("app-v99.0.0")
+    monkeypatch.setattr(sys, "platform", "darwin")
     module, root, lines, button = window(monkeypatch, update=True, answer=True)
     assert module.asked == [("Knowsis App update", QUESTION, {"detail": YES, "parent": root})]
     assert [url for url in module.opened if url != STUDIO] == [f"{page.url}/latest/download/KnowsisApp-mac.dmg"]
