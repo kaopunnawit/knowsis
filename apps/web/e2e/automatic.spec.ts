@@ -242,9 +242,23 @@ test('two keys: a plan Claude declines goes to Gemini, Automatic’s fallback, t
 test('a local server with no known model: Playground says the coder needs a model, and Send stays off', async ({ page }) => {
   await startWith(page, { connections: { local: { baseURL: 'http://localhost:11434/v1' } } });
   await page.goto('#/playground');
-  await expect(page.getByText('The coder needs a model.')).toBeVisible();
+  await expect(page.getByText('The coder needs a model.')).toHaveText('The coder needs a model. In AI connections, connect an AI or pick a model for the Coder.');
   await page.getByLabel('Describe the site or the change').fill('A quiz');
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
+});
+
+test('a ChatGPT plan whose models Knowsis does not know: Playground does not tell the person to add a key, since a plan is connected', async ({ page }) => {
+  await page.route('http://127.0.0.1:8780/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
+    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
+    if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: 'a-model-of-tomorrow' }] });
+    return json({ gpus: [], auto: null, whisperCpp: [] });
+  });
+  await page.goto('#/playground');
+  await expect(page.getByText('The coder needs a model.')).toHaveText('The coder needs a model. In AI connections, connect an AI or pick a model for the Coder.');
+  await expect(page.getByText('Add a key or a local model')).toHaveCount(0);
 });
 
 test('the ChatGPT plan and a Claude key: the plan writes and checks, with the warning, and the transcriber is the App’s', async ({ page }) => {

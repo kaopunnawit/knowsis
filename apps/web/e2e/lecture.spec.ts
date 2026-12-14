@@ -324,6 +324,9 @@ test('checks a session against a handout: each Flag shows its handout page, and 
   await page.goto('#/lecture?job=l-check');
   await page.getByRole('button', { name: /^Flags/ }).click();
   await page.getByLabel('Handout to check against').selectOption('h-cvs');
+  // With one key or the plan, the verifier is the writer's own model, so the line does not say "second".
+  await expect(page.getByText('The verifier sees each statement with only the handout pages that cover it.')).toBeVisible();
+  await expect(page.getByText('A second model')).toHaveCount(0);
   await page.getByRole('button', { name: 'Check against this handout' }).click();
   await expect(page.getByText('Checked 2 of the 2 statements the handout covers.')).toBeVisible();
   // The verifier saw each claim with only the page it cites.
