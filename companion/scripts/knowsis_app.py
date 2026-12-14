@@ -6,17 +6,32 @@ arguments it is `knowsis-companion` (for example `transcribe`), with no window.
 
 On a Mac it opens the Studio in Chrome, Edge or Firefox, never in Safari: Safari blocks the Studio's https page from
 the App's http://127.0.0.1 as mixed content, so the Studio there never sees the App (#435).
+
+The built App asks, with a pop-up, whether to download a newer release: when it starts and every 24 hours after, from
+its GitHub releases. Yes opens the download in the browser. The Companion from source updates with git.
 """
 
+import http.client
 import multiprocessing
+import os
+import queue
+import re
 import subprocess
 import sys
 import threading
+import time
+import urllib.request
 import webbrowser
 
+import knowsis_companion
 from knowsis_companion.cli import main
 
 STUDIO = "https://knowsis.vercel.app"
+# The App's releases on GitHub. A variable, so that the workflow's checks of the built App never reach GitHub.
+RELEASES = os.environ.get("KNOWSIS_APP_RELEASES", "https://github.com/kaopunnawit/knowsis/releases")
+DAY = 24 * 60 * 60
+UPDATE_TITLE = "Knowsis App update"
+UPDATE_YES = "Yes opens the download in your browser. Open it when it has finished to replace this Knowsis App."
 RUNNING = f"The Knowsis App is running on this computer. Use it in Knowsis Studio: {STUDIO}"
 STOP = "Close this window to stop it."
 STOPPED = "The Knowsis App has stopped. Another Knowsis App or Companion may be running already. Close this window."
@@ -58,6 +73,75 @@ def studio() -> bool:
     return False
 
 
+def numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def newer() -> str | None:
+    """The version of the newest Knowsis App release when it is newer than this one, else None, also when GitHub
+    cannot be reached. GitHub sends /releases/latest on to .../releases/tag/app-v<version>, so the address says which
+    release is the newest and no page is read."""
+    try:
+        with urllib.request.urlopen(f"{RELEASES}/latest", timeout=10) as reply:
+            tag = reply.geturl().rsplit("/", 1)[-1]
+    except (OSError, http.client.HTTPException):
+        return None
+    version = re.fullmatch(r"app-v(\d+(?:\.\d+)*)", tag)
+    if version and numbers(version[1]) > numbers(knowsis_companion.__version__):
+        return version[1]
+    return None
+
+
+def check_for_updates(ask) -> None:
+    """In the built App only: from a thread, calls ask(version) when a newer release is out, once the App has started
+    and then every 24 hours while it stays open. The Companion from source updates with git."""
+    if not getattr(sys, "frozen", False):
+        return
+
+    def check() -> None:
+        while True:
+            version = newer()
+            if version:
+                ask(version)
+            time.sleep(DAY)
+
+    threading.Thread(target=check, daemon=True).start()
+
+
+def available(version: str) -> str:
+    return f"Knowsis App {version} is available. You have {knowsis_companion.__version__}."
+
+
+def question(version: str) -> str:
+    return f"{available(version)} Download it now?"
+
+
+def download() -> str:
+    return f"{RELEASES}/latest/download/{'KnowsisApp-mac.dmg' if sys.platform == 'darwin' else 'KnowsisApp.exe'}"
+
+
+def ask_in_console(version: str) -> None:
+    """Windows: the words in the console and in a Yes or No box, brought in front. A Mac that cannot draw its window:
+    the words and the link."""
+    if sys.platform == "darwin":
+        print(f"{available(version)} Download it: {download()}", flush=True)
+        return
+    import ctypes
+
+    words = f"{question(version)}\n\n{UPDATE_YES}"
+    print(words, flush=True)
+    yes_no, question_icon, in_front, yes = 0x4, 0x20, 0x40000, 6
+    if ctypes.windll.user32.MessageBoxW(None, words, UPDATE_TITLE, yes_no | question_icon | in_front) == yes:
+        webbrowser.open(download())
+
+
+def ask_in_window(root, version: str) -> None:
+    from tkinter import messagebox
+
+    if messagebox.askyesno(UPDATE_TITLE, question(version), detail=UPDATE_YES, parent=root):
+        webbrowser.open(download())
+
+
 def console() -> int:
     print(RUNNING)
     print(STOP)
@@ -66,6 +150,7 @@ def console() -> int:
     print(flush=True)
     # After the server has had a moment to start, so the Studio finds it on its first look.
     threading.Timer(2, studio).start()
+    check_for_updates(ask_in_console)
     return main(["serve"])
 
 
@@ -78,6 +163,8 @@ def window() -> int:
     companion = server()
     serving = threading.Thread(target=companion.run, daemon=True)
     serving.start()
+    updates = queue.SimpleQueue()  # Tk is not thread-safe: the window asks, on its own thread, what the check found
+    check_for_updates(updates.put)
 
     root = tkinter.Tk()
     root.title("Knowsis App")
@@ -115,6 +202,8 @@ def window() -> int:
         elif not companion.should_exit:  # it stopped on its own, as when another program holds the port
             said.set(STOPPED)
             stop_line.pack_forget()
+        if not updates.empty():
+            ask_in_window(root, updates.get())
 
     watch(False)
     root.mainloop()
