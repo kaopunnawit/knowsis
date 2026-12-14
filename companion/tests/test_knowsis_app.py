@@ -921,6 +921,22 @@ def test_stopping_what_an_update_started_leaves_every_other_process_alone(monkey
         other.kill()
 
 
+def test_stopping_what_an_update_started_finds_it_by_the_token_in_its_environment_on_a_real_mac():
+    if sys.platform != "darwin":
+        pytest.skip("ps eww is macOS's")
+    token = os.urandom(8).hex()
+    # Not /bin/sleep: ps does not show the environment of a program that macOS itself ships.
+    wait = [sys.executable, "-c", "import time; time.sleep(60)"]
+    ours, other = subprocess.Popen(wait, env={**os.environ, "KNOWSIS_UPDATE": token}), subprocess.Popen(wait)
+    try:
+        time.sleep(1)
+        load().stop_started(token)
+        assert ours.wait(5) is not None and other.poll() is None
+    finally:
+        ours.kill()
+        other.kill()
+
+
 def test_the_old_app_copes_with_the_new_one_having_removed_the_old_copy_already(mac_update):
     mac, page, module, update, browser, lines = mac_update()
     starts = mac.starts

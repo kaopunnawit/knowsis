@@ -212,8 +212,8 @@ def exchange(first: Path, second: Path) -> None:
 
 
 def stop_started(token: str) -> None:
-    """Stops the processes that `open` started with this token in their environment: nothing else has it."""
-    for line in subprocess.run(["ps", "-axeww", "-o", "pid=,command="], capture_output=True).stdout.splitlines():
+    """Stops the processes that `open` started with this token in their environment (ps eww shows it): nothing else has it."""
+    for line in subprocess.run(["ps", "eww", "-ax", "-o", "pid=,command="], capture_output=True).stdout.splitlines():
         if token.encode() in line and (pid := int(line.split()[0])) != os.getpid():
             with contextlib.suppress(OSError):
                 os.kill(pid, signal.SIGTERM)
@@ -356,12 +356,12 @@ class Update:
             finally:
                 if subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True).returncode:
                     subprocess.run(["hdiutil", "detach", "-force", str(mount)], capture_output=True)
-        self.set(State.RESTARTING)
         try:
             exchange(new, bundle)
         except OSError as error:
             shutil.rmtree(stage, ignore_errors=True)
             raise Fallback(NOT_ALLOWED) from error
+        self.set(State.RESTARTING)
         # From here the old App's own files, at its path, are the new build's: PyInstaller reads each module from its
         # archive by that path, so everything below uses only modules this process imported before the exchange.
         token = os.urandom(8).hex()
