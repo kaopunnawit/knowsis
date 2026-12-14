@@ -11,6 +11,12 @@ export const judge = reactive<{ state: 'checking' | 'unavailable' | 'signed-out'
 });
 export const judging = computed(() => judge.state === 'signed-in');
 
+/**
+ * Where a person's PDFs go in judge mode, which the start screens say in place of "stay on this device": api/_proxy.ts
+ * passes each request on and stores nothing, and logs only the role, model, status and time, never a body (ADR 0006).
+ */
+export const JUDGE_ROUTE = 'go through Knowsis’s server to Anthropic and Google; Knowsis does not keep or log them';
+
 async function session(init?: RequestInit) {
   try {
     const response = await fetch('/api/session', init);

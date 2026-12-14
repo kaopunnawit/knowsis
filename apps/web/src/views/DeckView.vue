@@ -16,6 +16,7 @@ import { errorText } from '../errors.ts';
 import { download, printDeckPdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listDecks, opened, putFile, saveDeck, showing, updateJob } from '../jobs.ts';
+import { JUDGE_ROUTE, judging } from '../judge.ts';
 import { numbersLine } from '../numbers.ts';
 import { pickedPapers, readPaperFiles } from '../papers.ts';
 import { renderPdf } from '../pdf.ts';
@@ -329,7 +330,10 @@ async function downloadZip() {
   <HowItWorks v-if="!job || starting" pillar="deck" :open="!job" />
   <section v-if="!job || starting" class="sheet pad start" aria-labelledby="deck-start-h" @input="acted = true">
     <h2 id="deck-start-h">Start from your course files</h2>
-    <p class="muted">Each PDF is drawn in this browser. The files and their pages stay on this device; only the models in your Preset see them.</p>
+    <p class="muted">Each PDF is drawn in this browser.
+      <template v-if="judging">In judge mode the PDFs and their pages {{ JUDGE_ROUTE }}.</template>
+      <template v-else>The files and their pages stay on this device; only the models in your Preset see them.</template>
+    </p>
     <label class="field">
       <span>Course or block</span>
       <input v-model="course" class="select" placeholder="CVS I · Regulation and labs" :disabled="running" />
