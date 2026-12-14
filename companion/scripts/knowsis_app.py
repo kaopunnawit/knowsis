@@ -160,10 +160,10 @@ def download(version: str) -> str:
 
 
 def busy() -> bool:
-    """Whether the App is working for the Studio: a transcription runs."""
-    from knowsis_companion.server import in_use
+    """Whether the App is working for the Studio: a transcription runs, or a ChatGPT plan answer is on its way."""
+    from knowsis_companion.server import answering, in_use
 
-    return bool(in_use)
+    return bool(in_use or answering)
 
 
 def installed() -> Path:
