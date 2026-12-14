@@ -1,5 +1,5 @@
 import { type Page, expect } from '@playwright/test';
-import { CORS, DECK, HEME_PLAN, anthropicRouter, claudeJson, deckPdf, geminiJson, geminiRouter, test } from './fixtures.ts';
+import { CORS, DECK, HEME_PLAN, anthropicRouter, claudeJson, deckPdf, geminiJson, geminiRouter, openAdvanced, test } from './fixtures.ts';
 
 const SAME_FAMILY = 'Checks use the same family as the writer. A verifier from another family gives a stronger check.';
 /** The Fact-check Stage's line when a Role is unfilled or a family is unknown. */
@@ -31,6 +31,8 @@ const sidebar = (page: Page) => page.locator('.side .model');
 test('no key: Automatic is the first Preset and pressed, every Role says nothing is connected, and the home page asks for a key', async ({ page }) => {
   await startWith(page);
   await page.goto('#/connections');
+  // With nothing connected, Advanced starts closed.
+  await openAdvanced(page);
   await expect(presets(page).first()).toHaveText('Automatic');
   await expect(presets(page).first()).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByLabel('Writer model')).toHaveValue('');
