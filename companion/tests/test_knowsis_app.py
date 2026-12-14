@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
@@ -1090,6 +1091,25 @@ def test_stopping_what_an_update_started_leaves_every_other_process_alone(monkey
             process.kill()
 
 
+def test_stopping_what_an_update_started_finds_it_when_macos_spells_an_accented_folder_another_way(monkeypatch):
+    # open -n gives the new App its path with é as e and a combining accent; the installed path has the one letter.
+    module = load()
+    composed, decomposed = unicodedata.normalize("NFC", "/Apps é/Knowsis App.app"), unicodedata.normalize("NFD", "/Apps é/Knowsis App.app")
+    assert composed != decomposed
+    ours, nearby = (subprocess.Popen(["sleep", "60"]) for _ in range(2))
+    try:
+        ps = (
+            f"{ours.pid} {decomposed}/Contents/MacOS/Knowsis App KNOWSIS_UPDATE=abc123\n"
+            f"{nearby.pid} {decomposed}.old/Contents/MacOS/Knowsis App KNOWSIS_UPDATE=abc123\n"
+        ).encode()
+        monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=ps))
+        module.stop_inside(Path(composed), "abc123")
+        assert ours.wait(5) is not None and nearby.poll() is None
+    finally:
+        for process in (ours, nearby):
+            process.kill()
+
+
 def program_in(folder, wait=("-c", "import time; time.sleep(60)"), **env):
     """A process that waits, with the path of a program in `folder` as its own: what ps shows of a running App."""
     program = folder / "Contents" / "MacOS" / "Knowsis App"
@@ -1113,6 +1133,20 @@ def test_stopping_what_an_update_started_finds_it_by_its_program_and_the_token_o
     finally:
         for process in (ours, other_token, browser):
             process.kill()
+
+
+def test_stopping_what_an_update_started_finds_it_in_an_accented_folder_spelled_the_other_way_on_a_real_mac(tmp_path):
+    if sys.platform != "darwin":
+        pytest.skip("ps eww is macOS's")
+    token = os.urandom(8).hex()
+    bundle = Path(unicodedata.normalize("NFC", str(tmp_path / "Apps é" / "Knowsis App.app")))
+    ours = program_in(Path(unicodedata.normalize("NFD", str(bundle))), KNOWSIS_UPDATE=token)  # as open -n starts it
+    try:
+        time.sleep(1)
+        load().stop_inside(bundle, token)
+        assert ours.wait(5) is not None
+    finally:
+        ours.kill()
 
 
 def test_a_copy_that_a_kill_left_running_is_stopped_with_its_folder_at_the_next_ordinary_start_on_a_real_mac(

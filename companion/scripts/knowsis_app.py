@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -73,7 +74,7 @@ NOT_PUT_BACK = (
     "The update did not start, and the old Knowsis App could not be put back where it was. The releases page is opening "
     "in your browser, for an earlier release."
 )
-KEPT = " The old App is kept in the hidden folder {} beside this App. In Finder, Command-Shift-Period shows hidden folders."
+KEPT = " The old App is kept in the hidden folder {}, in the folder that holds Knowsis App. In Finder, Command-Shift-Period shows hidden folders."
 RUNNING = f"The Knowsis App is running on this computer. Use it in Knowsis Studio: {STUDIO}"
 STOP = "Close this window to stop it."
 STOPPED = "The Knowsis App has stopped. Another Knowsis App or Companion may be running already. Close this window."
@@ -233,8 +234,9 @@ def exchange(first: Path, second: Path) -> None:
 
 def stop_inside(folder: Path, token: str = "") -> None:
     """Stops the other processes whose program is in `folder` (their ps line begins with its path) and, with a token,
-    that have it in their environment (ps eww shows it). A browser the new App started has it too, and is not in the App."""
-    prefix = os.fsencode(folder) + b"/"
+    that have it in their environment (ps eww shows it). A browser the new App started has it too, and is not in the App.
+    macOS may spell an accented letter of the path either way (é, or e and its accent), so both spellings count."""
+    prefix = tuple(os.fsencode(unicodedata.normalize(form, str(folder))) + b"/" for form in ("NFC", "NFD"))
     for line in subprocess.run(["ps", "eww", "-ax", "-o", "pid=,command="], capture_output=True).stdout.splitlines():
         pid, _, command = line.strip().partition(b" ")
         if command.lstrip().startswith(prefix) and token.encode() in command and int(pid) != os.getpid():
