@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { CORS, test } from './fixtures.ts';
+import { CORS, openAdvanced, test } from './fixtures.ts';
 
 const KEY = 'sk-ant-e2e-test-Z9Y8';
 
@@ -23,6 +23,7 @@ test('adds an Anthropic key, tests it and keeps the key out of URLs and the cons
   );
 
   await page.goto('#/connections');
+  await openAdvanced(page);
   await expect(page.getByRole('heading', { name: 'AI connections' })).toBeVisible();
   const anthropic = page.locator('.row', { hasText: 'Anthropic' });
   await anthropic.getByRole('button', { name: 'Add key' }).click();
@@ -52,6 +53,7 @@ test('a key removed while its test runs stays not connected when the test answer
     });
   });
   await page.goto('#/connections');
+  await openAdvanced(page);
   const anthropic = page.locator('.row', { hasText: 'Anthropic' });
   await anthropic.getByRole('button', { name: 'Add key' }).click();
   await anthropic.getByLabel('Anthropic API key').fill(KEY);
@@ -70,6 +72,7 @@ test('a key removed while its test runs stays not connected when the test answer
 
 test('shows the Roles of each Preset and warns when writer and verifier share a family', async ({ page }) => {
   await page.goto('#/connections');
+  await openAdvanced(page);
   await page.getByRole('button', { name: 'Balanced' }).click();
   await expect(page.getByLabel('Writer model')).toHaveValue('anthropic|claude-sonnet-5-5');
   await expect(page.getByLabel('Verifier model')).toHaveValue('google|gemini-4-hydrogen');
@@ -88,6 +91,7 @@ test('shows the Roles of each Preset and warns when writer and verifier share a 
 test('says a local server is not running in plain language', async ({ page }) => {
   await page.route('http://localhost:11434/**', (route) => route.abort('connectionrefused'));
   await page.goto('#/connections');
+  await openAdvanced(page);
   await page.getByRole('button', { name: 'Save and test' }).click();
   await expect(page.getByText(/No model server answered at that address/)).toBeVisible();
   // The card then says what this computer still needs: Ollama, the Fully local Preset's models and Ollama's settings.
@@ -101,6 +105,7 @@ test('says a local server that refuses this page is running, and how to let the 
   // Ollama answers 403 to a page whose address OLLAMA_ORIGINS does not name.
   await page.route('http://localhost:11434/**', (route) => route.fulfill({ status: 403 }));
   await page.goto('#/connections');
+  await openAdvanced(page);
   await page.getByRole('button', { name: 'Save and test' }).click();
   await expect(page.getByText(/is running at that address, but it does not let this page talk to it/)).toBeVisible();
   await expect(page.getByText(new RegExp(`OLLAMA_ORIGINS.*${new URL(page.url()).origin}`))).toBeVisible();
@@ -133,6 +138,7 @@ test('downloads the models Ollama lacks from the card, shows it working, and tes
     return route.fulfill({ json: reply, headers: CORS });
   });
   await page.goto('#/connections');
+  await openAdvanced(page);
   await page.getByRole('button', { name: 'Save and test' }).click();
   await expect(page.getByText('The Fully local Preset uses models this server does not have.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Download all 2 in Knowsis' }).click();
@@ -151,11 +157,14 @@ test('downloads the models Ollama lacks from the card, shows it working, and tes
   await expect(page.getByText(/ollama pull/)).toHaveCount(0);
 });
 
-test('fits the screen without sideways scrolling', async ({ page }) => {
+test('fits the screen without sideways scrolling, with Advanced closed and open', async ({ page }) => {
   await page.goto('#/connections');
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  await expect(page.getByRole('heading', { name: 'Sign in with ChatGPT' })).toBeVisible();
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  await openAdvanced(page);
   await expect(page.getByRole('heading', { name: 'Providers' })).toBeVisible();
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
+  expect(await overflow()).toBeLessThanOrEqual(0);
 });
 
 test('names the specialty profile that new handouts are made with', async ({ page }) => {

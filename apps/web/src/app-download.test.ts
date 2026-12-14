@@ -26,6 +26,7 @@ describe('a Windows visitor', () => {
     expect(app.firstRun).not.toMatch(/macOS|Safari/);
     // One sentence is all its first run asks, so there is no list.
     expect(app.steps).toEqual([]);
+    expect(app.stepsTitle).toBe('');
   });
 });
 
@@ -45,12 +46,13 @@ describe('a Mac visitor', () => {
   });
 
   it('is told the first run as numbered steps that start with the move to Applications and end with the password', () => {
-    const { firstRun, steps } = appDownload(MAC_CHROME);
+    const { firstRun, stepsTitle, steps } = appDownload(MAC_CHROME);
     const mentions = [/Applications folder.*Done or Cancel/, /Apple menu.*System Settings/, /Privacy & Security/, /Open Anyway.*typically stays for about an hour/, /password or use Touch ID/];
     expect(steps).toHaveLength(mentions.length);
     mentions.forEach((mention, i) => expect(steps[i]).toMatch(mention));
     // It is read in a dialog, beside a button.
-    expect([firstRun, ...steps].join(' ').split(/\s+/).length).toBeLessThan(160);
+    expect(stepsTitle).toBe('To let macOS open Knowsis App:');
+    expect([firstRun, stepsTitle, ...steps].join(' ').split(/\s+/).length).toBeLessThan(160);
   });
 });
 

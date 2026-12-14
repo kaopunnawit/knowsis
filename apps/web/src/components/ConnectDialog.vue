@@ -4,7 +4,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import LocalReport from './LocalReport.vue';
 import { canWrite, missing, roles, stuck, unlisted } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
-import { plan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
+import { CHATGPT_WAY, plan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
 import { REACH, detectCompanion, local } from '../companion.ts';
 import { KEY_ROWS, type KeyProvider, OLLAMA_ADDRESS, drafts, report, save, saveLocal, setup, tests } from '../connections.ts';
 
@@ -15,9 +15,9 @@ const emit = defineEmits<{ close: []; lookAround: [] }>();
 // The question of how to connect an AI (#399). Each way drives the AI connections screen's own sign-in, local model and
 // key parts, and the dialog keeps nothing of its own.
 const WAYS = [
-  { id: 'chatgpt', name: 'Sign in with ChatGPT', who: 'For people with a paid ChatGPT plan, such as Plus or Pro. Needs the Knowsis App on this computer.' },
-  { id: 'local', name: PROVIDERS.local, who: 'For private or offline work. Needs a powerful computer, and making material can take a long time.' },
+  { id: 'chatgpt', ...CHATGPT_WAY },
   { id: 'key', name: 'An API key', who: 'For people with an API key from Anthropic, Google, OpenAI or OpenRouter.' },
+  { id: 'local', name: PROVIDERS.local, who: 'For private or offline work. Needs a powerful computer, and making material can take a long time.' },
 ] as const;
 type Way = (typeof WAYS)[number];
 const connectEl = ref<HTMLDialogElement>();
@@ -96,8 +96,8 @@ const doneLine = computed(() =>
     <div class="stack">
       <h2 id="connect-h" tabindex="-1">How do you want to connect an AI?</h2>
       <template v-if="!way">
-        <button v-for="(w, i) in WAYS" :key="w.id" class="way" type="button" :data-way="w.id" :autofocus="i === 0" @click="step(w)">
-          <b>{{ w.name }}</b><span class="meta">{{ w.who }}</span>
+        <button v-for="(w, i) in WAYS" :key="w.id" class="way sheet" :class="{ recommended: i === 0 }" type="button" :data-way="w.id" :autofocus="i === 0" @click="step(w)">
+          <span><b>{{ w.name }}</b> <span v-if="i === 0" class="tag recommended">Recommended</span></span><span class="meta">{{ w.who }}</span>
         </button>
         <div class="actions"><button class="btn btn-quiet" type="button" @click="connectEl?.close()">Not now</button></div>
       </template>
@@ -107,7 +107,10 @@ const doneLine = computed(() =>
           <p v-if="local.reach">{{ REACH[local.reach] }}</p>
           <template v-else-if="local.checked && !local.version">
             <p>The Knowsis App is not running on this computer. {{ APP_DOWNLOAD.words }}, then come back to this page. {{ APP_DOWNLOAD.firstRun }}</p>
-            <ol v-if="APP_DOWNLOAD.steps.length" class="first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
+            <template v-if="APP_DOWNLOAD.steps.length">
+              <b>{{ APP_DOWNLOAD.stepsTitle }}</b>
+              <ol class="first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
+            </template>
             <a class="btn" :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.button }}</a>
           </template>
           <p v-if="planLine" class="meta" role="status">{{ planLine }}</p>
@@ -168,7 +171,7 @@ const doneLine = computed(() =>
 .stack { display: flex; flex-direction: column; gap: 10px; }
 .connect { width: min(520px, calc(100vw - 32px)); }
 .connect .meta { font-size: 13.5px; color: var(--ink-2); }
-.way { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; border: 1px solid var(--rule-2); border-radius: 8px; background: var(--sheet); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.way { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; border-radius: 8px; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .way:hover { border-color: var(--ink-2); }
 .field { display: flex; flex-direction: column; gap: 6px; }
 </style>

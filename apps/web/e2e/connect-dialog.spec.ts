@@ -49,11 +49,11 @@ test('with no AI connected, Connect an AI on Home asks which of three ways, Chat
   await expect(dialog(page)).toBeVisible();
   // The question opens once: the address loses what asked for it, so a reload asks nothing.
   await expect(page).toHaveURL(/#\/connections$/);
-  await expect(dialog(page).locator('.way b')).toHaveText(['Sign in with ChatGPT', 'Models on your computer', 'An API key']);
+  await expect(dialog(page).locator('.way b')).toHaveText(['Sign in with ChatGPT', 'An API key', 'Models on your computer']);
   await expect(dialog(page).locator('.way .meta')).toHaveText([
-    'For people with a paid ChatGPT plan, such as Plus or Pro. Needs the Knowsis App on this computer.',
-    'For private or offline work. Needs a powerful computer, and making material can take a long time.',
+    'For most people. Uses your paid ChatGPT plan from OpenAI, such as Plus or Pro. It is your plan, not an API key. Needs the Knowsis App on this computer.',
     'For people with an API key from Anthropic, Google, OpenAI or OpenRouter.',
+    'For private or offline work. Needs a powerful computer, and making material can take a long time.',
   ]);
   await expect(dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ })).toBeFocused();
 
