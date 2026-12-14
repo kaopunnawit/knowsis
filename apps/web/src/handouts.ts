@@ -71,8 +71,6 @@ async function startHandout(
   }
 }
 
-const bytesOf = (files: File[]) => files.reduce((sum, f) => sum + f.size, 0);
-
 /**
  * Reads a lecture or a sample into a new Job and runs the Job's first turn, as one run in `live` from the first step on.
  * `show` gets the Job once it is saved and each state of it the turn saves. A Stop during the read makes no Job.
@@ -81,7 +79,8 @@ export async function makeHandout(lecture: File | Sample, options: HandoutOption
   const [id, run] = newRun(lecture instanceof File ? `Reading ${lecture.name}` : `Loading the ${lecture.label} sample…`);
   try {
     const file = lecture instanceof File ? lecture : await loadSample(lecture);
-    await claimRoom(file.size + bytesOf(options.papers));
+    run.step = `Reading ${file.name}`;
+    await claimRoom([file], options.papers);
     run.job = await startHandout(id, file, options, (text, fraction) => Object.assign(run, { step: text, fraction }), run);
     // The pages read are not the Job's first Stage.
     run.fraction = undefined;
@@ -158,17 +157,26 @@ export const unread = ref<string[]>([]);
  * already saved stay, whole, and `stopped` says so. PDFs that will not fit are not read at all: this throws.
  */
 export async function queueHandouts(files: File[], options: HandoutOptions): Promise<{ batch: string; stopped: boolean }> {
-  await claimRoom(bytesOf(files) + bytesOf(options.papers));
   const batch = `b-${Date.now().toString(36)}`;
+  // The count takes as long as the files take to open, so the block's first run starts before it: the screen shows the block, and Stop works, from the click.
+  const [first, counting] = newRun(`Counting the pages of ${files.length} PDFs…`);
+  try {
+    await claimRoom(files, options.papers, counting.halt?.signal);
+  } catch (e) {
+    delete live[first];
+    if (counting.halt?.signal.aborted) return { batch, stopped: true };
+    throw e;
+  }
   unread.value = [];
   let stopped = false;
   // The first Job read stores the papers, and the Jobs after it use that copy. It is in use, so the Library will not delete it,
   // until the block is read: a Job saved with `papersAt` must not find the Job it names gone.
   let heldBy: HandoutJob | undefined;
   let keep: (() => void) | undefined;
+  const reading = await holdLock(`knowsis-read-${batch}`);
   try {
     for (const [i, file] of files.entries()) {
-      const [id, run] = newRun(`${i + 1} of ${files.length}`);
+      const [id, run] = i ? newRun(`${i + 1} of ${files.length}`) : [first, counting];
       // Until a Job holds the papers, each is in use from before it is saved.
       let release = heldBy ? undefined : await holdLock(`knowsis-job-${id}`);
       try {
@@ -194,14 +202,22 @@ export async function queueHandouts(files: File[], options: HandoutOptions): Pro
     }
   } finally {
     keep?.();
+    reading();
   }
   return { batch, stopped };
 }
 
 const rerun = new Set<string>();
 
-export const lockedNotice = (id: string): string =>
-  live[id]?.step !== undefined ? 'This handout is already running in this tab.' : 'This handout is already running in another tab of Knowsis.';
+/** Whether the Job holds its block's papers and the block's PDFs are still being read, in this tab or another: until then it is in use, though nothing runs it. Any other Job in use is running. */
+export const beingRead = async (job: HandoutJob | undefined): Promise<boolean> => job?.batch !== undefined && job.papers.length > 0 && !job.papersAt && (await tryLock(`knowsis-read-${job.batch}`, async () => undefined)).locked;
+
+export async function lockedNotice(id: string, job: HandoutJob | undefined): Promise<string> {
+  if (live[id]?.step !== undefined) return 'This handout is already running in this tab.';
+  return (await beingRead(job))
+    ? 'This handout is in a block that is still being read, in this tab or another. Wait until the block is read, then try again.'
+    : 'This handout is already running in another tab of Knowsis.';
+}
 
 /** `unread` is a lecture whose read the person stopped, so no Job was made. */
 export type JobRunResult = { status: 'done' | Halt; job: HandoutJob } | { status: 'locked' | 'skipped' | 'unread'; job: HandoutJob | undefined };

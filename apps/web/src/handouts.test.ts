@@ -36,7 +36,8 @@ vi.mock('./jobs.ts', () => ({
 
 vi.mock('./ai.ts', () => ({ gateway: async () => ({}) }));
 vi.mock('./measure.ts', () => ({ measureHandout: async () => ({ overflow: [], diagramErrors: [] }) }));
-vi.mock('./pdf.ts', () => ({ renderPdf: (...args: Parameters<typeof renderImpl>) => renderImpl(...args) }));
+/** Every PDF is one page, so a lecture's room is its bytes and a page. */
+vi.mock('./pdf.ts', () => ({ renderPdf: (...args: Parameters<typeof renderImpl>) => renderImpl(...args), countPages: async (files: File[]) => files.map(() => 1) }));
 /** The Job ids `readPaperFiles` was asked to store papers for, and the papers it read. */
 const paperReads: string[] = [];
 let paperFiles: PaperFile[] = [];
@@ -53,7 +54,7 @@ vi.mock('@knowsis/pipelines', async (actual) => {
   };
 });
 
-const { approveJobPlan, batchHalting, haltBatch, live, makeHandout, queueHandouts, runBatch, runJob, unread } = await import('./handouts.ts');
+const { approveJobPlan, batchHalting, beingRead, haltBatch, live, lockedNotice, makeHandout, queueHandouts, runBatch, runJob, unread } = await import('./handouts.ts');
 const { haltRun, tryLock } = await import('./runs.ts');
 const { OUT_OF_SPACE } = await import('./errors.ts');
 
@@ -487,9 +488,9 @@ describe('reading lectures when the browser runs out of space', () => {
   });
 
   it('a block that will not fit queues nothing, reads nothing and says so', async () => {
-    stubWebLocks(room(10));
+    stubWebLocks(room(8));
     await expect(queueHandouts([lecture('a.pdf', 4), lecture('b.pdf', 4)], options)).rejects.toThrow(
-      'Knowsis needs about 17 MB to read these files, but this browser has only 10 MB left for it, so nothing was read. Delete Jobs in the Library, or free disk space, then try again.',
+      'Knowsis needs about 9 MB to read these files, but this browser has only 8 MB left for it, so nothing was read. Delete Jobs in the Library, free disk space, or queue fewer PDFs at a time, then try again.',
     );
     expect(rendered).toEqual([]);
     expect(store.size).toBe(0);
@@ -498,7 +499,7 @@ describe('reading lectures when the browser runs out of space', () => {
 
   it('a lecture that will not fit is not read, and starts no handout', async () => {
     stubWebLocks(room(1));
-    await expect(makeHandout(lecture('Heme.pdf', 4), options, () => undefined)).rejects.toThrow(/^Knowsis needs about 9 MB to read these files, but this browser has only 1 MB left for it, so nothing was read/);
+    await expect(makeHandout(lecture('Heme.pdf', 4), options, () => undefined)).rejects.toThrow(/^Knowsis needs about 5 MB to read these files, but this browser has only 1 MB left for it, so nothing was read\. Delete Jobs in the Library, or free disk space, then try again\.$/);
     expect(rendered).toEqual([]);
     expect(store.size).toBe(0);
     expect(Object.values(live).filter((run) => run.error)).toHaveLength(1);
@@ -615,6 +616,30 @@ describe('reading lectures when the browser runs out of space', () => {
       expect(runCalls.map((call) => call.id)).toEqual([...store.keys()]);
     });
 
+    it('says its block is still being read, not that it runs in another tab, until the whole block is read', async () => {
+      const gate = new Promise<void>((ok) => (release = ok));
+      renderImpl = async () => {
+        await (++reads === 2 ? gate : tick());
+        return [page];
+      };
+      const queue = queueHandouts([lecture('a.pdf'), lecture('b.pdf'), lecture('c.pdf')], papers);
+      await vi.waitFor(() => expect(reads).toBe(2));
+      const [holder] = [...store.values()];
+      expect(await inUse(holder!.id)).toBe(true);
+      expect(await beingRead(holder)).toBe(true);
+      expect(await lockedNotice(holder!.id, holder)).toBe('This handout is in a block that is still being read, in this tab or another. Wait until the block is read, then try again.');
+      // A Job of the block that another tab runs is not the one the read holds, whatever the block is doing.
+      const other = { ...holder!, id: 'other', papersAt: holder!.id };
+      expect(await beingRead(other)).toBe(false);
+      expect(await lockedNotice(other.id, other)).toBe('This handout is already running in another tab of Knowsis.');
+      release();
+      await queue;
+      expect(await beingRead(holder)).toBe(false);
+      expect(await lockedNotice(holder!.id, holder)).toBe('This handout is already running in another tab of Knowsis.');
+      live[holder!.id] = { step: 'Pages' };
+      expect(await lockedNotice(holder!.id, holder)).toBe('This handout is already running in this tab.');
+    });
+
     it('is let go when a Stop ends the read', async () => {
       let heldAtStop = false;
       renderImpl = async () => {
@@ -645,10 +670,10 @@ describe('reading lectures when the browser runs out of space', () => {
   });
 
   it('counts the papers of a block once when it checks what the block needs', async () => {
-    // Two 1 MB lectures and 1 MB of papers: 3 MB, which is 6.3 MB stored. 6 MB is left.
-    stubWebLocks(room(6));
-    await expect(queueHandouts([lecture('a.pdf', 1), lecture('b.pdf', 1)], { ...options, papers: [lecture('AC72.pdf', 1)] })).rejects.toThrow(/^Knowsis needs about 7 MB to read these files, but this browser has only 6 MB left/);
-    stubWebLocks(room(7));
+    // Two 1 MB lectures of a page each and 1 MB of papers: 2.6 MB for the lectures and 2.1 MB for the papers, 4.7 MB stored. 4 MB is left.
+    stubWebLocks(room(4));
+    await expect(queueHandouts([lecture('a.pdf', 1), lecture('b.pdf', 1)], { ...options, papers: [lecture('AC72.pdf', 1)] })).rejects.toThrow(/^Knowsis needs about 5 MB to read these files, but this browser has only 4 MB left/);
+    stubWebLocks(room(5));
     await expect(queueHandouts([lecture('a.pdf', 1), lecture('b.pdf', 1)], { ...options, papers: [lecture('AC72.pdf', 1)] })).resolves.toMatchObject({ stopped: false });
   });
 });

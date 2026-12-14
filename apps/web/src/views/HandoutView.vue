@@ -174,10 +174,14 @@ function fail(e: unknown, what: string, before: typeof active.value) {
   if (active.value === before) error.value = errorText(e, what);
 }
 
+/** Whether a block is being checked or read, from the click on: no handout is in hand until its first PDF is read, so a second click meanwhile queues nothing more. */
+const queueing = ref(false);
+
 async function start(sample?: Sample) {
   // A sample starts alone, whatever lectures the form holds.
   const [lecture, ...more] = sample ? [sample] : lectures.value;
-  if (!lecture) return;
+  if (!lecture || queueing.value) return;
+  queueing.value = more.length > 0;
   acted = true;
   error.value = undefined;
   notice.value = undefined;
@@ -201,6 +205,8 @@ async function start(sample?: Sample) {
     stopped.value = (await makeHandout(lecture, options, show)).status === 'unread';
   } catch (e) {
     fail(e, 'Starting the handout', before);
+  } finally {
+    queueing.value = false;
   }
 }
 
@@ -213,7 +219,7 @@ async function run() {
   try {
     const res = await runJob(id, { show });
     if (res.job) saved.value = res.job;
-    if (res.status === 'locked') notice.value = lockedNotice(id);
+    if (res.status === 'locked') notice.value = await lockedNotice(id, saved.value);
   } catch (e) {
     fail(e, 'Running the handout', before);
   }
@@ -316,7 +322,7 @@ const numberingLine = computed(() => {
         </select>
       </label>
       <div class="actions">
-        <button class="btn btn-primary" type="button" :disabled="!lectures.length || running" @click="start()">{{ lectures.length > 1 ? `Queue ${lectures.length} handouts` : 'Start the handout' }}</button>
+        <button class="btn btn-primary" type="button" :disabled="!lectures.length || running || queueing" @click="start()">{{ lectures.length > 1 ? `Queue ${lectures.length} handouts` : 'Start the handout' }}</button>
         <button v-if="job" class="btn btn-quiet" type="button" @click="starting = false">Cancel</button>
         <RunControls name="reading the lecture" :turn="readTurn" stop-only :says="SAYS.read" @stop="stopRead" />
       </div>

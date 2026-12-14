@@ -1,5 +1,6 @@
 /** What a person does when the browser has no room left for what Knowsis stores. */
 export const DO_ABOUT_SPACE = 'Delete Jobs in the Library, or free disk space, then try again.';
+export const DO_ABOUT_BLOCK_SPACE = 'Delete Jobs in the Library, free disk space, or queue fewer PDFs at a time, then try again.';
 export const OUT_OF_SPACE = `This browser is out of space for Knowsis. ${DO_ABOUT_SPACE}`;
 
 /** IndexedDB refuses a write the browser has no room for with a QuotaExceededError, which Chrome gives with no message. */

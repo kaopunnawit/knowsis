@@ -5,7 +5,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router';
 import RunControls from '../components/RunControls.vue';
 import { download } from '../files.ts';
 import { SAYS, rowSays } from '../halt-words.ts';
-import { approveJobPlan, batchHalting, current, haltBatch, lockedNotice, runBatch, running, stateLine, turns, unread } from '../handouts.ts';
+import { approveJobPlan, batchHalting, beingRead, current, haltBatch, lockedNotice, runBatch, running, stateLine, turns, unread } from '../handouts.ts';
 import { JOB_KIND as KIND, JOB_SCREEN as SCREEN, type Undo, deleteJob, exportJob, importJob, jobTitle as title, listAllJobs } from '../jobs.ts';
 import { type AnyJob, fileKeys, zipName } from '../job-zip.ts';
 import { haltRun, halting } from '../runs.ts';
@@ -42,7 +42,7 @@ async function approve(job: HandoutJob & { batch: string }) {
     // Approve plan is gone from the row, so the keyboard lands on what it did.
     noticeEl.value?.focus({ preventScroll: true });
   } else if (res === 'approved') await resume(job.batch);
-  else if (res === 'locked') notice.value = { text: lockedNotice(job.id), failed: false };
+  else if (res === 'locked') notice.value = { text: await lockedNotice(job.id, job), failed: false };
 }
 
 const progress = (job: AnyJob) => {
@@ -116,7 +116,8 @@ async function remove() {
   const result = await deleteJob(job);
   jobs.value = await listAllJobs();
   if (typeof result !== 'function') {
-    await say(`The ${kind(job)} “${title(job)}” ${result === 'running' ? 'is running. Delete it when the run ends.' : 'was already deleted.'}`);
+    const isRead = result === 'running' && job.kind === 'handout' && (await beingRead(job));
+    await say(`The ${kind(job)} “${title(job)}” ${isRead ? 'is in a block that is still being read, in this tab or another. Delete it when the block is read.' : result === 'running' ? 'is running. Delete it when the run ends.' : 'was already deleted.'}`);
     // A Job already gone has no row left to hold the keyboard.
     if (result === 'gone') noticeEl.value?.focus({ preventScroll: true });
     return;
