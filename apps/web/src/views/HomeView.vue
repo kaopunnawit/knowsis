@@ -56,7 +56,7 @@ watch(
   <header class="hero">
     <p class="eyebrow">{{ KNOWSIS }} Studio</p>
     <h1>What do you want to make today?</h1>
-    <p class="lede">Start from your own lecture. Every claim cites its source, a second AI checks it, and nothing is shared until you approve it.</p>
+    <p class="lede">Start from your own lecture. Every claim cites its source, a model checks it, and nothing is shared until you approve it.</p>
     <!-- Nothing is said until the site has answered whether this is a judge's session, so a judge never sees "First step". -->
     <p class="status">
       <template v-if="judge.state === 'checking'" />

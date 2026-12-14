@@ -209,6 +209,14 @@ test('a plan and a verifier of another family picked by hand: the card says noth
   await expect(page.getByText(/same family as the writer/i)).toHaveCount(0);
 });
 
+test('Home says a model checks the claims, since with only the plan the same model writes and checks', async ({ page }) => {
+  await companion(page, { ...IN });
+  await page.goto('#/');
+  await expect(page.locator('.hero .status')).toContainText(/Ready\s*GPT-6 Luna writes, GPT-6 Luna checks/);
+  await expect(page.locator('.hero .lede')).toContainText('a model checks it');
+  await expect(page.locator('.hero .lede')).not.toContainText('second AI');
+});
+
 const OWN: Array<[string, { connections?: object; ai?: object }]> = [
   ['an API key is saved', { connections: { anthropic: { apiKey: 'sk-ant-e2e' } } }],
   ['a local model server is saved', { connections: { local: { baseURL: 'http://localhost:11434/v1' } } }],

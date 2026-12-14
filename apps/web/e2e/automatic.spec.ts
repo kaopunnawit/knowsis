@@ -51,8 +51,8 @@ test('one key: one family writes and checks, with one warning, and the screens n
   await expect(page.getByText('Same family as the writer', { exact: true })).toBeVisible();
   await expect(page.getByText(SAME_FAMILY)).toHaveCount(1);
   await expect(page.getByText('same model family')).toHaveCount(0);
-  // The Roles heading states the rule, so it does not contradict the badge and the warning under it.
-  await expect(page.getByRole('region', { name: 'Roles' }).getByText(/model family/)).toHaveText('The verifier should come from a different model family than the writer');
+  // The Roles heading says what a verifier from another family gives, and tells nobody what to do, so it does not contradict the badge and the warning under it.
+  await expect(page.getByRole('region', { name: 'Roles' }).getByText(/model family/)).toHaveText('A verifier from another model family than the writer gives a stronger check');
 
   await page.goto('#/');
   await expect(status(page)).toContainText(

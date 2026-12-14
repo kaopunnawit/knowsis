@@ -234,7 +234,7 @@ const ask = () => (asking.value = true);
   <section class="section" aria-labelledby="roles-h">
     <div class="section-h">
       <h2 id="roles-h">Roles</h2>
-      <span class="muted">The verifier should come from a different model family than the writer</span>
+      <span class="muted">A verifier from another model family than the writer gives a stronger check</span>
     </div>
     <div class="sheet scroll">
       <table class="table roles-table">
