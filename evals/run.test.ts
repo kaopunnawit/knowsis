@@ -224,7 +224,20 @@ describe('the Preset a run uses', () => {
   it('one family’s key cannot run the seeded set: its verifier would be the writer’s own family', async () => {
     const plan = planFor(balanced, { google: key });
     const made: Array<Partial<Roles>> = [];
-    await expect(runSeededSet(set(), file(), plan, (roles) => (made.push(roles), recordedGateway({})))).rejects.toThrow(/cannot stand for the cross-family check.*key for another model family/);
+    await expect(runSeededSet(set(), file(), plan, (roles) => (made.push(roles), recordedGateway({})))).rejects.toThrow(/cannot stand for the cross-family check/);
+    expect(made).toEqual([]);
+  });
+
+  it('two families’ keys that fit no Preset run Automatic on one provider, and the error asks for a Preset whose keys .env holds, not for another key', async () => {
+    const plan = planFor(balanced, { anthropic: key, openai: key });
+    expect(plan.id).toBe('automatic');
+    expect(providers(plan.roles)).toEqual(['anthropic']);
+    const made: Array<Partial<Roles>> = [];
+    const error = await runSeededSet(set(), file(), plan, (roles) => (made.push(roles), recordedGateway({}))).catch((e: unknown) => e as Error);
+    expect(error.message).toContain('Automatic runs on one provider');
+    expect(error.message).toContain('Set PRESET to one whose keys .env holds: best (Anthropic and Google Gemini)');
+    expect(error.message).toContain('openai (OpenAI and Google Gemini), local (a model server on your computer)');
+    expect(error.message).not.toMatch(/add a key/i);
     expect(made).toEqual([]);
   });
 
