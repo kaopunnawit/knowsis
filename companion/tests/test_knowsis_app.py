@@ -764,6 +764,7 @@ def test_when_the_server_does_not_stop_the_update_is_installed_but_the_app_asks_
 
 def test_a_half_finished_swap_beside_the_app_is_removed_when_the_next_app_starts(app, frozen, monkeypatch, tmp_path):
     mac = Mac(monkeypatch, tmp_path)
+    monkeypatch.setattr(app, "on_screen", lambda: True)  # this computer may not be a Mac
     for name in ("Knowsis App.app.old", "Knowsis App.app.new"):
         make_bundle(mac.folder / name, b"left over")
     app.run([])
