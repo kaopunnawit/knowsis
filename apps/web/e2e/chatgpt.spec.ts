@@ -38,7 +38,8 @@ test('the ChatGPT card waits for the Knowsis App when no Companion answers', asy
   await page.route('http://127.0.0.1:8780/**', (route) => route.abort('connectionrefused'));
   await page.goto('#/connections');
   await expect(card(page).getByText('Needs the Knowsis App on this computer')).toBeVisible();
-  await expect(card(page).getByText('Local only')).toBeVisible();
+  await expect(card(page).getByText('Not connected', { exact: true })).toBeVisible();
+  await expect(card(page).getByText('Local only')).toHaveCount(0);
   await expect(card(page).getByRole('button', { name: 'Continue with ChatGPT' })).toBeDisabled();
   // The way to get it is on the card, for whatever system the browser is on (app-download.spec.ts checks each).
   await expect(card(page).locator('a.btn')).toHaveAttribute('href', /KnowsisApp\.exe$|companion\/README\.md$/);

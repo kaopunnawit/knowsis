@@ -106,7 +106,7 @@ watch(() => local.version, (version) => version && void readPlan().catch(() => u
 const planNote = computed(() => plan.note ?? unplacedNote(roles.value));
 const planStatus = computed(() =>
   !local.version
-    ? { cls: 'tag', text: 'Local only' }
+    ? { cls: 'tag', text: 'Not connected' }
     : plan.state === 'waiting'
       ? { cls: 'tag', text: 'Waiting for sign-in…' }
       : plan.state === 'out'

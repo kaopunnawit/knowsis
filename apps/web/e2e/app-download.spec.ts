@@ -22,6 +22,8 @@ test.describe('a Windows visitor', () => {
     await expect(card(page)).toContainText('choose More info, then Run anyway');
     await expect(card(page)).not.toContainText('macOS');
     await expect(card(page).getByRole('listitem')).toHaveCount(0);
+    await expect(card(page).getByText('Not connected', { exact: true })).toBeVisible();
+    await expect(card(page).getByText('Local only')).toHaveCount(0);
   });
 });
 
@@ -38,6 +40,8 @@ test.describe('a Mac visitor', () => {
     await expect(card(page).locator('b', { hasText: 'To let macOS open Knowsis App:' })).toBeVisible();
     await expect(card(page).getByRole('listitem')).toContainText([/Applications folder/, /System Settings/, /Privacy & Security/, /Open Anyway/, /Touch ID/]);
     await expect(card(page)).not.toContainText('Windows');
+    await expect(card(page).getByText('Not connected', { exact: true })).toBeVisible();
+    await expect(card(page).getByText('Local only')).toHaveCount(0);
   });
 
   test('is given the steps in the question that asks how to connect an AI', async ({ page }) => {
@@ -71,5 +75,7 @@ test.describe('a Linux visitor', () => {
     await expect(card(page)).toContainText('There is no download for this computer');
     await expect(card(page).getByRole('link', { name: 'Download the Knowsis App' })).toHaveCount(0);
     await expect(card(page).getByRole('listitem')).toHaveCount(0);
+    await expect(card(page).getByText('Not connected', { exact: true })).toBeVisible();
+    await expect(card(page).getByText('Local only')).toHaveCount(0);
   });
 });

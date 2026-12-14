@@ -46,6 +46,8 @@ test('a browser that blocks the page is named on AI connections and in the quest
   // The App may well be on this computer, so the card offers no download.
   await expect(card(page).locator('a.btn')).toHaveCount(0);
   await expect(card(page).getByRole('button', { name: 'Continue with ChatGPT' })).toBeDisabled();
+  await expect(card(page).getByText('Not connected', { exact: true })).toBeVisible();
+  await expect(card(page).getByText('Local only')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Choose how to connect' }).click();
   await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
