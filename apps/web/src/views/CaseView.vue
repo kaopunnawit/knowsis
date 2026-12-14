@@ -13,7 +13,7 @@ import { errorText } from '../errors.ts';
 import { download, printCasePdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listCases, opened, putFile, saveCase, showing, updateJob } from '../jobs.ts';
-import { JUDGE_ROUTE, judging } from '../judge.ts';
+import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
 import { numbersLine } from '../numbers.ts';
 import { renderPdf } from '../pdf.ts';
 import { githubLogin, pagesUrl, publishToPages, publishing, siteZip } from '../publish.ts';
@@ -282,7 +282,7 @@ function downloadZip() {
     <h2 id="case-start-h">Start from your case and course files</h2>
     <p class="muted">Each PDF is drawn in this browser.
       <template v-if="judging">In judge mode the PDFs and their pages {{ JUDGE_ROUTE }}. Personal details are never entered here.</template>
-      <template v-else>The files stay on this device; personal details are never entered here.</template>
+      <template v-else-if="judge.state !== 'checking'">The files stay on this device; personal details are never entered here.</template>
     </p>
     <label class="field"><span>Course or activity</span><input v-model="course" class="select" placeholder="CVS I · Case 4" :disabled="running" /></label>
     <label class="field"><span>Case text (verbatim)</span><textarea v-model="caseText" class="select area" rows="4" placeholder="Paste the case exactly as assigned" :disabled="running"></textarea></label>
