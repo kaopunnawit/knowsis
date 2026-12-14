@@ -172,7 +172,7 @@ def test_on_windows_the_studio_opens_in_the_default_browser_as_before(app, monke
     assert asked == [["default browser", STUDIO]]
 
 
-def window(monkeypatch, starts=True, browser=True, answer=False, update=False, checks_while_open=0, restarts=None, close_on=None):
+def window(monkeypatch, starts=True, browser=True, answer=False, update=False, checks_while_open=0, restarts=None, close_on=None, cleanup=None):
     """Runs the Mac window with a stand-in Tk and server: the server starts (or finds its port taken), Tk's
     loop turns a few times, then the person closes the window. With `update`, the loop goes on until the pop-up
     has been asked and answered, and a few turns after; `checks_while_open` more daily checks find the release
@@ -180,6 +180,8 @@ def window(monkeypatch, starts=True, browser=True, answer=False, update=False, c
     module, made, reports = load(), [], []
     if restarts:
         module.Update.run = restarts  # a stand-in for the update itself
+    if cleanup:
+        module.remove_leftovers = lambda: cleanup(module)
 
     class Var:
         def __init__(self, value=""):
@@ -958,6 +960,21 @@ def test_a_leftover_from_a_cut_short_update_is_removed_once_the_new_app_serves_a
     assert os.listdir(mac.folder) == ["Knowsis App.app"] and not crashed.exists()
     assert ["hdiutil", "detach", "-force", str(crashed / "image")] in mac.commands, "the image is detached first"
     assert (mac.bundle / "Contents" / "MacOS" / "Knowsis App").read_bytes() == OLD
+
+
+def test_the_pop_up_is_asked_only_after_the_clean_up_has_ended_so_that_it_cannot_remove_what_the_update_makes(
+    latest, frozen, monkeypatch
+):
+    latest("app-v99.0.0")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    asked_when_it_ended = []
+
+    def cleanup(module):
+        time.sleep(0.5)  # longer than a check of the releases page
+        asked_when_it_ended.append(len(module.asked))
+
+    module, root, lines, button = window(monkeypatch, update=True, answer=False, cleanup=cleanup)
+    assert asked_when_it_ended == [0] and len(module.asked) == 1
 
 
 def test_the_companion_from_source_removes_nothing_at_start(monkeypatch, tmp_path, close_what_a_test_opened):

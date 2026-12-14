@@ -173,7 +173,9 @@ def staging(bundle: Path) -> Path:
 
 def remove_leftovers() -> None:
     """After an update that was cut short: removes the App it set aside, or half-copied, beside this one, and its
-    temporary folder, whose disk image it detaches first."""
+    temporary folder, whose disk image it detaches first. Only the built App: the Companion from source has no update."""
+    if not getattr(sys, "frozen", False):
+        return
     shutil.rmtree(staging(installed()), ignore_errors=True)
     for folder in Path(tempfile.gettempdir()).glob("knowsis-update-*"):
         subprocess.run(["hdiutil", "detach", "-force", folder / "image"], capture_output=True)
@@ -434,7 +436,7 @@ def window() -> int:
     updates = queue.SimpleQueue()  # Tk is not thread-safe: the window asks, on its own thread, what the check found
     check_for_updates(updates.put)
     update = Update(companion, report=lambda line: print(line, flush=True))  # in the log too, as the Studio's browsers line is
-    cleaned = not getattr(sys, "frozen", False)  # the Companion from source has no update to clean up after
+    cleaning = None  # the thread that removes what an earlier update left, which no pop-up is asked before
 
     root = tkinter.Tk()
     root.title("Knowsis App")
@@ -467,14 +469,14 @@ def window() -> int:
     root.createcommand("::tk::mac::Quit", stop)  # Quit in the App's menu, Command-Q, and macOS closing apps to log out
 
     def watch(opened: bool) -> None:
-        nonlocal cleaned
+        nonlocal cleaning
         if companion.started and not opened:
             open_studio()  # once the server answers, so the Studio finds it on its first look
             opened = True
-        if companion.started and not cleaned:
+        if companion.started and not cleaning:
             # Only now: an update's old App, which an earlier App still waits for, goes once this one serves.
-            threading.Thread(target=remove_leftovers, daemon=True).start()
-            cleaned = True
+            cleaning = threading.Thread(target=remove_leftovers, daemon=True)
+            cleaning.start()
         if not serving.is_alive() and not companion.should_exit:  # it stopped on its own, as when another program holds the port
             said.set(STOPPED)
             stop_line.pack_forget()
@@ -484,7 +486,8 @@ def window() -> int:
         if update.finished:  # the new App has started
             stop()
             return
-        if not updates.empty() and companion.started and serving.is_alive():  # no update for a server that is not running
+        # No update for a server that is not running, and none while the clean-up could remove what the update makes.
+        if not updates.empty() and cleaning and not cleaning.is_alive() and serving.is_alive():
             version = updates.get()
             if not update.running and ask_in_window(root, version):
                 update.start(version)
