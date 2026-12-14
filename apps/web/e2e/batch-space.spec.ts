@@ -52,6 +52,20 @@ test('a block that will not fit queues nothing and says so; with room it queues'
   expect(await jobsAndOrphans(page)).toEqual({ names: ['lecture-01.pdf', 'lecture-02.pdf', 'lecture-03.pdf'], orphans: [] });
 });
 
+test('a second click on Queue while the size check runs queues the block once', async ({ page, browser }) => {
+  await connect(page);
+  await silenceModels(page);
+  // A browser that takes its time to say what is left.
+  await page.addInitScript(() => {
+    navigator.storage.estimate = async () => (await new Promise((later) => setTimeout(later, 300)), { quota: 1_000_000_000, usage: 0 });
+  });
+  await page.goto('#/handout');
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles(pdfs(await deckPdf(browser), 3));
+  await page.getByRole('button', { name: 'Queue 3 handouts' }).dblclick();
+  await expect(page.getByText('Batch of 3 handouts').first()).toBeVisible({ timeout: 60_000 });
+  await expect.poll(() => jobsAndOrphans(page)).toEqual({ names: ['lecture-01.pdf', 'lecture-02.pdf', 'lecture-03.pdf'], orphans: [] });
+});
+
 test('storage that gives out while a block is read names the cause, keeps the PDFs read before, and leaves no file without a Job', async ({ page, browser }) => {
   await connect(page);
   await silenceModels(page);
