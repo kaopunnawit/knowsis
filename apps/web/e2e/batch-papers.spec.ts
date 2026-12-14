@@ -121,7 +121,8 @@ test('12 lectures and a paper folder store each paper page once, and deleting, e
   void context;
 });
 
-test('a Job that names the first Job of its block for its papers reads them, and so does the first Job', async ({ page, browser }) => {
+/** Queues `count` lectures with a photo of a key as their only paper, and waits until each Job waits for its topic plan. */
+async function queueKeyBlock(page: Page, browser: Parameters<typeof deckPdf>[0], count: number, whileRead?: () => Promise<void>) {
   await connect(page);
   await page.route('https://generativelanguage.googleapis.com/**', geminiRouter(DECK));
   await page.route('https://api.anthropic.com/**', anthropicRouter({ 2: 'Lead inhibits [[⟨ALA synthase⟩]] (contradict).' }));
@@ -129,15 +130,71 @@ test('a Job that names the first Job of its block for its papers reads them, and
   await page.route('https://api.anthropic.com/**', (route) =>
     route.request().postData()?.includes('You read one past-paper (AC) file') ? route.fulfill({ json: claudeJson({ items: [] }), headers: CORS }) : route.fallback());
   await page.goto('#/handout');
-  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles(decks(await deckPdf(browser), NAMES.slice(0, 3)));
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles(decks(await deckPdf(browser), NAMES.slice(0, count)));
   await page.getByLabel('Choose files', { exact: true }).setInputFiles({ name: 'AC72 key.png', mimeType: 'image/png', buffer: PNG });
-  await page.getByRole('button', { name: 'Queue 3 handouts' }).click();
-  await expect(page.getByText('Waiting for you to approve the topic plan')).toHaveCount(3, { timeout: 120_000 });
+  await page.getByRole('button', { name: `Queue ${count} handouts` }).click();
+  await whileRead?.();
+  await expect(page.getByText('Waiting for you to approve the topic plan')).toHaveCount(count, { timeout: 120_000 });
+}
+
+/** The Job asks for its topic plan to be approved, and its Past-paper pool Stage then reads the stored picture of the key. */
+async function approveAndRead(page: Page, name: string) {
+  await page.getByRole('button', { name: `Approve the topic plan of ${name}` }).click();
+  await expect(row(page, name)).toContainText('Waiting for you to review 1 flag', { timeout: 120_000 });
+}
+
+test('a Job that names the first Job of its block for its papers reads them, and so does the first Job', async ({ page, browser }) => {
+  await queueKeyBlock(page, browser, 3);
   expect((await handouts(page)).map((j) => j.papersAt === undefined)).toEqual([true, false, false]);
 
   // lecture-02 does not hold the picture of its key; lecture-01 does.
-  for (const name of ['lecture-02', 'lecture-01']) {
-    await page.getByRole('button', { name: `Approve the topic plan of ${name}` }).click();
-    await expect(row(page, name)).toContainText('Waiting for you to review 1 flag', { timeout: 120_000 });
-  }
+  for (const name of ['lecture-02', 'lecture-01']) await approveAndRead(page, name);
+});
+
+test('the first Job of a block is not deleted while the block is still being read, so every Job reads its papers', async ({ page, browser }) => {
+  const count = 4;
+  await queueKeyBlock(page, browser, count, async () => {
+    // The moment the first Job is saved, as quickly as the Library's Delete could reach it.
+    const refused = await page.evaluate(async () => {
+      const { listAllJobs, deleteJob } = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
+      for (;;) {
+        const saved = (await listAllJobs()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        if (saved.length) {
+          const result = await deleteJob(saved[0]!);
+          return { saved: saved.length, result: typeof result === 'function' ? 'deleted' : result };
+        }
+        await new Promise((later) => setTimeout(later, 5));
+      }
+    });
+    // Later PDFs were still unread, and the Library answers as it does for a Job that is running.
+    expect(refused.result).toBe('running');
+    expect(refused.saved).toBeLessThan(count);
+  });
+  const [holder, ...rest] = await handouts(page);
+  expect(rest.map((j) => j.papersAt)).toEqual(rest.map(() => holder!.id));
+  expect(paperKeys(holder!.keys).length).toBeGreaterThan(0);
+  expect(paperKeys(await storedKeys(page))).toEqual(paperKeys(holder!.keys));
+
+  // Every Job of the block, the holder and each later one, reads the picture of its key.
+  for (const name of NAMES.slice(0, count)) await approveAndRead(page, name);
+});
+
+test('two Jobs of a block deleted at the same instant leave no paper file behind', async ({ page, browser }) => {
+  await connect(page);
+  await silenceModels(page);
+  await page.goto('#/handout');
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles(decks(await deckPdf(browser), NAMES.slice(0, 2)));
+  await page.getByLabel('Choose files', { exact: true }).setInputFiles({ name: 'AC72 key.png', mimeType: 'image/png', buffer: PNG });
+  await page.getByRole('button', { name: 'Queue 2 handouts' }).click();
+  await expect(page.getByText('Batch of 2 handouts')).toBeVisible({ timeout: 120_000 });
+  // The silenced model holds the first Job in its run, and a Job in a run is not deleted, so the tab starts over.
+  await page.reload();
+  expect(paperKeys(await storedKeys(page)).length).toBeGreaterThan(0);
+
+  const results = await page.evaluate(async () => {
+    const { listAllJobs, deleteJob } = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
+    return Promise.all((await listAllJobs()).map(async (job) => (typeof (await deleteJob(job)) === 'function' ? 'deleted' : 'kept')));
+  });
+  expect(results).toEqual(['deleted', 'deleted']);
+  expect(await storedKeys(page)).toEqual([]);
 });

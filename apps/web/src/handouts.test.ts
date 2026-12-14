@@ -54,7 +54,7 @@ vi.mock('@knowsis/pipelines', async (actual) => {
 });
 
 const { approveJobPlan, batchHalting, haltBatch, live, makeHandout, queueHandouts, runBatch, runJob, unread } = await import('./handouts.ts');
-const { haltRun } = await import('./runs.ts');
+const { haltRun, tryLock } = await import('./runs.ts');
 const { OUT_OF_SPACE } = await import('./errors.ts');
 
 const makeJob = (id: string, overrides: Partial<HandoutJob> = {}): HandoutJob => ({
@@ -575,6 +575,53 @@ describe('reading lectures when the browser runs out of space', () => {
     const jobs = [...store.values()];
     expect(jobs.map((j) => [j.source.name, j.papersAt])).toEqual([['b.pdf', undefined], ['c.pdf', jobs[0]!.id]]);
     expect(paperReads).toEqual([jobs[0]!.id]);
+  });
+
+  // The Library's Delete takes the Job's lock as a run does, so a Job whose lock is held cannot be deleted.
+  describe('the Job that holds the papers of a block being read', () => {
+    const inUse = async (id: string) => (await tryLock(`knowsis-job-${id}`, async () => undefined)).locked;
+    const page = { info: { page: 1, text: 'Heme', landscape: true }, full: new Blob(['f']), view: new Blob(['v']) };
+    const papers = { ...options, papers: [lecture('AC72.pdf')] };
+    let release!: () => void;
+    let reads: number;
+    beforeEach(() => {
+      paperFiles = [{ id: 'p1', name: 'AC72.pdf', path: '', year: 'AC72', kind: 'paper', pages: [{ page: 1, text: 'one' }] }];
+      reads = 0;
+    });
+
+    it('stays in use until the whole block is read, then the batch runs it', async () => {
+      const gate = new Promise<void>((ok) => (release = ok));
+      renderImpl = async () => (++reads === 2 && (await gate), [page]);
+      const queue = queueHandouts([lecture('a.pdf'), lecture('b.pdf'), lecture('c.pdf')], papers);
+      await vi.waitFor(() => expect(reads).toBe(2));
+      const [holder] = [...store.keys()];
+      expect(store.size).toBe(1);
+      expect(await inUse(holder!)).toBe(true);
+      release();
+      const { batch } = await queue;
+      expect(store.size).toBe(3);
+      for (const id of store.keys()) expect(await inUse(id)).toBe(false);
+      runImpl = async (job) => ({ ...job, done: ['inventory', 'plan'] });
+      await runBatch(batch);
+      expect(runCalls.map((call) => call.id)).toEqual([...store.keys()]);
+    });
+
+    it('is let go when a Stop ends the read', async () => {
+      let heldAtStop = false;
+      renderImpl = async () => {
+        if (++reads === 2) {
+          heldAtStop = await inUse([...store.keys()][0]!);
+          haltRun(Object.keys(live)[0]!, 'stop');
+          throw new Error('stopped');
+        }
+        return [page];
+      };
+      const { stopped } = await queueHandouts([lecture('a.pdf'), lecture('b.pdf'), lecture('c.pdf')], papers);
+      expect(stopped).toBe(true);
+      expect(heldAtStop).toBe(true);
+      expect(store.size).toBe(1);
+      expect(await inUse([...store.keys()][0]!)).toBe(false);
+    });
   });
 
   it('keeps its papers in a lecture made on its own, and none are shared for a block with no papers', async () => {
