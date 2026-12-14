@@ -15,7 +15,7 @@ Knowsis Studio runs at https://knowsis.vercel.app.
 | Handout ProMax | A lecture PDF and past papers | A GoodNotes-ready handout with cited bullets, tape targets, diagrams, past-paper items and a drama or real-case hook |
 | Playground | An idea in plain English | A web game or study tool, published to GitHub Pages |
 
-Every claim cites its slide, page or timestamp. A second model from another family checks it, and a person approves before anything is published.
+Every claim cites its slide, page or timestamp. A second model checks it, from another family in the named Presets or when you pick the checker yourself (Automatic stays on one provider), and a person approves before anything is published.
 
 ## Two ways to power it
 

@@ -13,13 +13,13 @@ export const HOW: Record<'lecture' | 'deck' | 'handout', readonly HowStep[]> = {
   ],
   deck: [
     { title: 'You give', text: 'Your lecture handouts and lab manuals as PDFs, and the course name. Past papers and answer keys are optional. You need an AI connection first.' },
-    { title: 'Knowsis does', text: 'It plans one section per lecture and lab, writes short cards with blanks on whole slides, and puts each past-paper item after the card it tests. Then a model checks every line blind, from another AI family when you connect two AI keys.' },
+    { title: 'Knowsis does', text: 'It plans one section per lecture and lab, writes short cards with blanks on whole slides, and puts each past-paper item after the card it tests. Then a model checks every line blind. It comes from another AI family when OpenRouter is the only AI you connect, or when you pick a checker from another family in AI connections.' },
     { title: 'You check', text: 'On the Review screen you approve, edit or reject each Flag. Printing and publishing stay locked until every high-severity Flag has a decision.' },
     { title: 'You get', text: 'A student deck and a tutor deck, the AC-based learning PDF and the Tutor PDF to print, and a ZIP or a GitHub Pages site when you publish.' },
   ],
   handout: [
     { title: 'You give', text: 'A lecture PDF. Past papers and answer keys are optional. You need an AI connection first.' },
-    { title: 'Knowsis does', text: 'It plans one topic per page in the lecturer’s order and writes each page, every bullet citing its slide. Then a model checks every claim blind, from another AI family when you connect two AI keys.' },
+    { title: 'Knowsis does', text: 'It plans one topic per page in the lecturer’s order and writes each page, every bullet citing its slide. Then a model checks every claim blind. It comes from another AI family when OpenRouter is the only AI you connect, or when you pick a checker from another family in AI connections.' },
     { title: 'You check', text: 'You approve, edit or reject each Flag the check raises. Printing and publishing stay locked until every high-severity Flag has a decision.' },
     { title: 'You get', text: 'Pages to print to PDF for GoodNotes. From the Review screen you can also publish a study page, download a ZIP or make an Anki deck.' },
   ],
@@ -27,7 +27,7 @@ export const HOW: Record<'lecture' | 'deck' | 'handout', readonly HowStep[]> = {
 
 /** The five steps from nothing to a finished handout, for the Guide: what to do, and the screen where it happens. */
 export const START: readonly { title: string; text: string; to: string; link: string }[] = [
-  { title: 'Connect an AI', text: 'Add a key from Anthropic, Google Gemini, OpenAI or OpenRouter, or use a model on your computer. Keys stay on this device and go only to the provider. With two AI keys, or one OpenRouter key, the check comes from another AI family.', to: CONNECT, link: 'Open AI connections' },
+  { title: 'Connect an AI', text: 'Add a key from Anthropic, Google Gemini, OpenAI or OpenRouter, or use a model on your computer. Keys stay on this device and go only to the provider. The check comes from another AI family when OpenRouter is the only AI you connect, or when you pick a checker from another family in AI connections.', to: CONNECT, link: 'Open AI connections' },
   { title: 'Pick what to make', text: `${DIGESTED} starts from a lecture video, Peer Tutoring Studio from handouts and past papers, and Handout ProMax™ from a lecture PDF. Once Home says Ready, it offers three sample handouts.`, to: '/', link: 'Open Home' },
   { title: 'Watch it build', text: 'Knowsis works through the Stages and shows each one as it goes. You can open another screen meanwhile: the sidebar lists the Job while it runs. Closing the tab stops the run; the Job keeps the Stages it finished, and its screen offers to continue. A recording the Companion is still transcribing is not kept.', to: '/library', link: 'See your Jobs' },
   { title: 'Review the Flags', text: 'A handout or a deck shows each Flag the check raises. You approve, edit or reject it, and printing and publishing stay locked until every high-severity Flag has a decision. A Lecture marks each flagged moment on its timeline; on that line of the transcript you pin a suggested fix or dismiss the flag.', to: '/review', link: 'Open the handout Review screen' },
