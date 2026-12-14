@@ -71,8 +71,6 @@ async function startHandout(
   }
 }
 
-const bytesOf = (files: File[]) => files.reduce((sum, f) => sum + f.size, 0);
-
 /**
  * Reads a lecture or a sample into a new Job and runs the Job's first turn, as one run in `live` from the first step on.
  * `show` gets the Job once it is saved and each state of it the turn saves. A Stop during the read makes no Job.
@@ -81,7 +79,7 @@ export async function makeHandout(lecture: File | Sample, options: HandoutOption
   const [id, run] = newRun(lecture instanceof File ? `Reading ${lecture.name}` : `Loading the ${lecture.label} sample…`);
   try {
     const file = lecture instanceof File ? lecture : await loadSample(lecture);
-    await claimRoom(file.size + bytesOf(options.papers));
+    await claimRoom([file], options.papers);
     run.job = await startHandout(id, file, options, (text, fraction) => Object.assign(run, { step: text, fraction }), run);
     // The pages read are not the Job's first Stage.
     run.fraction = undefined;
@@ -158,7 +156,7 @@ export const unread = ref<string[]>([]);
  * already saved stay, whole, and `stopped` says so. PDFs that will not fit are not read at all: this throws.
  */
 export async function queueHandouts(files: File[], options: HandoutOptions): Promise<{ batch: string; stopped: boolean }> {
-  await claimRoom(bytesOf(files) + bytesOf(options.papers));
+  await claimRoom(files, options.papers);
   const batch = `b-${Date.now().toString(36)}`;
   unread.value = [];
   let stopped = false;

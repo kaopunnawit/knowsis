@@ -28,6 +28,30 @@ export async function openPdf(bytes: Uint8Array) {
   return { task: pdfjs.getDocument({ data: bytes.slice(), cMapUrl: `${assets}cmaps/`, cMapPacked: true, standardFontDataUrl: `${assets}standard_fonts/` }) };
 }
 
+/**
+ * How many pages each file has, nothing drawn; undefined for a file pdf.js cannot open. One worker opens them all: a worker
+ * for each costs about 0.3 s a file, most of what counting a block takes.
+ */
+export async function countPages(files: File[]): Promise<Array<number | undefined>> {
+  const pdfjs = await loadPdfjs();
+  const worker = new pdfjs.PDFWorker();
+  const count = async (file: File) => {
+    const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), worker });
+    try {
+      return (await task.promise).numPages;
+    } finally {
+      await task.destroy();
+    }
+  };
+  try {
+    const counts: Array<number | undefined> = [];
+    for (const file of files) counts.push(await count(file).catch(() => undefined));
+    return counts;
+  } finally {
+    worker.destroy();
+  }
+}
+
 /** Renders every page of a lecture PDF to images and reads its text layer, one page at a time. When `signal` aborts, no further page is read. */
 export async function renderPdf(bytes: Uint8Array, onPage: (done: number, total: number) => void, signal?: AbortSignal): Promise<RenderedPage[]> {
   const { task } = await openPdf(bytes);

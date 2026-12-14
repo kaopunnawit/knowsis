@@ -37,7 +37,7 @@ test('a block that will not fit queues nothing and says so; with room it queues'
   // How big a deck's PDF is depends on the machine's fonts, so the browser has a byte left, and the sentence names about how much the block needs.
   await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles(pdfs(pdf, 12));
   await page.getByRole('button', { name: 'Queue 12 handouts' }).click();
-  await expect(page.getByRole('alert')).toHaveText(/^Knowsis needs about \d+ MB to read these files, but this browser has only 0 MB left for it, so nothing was read\. Delete Jobs in the Library, or free disk space, then try again\.$/);
+  await expect(page.getByRole('alert')).toHaveText(/^Knowsis needs about \d+ MB to read these files, but this browser has only 0 MB left for it, so nothing was read\. Delete Jobs in the Library, free disk space, or queue fewer PDFs at a time, then try again\.$/);
   expect(await storedKeys(page)).toEqual([]);
   expect(await page.evaluate(() => (window as unknown as { room: { asked: number } }).room.asked)).toBe(1);
   await page.goto('#/library');
