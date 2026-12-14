@@ -84,3 +84,38 @@ it('gives the transcriber to the Knowsis App while it answers, where no connecte
   expect(transcriber({}, { app: false, preset: 'local' })).toEqual({ choice: WHISPER, app: false });
   expect(transcriber({}, { app: true, preset: 'local' })).toEqual({ choice: WHISPER, app: true });
 });
+
+it('runs Automatic on the main provider the person chose, falls back to the first connected way when it is gone, and keeps the choice', async () => {
+  const { automatic, roles } = await import('./ai.ts');
+  const { local } = await import('./companion.ts');
+  delete local.version;
+  for (const provider of Object.keys(ai.connections)) delete ai.connections[provider as keyof typeof ai.connections];
+  Object.assign(ai.connections, { anthropic: { apiKey: 'sk-ant-test' }, google: { apiKey: 'AIza-test' } });
+  Object.assign(ai.choices, { preset: 'automatic', overrides: {}, localModels: [], planModels: [], main: undefined });
+  const writer = () => roles.value.writer?.provider;
+
+  // Nothing chosen: the first of Automatic's own order, and both ways to choose from.
+  expect(writer()).toBe('anthropic');
+  expect(automatic.value).toMatchObject({ main: 'anthropic', mains: ['anthropic', 'google'] });
+
+  ai.choices.main = 'google';
+  expect(writer()).toBe('google');
+  expect(automatic.value.main).toBe('google');
+  await nextTick();
+  expect(JSON.parse(stored.get('synapse.ai')!)).toMatchObject({ main: 'google' });
+
+  // The chosen way is removed: Automatic runs on the one left, and the stored choice is not touched.
+  delete ai.connections.google;
+  expect(writer()).toBe('anthropic');
+  expect(automatic.value).toMatchObject({ main: 'anthropic', mains: ['anthropic'] });
+  expect(ai.choices.main).toBe('google');
+  // Connected again, the stored choice applies again.
+  ai.connections.google = { apiKey: 'AIza-test' };
+  expect(writer()).toBe('google');
+
+  // A named Preset has its own models, whoever is main.
+  ai.choices.preset = 'budget';
+  const budget = { ...roles.value };
+  ai.choices.main = 'anthropic';
+  expect(roles.value).toEqual(budget);
+});

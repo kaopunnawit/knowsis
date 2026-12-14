@@ -9,8 +9,9 @@ type Check = { sameFamily: false } | { sameFamily: true; warning: typeof SAME_FA
 /**
  * Automatic's answer, plain JSON. A Role nothing connected can fill is named once in `missing`, in Role order, never
  * defaulted. `fallbacks` answer a refused request, as a Preset's do, so `roles` and `fallbacks` go to `createGateway` as they are.
+ * `mains` are the connected providers it can run on, in MAIN_ORDER, and `main` is the one it does run on.
  */
-export type Automatic = Check & { fallbacks: Partial<Roles> } &
+export type Automatic = Check & { main: ProviderId | undefined; mains: readonly ProviderId[]; fallbacks: Partial<Roles> } &
   ({ complete: true; roles: Roles } | { complete: false; roles: Partial<Roles>; missing: readonly Role[] });
 
 /** Claude, then GPT, then Gemini, then (3) any other family, such as a model on the computer. */
@@ -56,13 +57,14 @@ function candidates(role: Role, provider: ProviderId): ModelChoice[] {
  */
 export function automaticRoles(
   connected: ReadonlySet<ProviderId>,
-  { localModels = [], planModels = [], main: wanted }: { localModels?: readonly string[]; planModels?: readonly string[]; main?: ProviderId } = {},
+  { localModels = [], planModels = [], main: wanted }: { localModels?: readonly string[]; planModels?: readonly string[]; main?: ProviderId | undefined } = {},
 ): Automatic {
   const providers = ProviderId.options.filter((p) => connected.has(p));
   const served = (c: ModelChoice) => (c.provider === 'local' ? localModels : c.provider === 'chatgpt' ? planModels : [c.model]).includes(c.model);
   const offered = (role: Role) => providers.flatMap((p) => candidates(role, p)).filter(served);
   const writers = offered('writer');
-  const main = [wanted, ...MAIN_ORDER].find((p) => writers.some((c) => c.provider === p));
+  const mains = MAIN_ORDER.filter((p) => writers.some((c) => c.provider === p));
+  const main = wanted && mains.includes(wanted) ? wanted : mains[0];
   const options = (role: Role) => offered(role).sort(byRank(main));
 
   const roles: Partial<Roles> = {};
@@ -92,5 +94,6 @@ export function automaticRoles(
     writer && roles.verifier && familyOf(writer) === familyOf(roles.verifier)
       ? { sameFamily: true, warning: SAME_FAMILY_WARNING }
       : { sameFamily: false };
-  return missing.length ? { ...check, fallbacks, complete: false, roles, missing } : { ...check, fallbacks, complete: true, roles: roles as Roles };
+  const answer = { ...check, main, mains, fallbacks };
+  return missing.length ? { ...answer, complete: false, roles, missing } : { ...answer, complete: true, roles: roles as Roles };
 }

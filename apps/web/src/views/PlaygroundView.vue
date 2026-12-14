@@ -212,7 +212,7 @@ const canCode = computed(() => anyConnection.value && !!roles.value.coder);
     Published at <a :href="published.url" target="_blank" rel="noopener">{{ published.url }}</a><template v-if="published.building">; GitHub Pages is still building, so the link works in a few minutes</template>.
   </p>
 
-  <p v-if="!canCode" class="inset">The coder needs a model. Add a key or a local model in <RouterLink :to="CONNECT">AI connections</RouterLink>.</p>
+  <p v-if="!canCode" class="inset">The coder needs a model. In <RouterLink :to="CONNECT">AI connections</RouterLink>, connect an AI or pick a model for the Coder.</p>
 
   <div class="pg">
     <div class="sheet preview" :class="{ empty: !('index.html' in files) }">

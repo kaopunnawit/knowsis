@@ -1,6 +1,6 @@
 import { type ConnectionTest, type TestableProvider, localSetup, testConnection } from '@knowsis/ai';
 import { computed, reactive, ref, watch } from 'vue';
-import { ai, roles } from './ai.ts';
+import { ai, roles, takeMain } from './ai.ts';
 import { systemOf } from './app-download.ts';
 import { pulls } from './pulls.ts';
 
@@ -32,7 +32,7 @@ export async function save(provider: KeyProvider) {
   ai.connections[provider] = { apiKey: key };
   drafts[provider] = '';
   editing.value = null;
-  await test(provider);
+  await test(provider, true);
 }
 
 export function remove(provider: KeyProvider | 'local') {
@@ -52,10 +52,17 @@ export async function saveLocal() {
     return;
   }
   ai.connections.local = { baseURL: address };
-  await test('local');
+  await test('local', true);
 }
 
-export async function test(provider: TestableProvider) {
+/**
+ * Tests a Connection. One that passes and is new (`saved` just now), or failed its last test, is the one Automatic runs on
+ * from now on (ai.ts), until the person picks another. A Connection that already passed, or was saved before this tab
+ * tested it, is tested again without taking it.
+ */
+export async function test(provider: TestableProvider, saved = false) {
+  const last = tests[provider];
+  const failed = typeof last === 'object' && !last.ok;
   tests[provider] = 'testing';
   const prefer = Object.values(roles.value).find((c) => c?.provider === 'local')?.model;
   const tested = ai.connections[provider];
@@ -66,6 +73,7 @@ export async function test(provider: TestableProvider) {
   tests[provider] = result;
   // A server whose context is too small still lists its models, so they can be picked once it is widened.
   if (provider === 'local' && result.models) ai.choices.localModels = result.models;
+  if (result.ok && (saved || failed)) takeMain(provider);
 }
 
 /** The last test's outcome in one plain sentence. */

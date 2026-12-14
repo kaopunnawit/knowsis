@@ -43,6 +43,11 @@ test('a shared link carries a title, a description and a 1200 by 630 picture at 
   expect(await meta('og:url')).toBe('https://knowsis.vercel.app/');
   expect((await meta('og:description'))!.length).toBeGreaterThan(60);
   expect((await meta('description'))!.length).toBeGreaterThan(60);
+  // With one key or the plan, the checking model is the writer's own, so neither description promises a second AI.
+  for (const name of ['description', 'og:description']) {
+    expect(await meta(name), name).toContain('a model checks it');
+    expect(await meta(name), name).not.toContain('second AI');
+  }
   expect((await meta('og:image:alt'))!.length).toBeGreaterThan(20);
   expect(await meta('twitter:card')).toBe('summary_large_image');
   expect(await meta('og:image')).toBe('https://knowsis.vercel.app/og.png');

@@ -4,6 +4,7 @@ import {
   type ModelChoice,
   PRESETS,
   PROVIDERS,
+  type ProviderId,
   SAME_FAMILY_WARNING,
   describeChoice,
   findModel,
@@ -12,7 +13,7 @@ import {
 import type { Role } from '@knowsis/core';
 import { computed, reactive, ref, watch } from 'vue';
 import LocalReport from '../components/LocalReport.vue';
-import { AUTOMATIC, ai, asking, choosePreset, preset, roles } from '../ai.ts';
+import { AUTOMATIC, ai, asking, automatic, automaticRunsOn, choosePreset, preset, roles } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, readPlan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
 import { REACH, local } from '../companion.ts';
@@ -124,8 +125,8 @@ const own = computed(() => Object.entries(ai.connections).some(([provider, c]) =
 const advanced = ref(false);
 watch(own, (now) => now && (advanced.value = true), { immediate: true });
 
-// The Roles table's inset says the same sentence, so the card says it only while Advanced is closed and the inset is out of sight.
-const weaker = computed(() => plan.usable && family.value === 'same' && !advanced.value);
+// The Roles table's inset says the same sentence, so it is said above Advanced only while Advanced is closed and the inset is out of sight.
+const weaker = computed(() => family.value === 'same' && !advanced.value);
 
 // The question of how to connect an AI (#399) is App.vue's, which also asks it on arrival and for ?connect (#411).
 const ask = () => (asking.value = true);
@@ -184,7 +185,6 @@ const ask = () => (asking.value = true);
         <h2><span id="chatgpt-h">{{ CHATGPT_WAY.name }}</span> <span class="tag recommended">Recommended</span></h2>
         <p>{{ CHATGPT_WAY.who }}</p>
         <span v-if="plan.state === 'in'" class="meta">Signed in as {{ plan.email ?? 'your ChatGPT account' }}</span>
-        <span v-if="weaker" class="meta">{{ SAME_FAMILY_WARNING }}</span>
         <span v-if="planNote" class="meta" role="status">{{ planNote }}</span>
         <p v-if="local.checked && !local.version">{{ NO_APP }}</p>
         <template v-if="local.checked && !local.version && !local.reach && APP_DOWNLOAD.steps.length">
@@ -209,6 +209,8 @@ const ask = () => (asking.value = true);
     </select>
   </section>
 
+  <p v-if="weaker" class="muted small">{{ SAME_FAMILY_WARNING }}</p>
+
   <details class="advanced sheet" :open="advanced" @toggle="advanced = ($event.target as HTMLDetailsElement).open">
   <summary>Advanced: API keys, local models, Presets and Roles</summary>
   <div class="advanced-body">
@@ -228,6 +230,13 @@ const ask = () => (asking.value = true);
       >
         {{ p.name }}
       </button>
+    </div>
+    <div v-if="automatic.mains.length > 1" class="main-pick">
+      <label for="main-provider"><b>Automatic runs on</b></label>
+      <select id="main-provider" class="select" :value="automatic.main" :disabled="judging" @change="ai.choices.main = ($event.target as HTMLSelectElement).value as ProviderId">
+        <option v-for="p in automatic.mains" :key="p" :value="p">{{ PROVIDERS[p] }}</option>
+      </select>
+      <span class="muted small">{{ preset.id === AUTOMATIC.id ? 'Every Role it can fill runs on this one.' : `Only the Automatic Preset uses this. The ${preset.name} Preset has its own models.` }}</span>
     </div>
   </section>
 
@@ -277,6 +286,7 @@ const ask = () => (asking.value = true);
   <div class="cols">
     <section class="col-wide" aria-labelledby="prov-h">
       <h2 id="prov-h">Providers</h2>
+      <p v-if="automaticRunsOn" class="muted small" role="status">Automatic runs on {{ automaticRunsOn }}. Change it under Preset, above.</p>
       <div class="sheet rows">
         <div v-for="row in KEY_ROWS" :key="row.provider" class="row">
           <div class="what">
@@ -391,6 +401,7 @@ const ask = () => (asking.value = true);
   .role-pick .select { width: 100%; }
 }
 .chatgpt .what { gap: 8px; }
+.main-pick { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 12px; }
 .advanced > summary { padding: 12px 20px; font: 600 14px/20px var(--f-body); cursor: pointer; }
 .advanced-body { display: flex; flex-direction: column; gap: 32px; padding: 8px 20px 24px; }
 .key-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }

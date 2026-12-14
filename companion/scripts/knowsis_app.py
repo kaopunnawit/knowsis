@@ -7,21 +7,35 @@ arguments it is `knowsis-companion` (for example `transcribe`), with no window.
 On a Mac it opens the Studio in Chrome, Edge or Firefox, never in Safari: Safari blocks the Studio's https page from
 the App's http://127.0.0.1 as mixed content, so the Studio there never sees the App (#435).
 
-The built App asks, with a pop-up, whether to download a newer release: when it starts and every 24 hours after, from
-its GitHub releases. Yes opens the download in the browser. The Companion from source updates with git.
+The built App asks, with a pop-up, whether to update to a newer release: when it starts and every 24 hours after, from
+its GitHub releases. On a Mac, Yes downloads the release, starts the copy once on a spare port to prove it runs, swaps it in for this App
+in one step and starts it, and keeps this App until the new one answers (class Update); where that cannot be done, Yes
+opens the download in the browser.
+On Windows, Yes opens the download in the browser. The Companion from source updates with git.
 """
 
+import contextlib
+import ctypes
+import enum
 import http.client
+import json
 import multiprocessing
 import os
+import plistlib
 import queue
 import re
+import shutil
+import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import traceback
 import urllib.request
 import webbrowser
+from pathlib import Path
 
 import knowsis_companion
 from knowsis_companion.cli import main
@@ -32,10 +46,35 @@ RELEASES = os.environ.get("KNOWSIS_APP_RELEASES", "https://github.com/kaopunnawi
 DAY = 24 * 60 * 60
 TIMEOUT = 10  # seconds a check waits for GitHub
 UPDATE_TITLE = "Knowsis App update"
-UPDATE_YES = "Yes opens the download in your browser. When it has finished, close this Knowsis App and open the new one."
+STOP_WAIT = 15  # seconds the server has to stop, so that the new App finds its port free
+START_WAIT = 60  # seconds the new App has to answer on that port before the update is undone
+BUNDLE_ID = "io.github.kaopunnawit.knowsis"
+UPDATE_YES = "Yes downloads the update and restarts the Knowsis App. Anything it is transcribing or answering for the Studio stops."
+DOWNLOAD_YES = "Yes opens the download in your browser. When it has finished, close this Knowsis App and open the new one."
+BROWSER = "The download is opening in your browser. When it has finished, close this Knowsis App and open the new one."
+WHERE_MAC = "This Knowsis App cannot replace itself where it is. Move it into your Applications folder and open it from there."
+CANNOT_CHANGE = "This account cannot change your Applications folder, so this Knowsis App cannot replace itself."
+NOT_ALLOWED = "macOS did not let this Knowsis App replace itself."
+NOT_INSTALLED = "The update could not be installed."
+# Nothing on this Mac was changed by what follows, so the browser is not offered: the download is what failed.
+INCOMPLETE = (
+    "The update did not download completely: the connection may have broken, GitHub may not have the file, or this Mac "
+    "may be out of room. Nothing was changed. It asks again within a day."
+)
+NOT_THE_APP = (
+    "The downloaded update did not pass its check, so nothing was changed. It asks again within a day. If that fails "
+    "too, the release itself may be at fault."
+)
+BUSY = "The Knowsis App is working for the Studio right now, so it did not update. It asks again at the next check."
+NOT_STARTED = "The update did not start, so the old Knowsis App is back where it was. Close this window and open Knowsis App again."
+NOT_PUT_BACK = (
+    "The update did not start, and the old Knowsis App could not be put back where it was, so the Knowsis App may "
+    "need to be downloaded again."
+)
 RUNNING = f"The Knowsis App is running on this computer. Use it in Knowsis Studio: {STUDIO}"
 STOP = "Close this window to stop it."
 STOPPED = "The Knowsis App has stopped. Another Knowsis App or Companion may be running already. Close this window."
+STOPPED_BY_UPDATE = "The Knowsis App has stopped."
 SAFARI_NOT_YET = "Knowsis Studio reaches the Knowsis App from Chrome, Edge or Firefox, not from Safari yet"
 MAC = (
     f"{SAFARI_NOT_YET}, so it opens in one of them. If Chrome asks to let the Studio look for and connect to devices "
@@ -54,8 +93,6 @@ DEFAULT_BROWSER = (
 def on_screen() -> bool:
     """Whether macOS lets this process draw a window. Where it cannot (over ssh, for example), Tk ends the process
     instead of raising an error, so the App asks first."""
-    import ctypes
-
     quartz = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
     quartz.CGSessionCopyCurrentDictionary.restype = ctypes.c_void_p
     return bool(quartz.CGSessionCopyCurrentDictionary())
@@ -102,7 +139,7 @@ def check_for_updates(ask) -> None:
     def check() -> None:
         while True:
             version = newer()
-            if version:
+            if version and not busy():  # the next check asks, so nothing the App is doing is cut short
                 ask(version)
             time.sleep(DAY)
 
@@ -114,33 +151,306 @@ def available(version: str) -> str:
 
 
 def question(version: str) -> str:
-    return f"{available(version)} Download it now?"
+    return f"{available(version)} Update it now?"
 
 
-def download() -> str:
-    return f"{RELEASES}/latest/download/{'KnowsisApp-mac.dmg' if sys.platform == 'darwin' else 'KnowsisApp.exe'}"
+def download(version: str) -> str:
+    """The file of the release the pop-up named, not of the newest one: a pop-up can stay open for hours."""
+    return f"{RELEASES}/download/app-v{version}/{'KnowsisApp-mac.dmg' if sys.platform == 'darwin' else 'KnowsisApp.exe'}"
+
+
+def busy() -> bool:
+    """Whether the App is working for the Studio: a transcription runs, or a ChatGPT plan answer is on its way."""
+    from knowsis_companion.server import answering, in_use
+
+    return bool(in_use or answering)
+
+
+def installed() -> Path:
+    """What an update replaces: the bundle, from .../Knowsis App.app/Contents/MacOS/Knowsis App."""
+    return Path(sys.executable).parents[2]
+
+
+def staging(bundle: Path) -> Path:
+    """A hidden folder beside the App for the copy and then, until the update is proved, the old App (codesign takes
+    only a folder named .app for a bundle, so the copy is not named .new)."""
+    return bundle.parent / f".{bundle.stem}-update"
+
+
+def remove_leftovers() -> None:
+    """After an update that was cut short: removes the App it set aside, or half-copied, beside this one, and its
+    temporary folder, whose disk image it detaches first. Only the built App: the Companion from source has no update.
+    Not the App an update started (it carries the update's token): the old App removes the folder when the update has
+    worked, and the next ordinary start does when it has not."""
+    if not getattr(sys, "frozen", False):
+        return
+    if "KNOWSIS_UPDATE" in os.environ:
+        return  # an update is still proving this App, and the old App it may need to put back is in that folder
+    shutil.rmtree(staging(installed()), ignore_errors=True)
+    for folder in Path(tempfile.gettempdir()).glob("knowsis-update-*"):
+        subprocess.run(["hdiutil", "detach", "-force", folder / "image"], capture_output=True)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def tool(*command) -> None:
+    subprocess.run([str(part) for part in command], check=True, capture_output=True)
+
+
+def listening(port: int) -> bool:
+    with socket.socket() as probe:
+        probe.settimeout(1)
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+def served(port: int) -> str | None:
+    """The version the App on `port` says it is, or None when nothing answers as an App."""
+    try:
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=2)) as health:
+            health.request("GET", "/health")
+            return str(json.loads(health.getresponse().read())["version"])
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        return None
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def exchange(first: Path, second: Path) -> None:
+    """Swaps two paths in one step (macOS renamex_np with RENAME_SWAP): the App's name never has nothing at it."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renamex_np(os.fsencode(first), os.fsencode(second), 2):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(first))
+
+
+def stop_started(token: str) -> None:
+    """Stops the processes that `open` started with this token in their environment (ps eww shows it): nothing else has it."""
+    for line in subprocess.run(["ps", "eww", "-ax", "-o", "pid=,command="], capture_output=True).stdout.splitlines():
+        if token.encode() in line and (pid := int(line.split()[0])) != os.getpid():
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGTERM)
+
+
+class State(enum.Enum):
+    DOWNLOADING = "downloading"
+    INSTALLING = "installing"
+    RESTARTING = "restarting"
+    COULD_NOT = "could not"
+
+
+class Fallback(Exception):
+    """This Mac does not let the App update itself and nothing has changed: the download opens in the browser."""
+
+
+class Failed(Exception):
+    """The update failed and nothing has changed or all is put back: the browser would fetch the same file."""
+
+
+class Update:
+    """One update in place on a Mac, as the line of text that says where it is: DOWNLOADING (with a percentage),
+    INSTALLING, RESTARTING, or COULD_NOT. Everything up to the swap leaves the installed App as it was. The swap is one
+    exchange, so the App's name always has a whole App at it; the old App is kept in the staging folder until the new
+    one answers on the port, and put back if it does not. `finished` is the new App answering: this one may quit."""
+
+    def __init__(self, server, report=lambda line: None):
+        self.server, self.report = server, report
+        self.state, self.percent, self.version, self.reason = None, 0, "", ""
+        self.finished, self.worker = False, None
+
+    @property
+    def line(self) -> str:
+        return {
+            State.DOWNLOADING: f"Downloading Knowsis App {self.version}: {self.percent}%",
+            State.INSTALLING: f"Installing Knowsis App {self.version}.",
+            State.RESTARTING: "Restarting the Knowsis App.",
+            State.COULD_NOT: self.reason,
+        }[self.state]
+
+    def set(self, state: State, percent: int = 0, reason: str = "") -> None:
+        self.state, self.percent, self.reason = state, percent, reason
+        self.report(self.line)
+
+    @property
+    def running(self) -> bool:
+        return self.worker is not None and self.worker.is_alive()
+
+    @property
+    def committed(self) -> bool:
+        """Whether the exit must wait: from the copy to the end the update runs what an exit would cut short."""
+        return self.running and self.state in (State.INSTALLING, State.RESTARTING)
+
+    def start(self, version: str) -> None:
+        if not self.running:
+            self.worker = threading.Thread(target=self.run, args=(version,), daemon=True)
+            self.worker.start()
+
+    def run(self, version: str) -> None:
+        self.version, self.finished = version, False
+        self.set(State.DOWNLOADING)
+        try:
+            self.install()
+        except Exception as error:
+            print(f"The update was not done in place: {error!r}", flush=True)
+            if not isinstance(error, (Failed, Fallback)):
+                traceback.print_exc()  # an error this code did not expect: the log says where
+            if isinstance(error, Failed):
+                self.set(State.COULD_NOT, reason=error.args[0])
+                return
+            reason = error.args[0] if isinstance(error, Fallback) else NOT_INSTALLED
+            self.set(State.COULD_NOT, reason=f"{reason} {BROWSER}")
+            webbrowser.open(download(version))
+
+    def idle(self) -> None:
+        if busy():
+            raise Failed(BUSY)
+
+    def fetch(self, to: Path) -> None:
+        """The release's file for this system into `to`, with the progress in 5% steps, and its size checked."""
+        try:
+            with urllib.request.urlopen(download(self.version), timeout=TIMEOUT) as reply, to.open("wb") as out:
+                total, got = int(reply.headers.get("Content-Length") or -1), 0
+                while chunk := reply.read(1 << 20):
+                    out.write(chunk)
+                    got += len(chunk)
+                    if total > 0 and got * 100 // total // 5 * 5 != self.percent:
+                        self.set(State.DOWNLOADING, got * 100 // total // 5 * 5)
+        except (OSError, http.client.HTTPException) as error:
+            raise Failed(INCOMPLETE) from error
+        if got != total:
+            raise Failed(INCOMPLETE)
+
+    def genuine(self, app: Path) -> None:
+        """Whether the App at `app` is whole, signed, this project's, and the version the pop-up named."""
+        try:
+            tool("codesign", "--verify", "--deep", "--strict", app)
+            info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+            ours = info["CFBundleIdentifier"] == BUNDLE_ID and info["CFBundleShortVersionString"] == self.version
+        except Exception:  # an image that holds anything else, or a file that is not what it says
+            ours = False
+        if not ours:
+            raise Failed(NOT_THE_APP)
+
+    def proves(self, app: Path) -> None:
+        """Runs the copy as `serve` on a spare port (with arguments the App has no window and opens no browser) until
+        it serves the version the pop-up named. A release that cannot start, or is not what it says, ends here."""
+        port = free_port()
+        command = [app / "Contents" / "MacOS" / Path(sys.executable).name, "serve", "--port", port]
+        env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}  # as for the new App: not the files this one unpacked
+        try:
+            spare = subprocess.Popen([str(c) for c in command], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as error:
+            raise Failed(NOT_THE_APP) from error
+        try:
+            end = time.monotonic() + START_WAIT
+            while (version := served(port)) is None:
+                if spare.poll() is not None or time.monotonic() > end:
+                    raise Failed(NOT_THE_APP)
+                time.sleep(0.25)
+            if version != self.version:
+                raise Failed(NOT_THE_APP)
+        finally:
+            spare.terminate()
+            try:
+                spare.wait(STOP_WAIT)
+            except subprocess.TimeoutExpired:
+                spare.kill()
+                spare.wait()
+
+    def install(self) -> None:
+        bundle = installed()
+        if bundle.suffix != ".app" or "/AppTranslocation/" in str(bundle):
+            raise Fallback(WHERE_MAC)  # macOS runs an App that was never moved from a download from a read-only copy
+        if not os.access(bundle.parent, os.W_OK):
+            raise Fallback(CANNOT_CHANGE if bundle.parent.name == "Applications" else WHERE_MAC)
+        self.idle()
+        stage = staging(bundle)
+        new = stage / bundle.name
+        with tempfile.TemporaryDirectory(prefix="knowsis-update-", ignore_cleanup_errors=True) as work:
+            image, mount = Path(work, "KnowsisApp-mac.dmg"), Path(work, "image")
+            self.fetch(image)
+            self.set(State.INSTALLING)
+            mount.mkdir()
+            shutil.rmtree(stage, ignore_errors=True)
+            try:
+                tool("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, image)
+            except subprocess.CalledProcessError as error:
+                raise Failed(NOT_THE_APP) from error
+            try:
+                try:
+                    (source,) = mount.glob("*.app")
+                except ValueError as error:
+                    raise Failed(NOT_THE_APP) from error
+                self.genuine(source)
+                stage.mkdir()
+                tool("ditto", source, new)
+                self.proves(new)
+                self.genuine(new)  # the copy that is swapped in, not only the image it came from, and still whole after it ran
+                self.idle()  # a download takes minutes, and the Studio may have started work since Yes
+            except BaseException:
+                shutil.rmtree(stage, ignore_errors=True)
+                raise
+            finally:
+                if subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True).returncode:
+                    subprocess.run(["hdiutil", "detach", "-force", str(mount)], capture_output=True)
+        try:
+            exchange(new, bundle)
+        except OSError as error:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise Fallback(NOT_ALLOWED) from error
+        self.set(State.RESTARTING)
+        # From here the old App's own files, at its path, are the new build's: PyInstaller reads each module from its
+        # archive by that path, so everything below uses only modules this process imported before the exchange.
+        token = os.urandom(8).hex()
+        try:
+            self.stop_server()
+            # PYINSTALLER_RESET_ENVIRONMENT: the new App must not reuse the files this one unpacked.
+            tool("open", "-n", "--env", "PYINSTALLER_RESET_ENVIRONMENT=1", "--env", f"KNOWSIS_UPDATE={token}", bundle)
+            end = time.monotonic() + START_WAIT
+            while served(self.server.config.port) != self.version:
+                if time.monotonic() > end:
+                    raise TimeoutError("the new App did not answer")
+                time.sleep(0.5)
+        except Exception as error:
+            print(f"The new App did not start: {error!r}", flush=True)
+            stop_started(token)
+            try:
+                exchange(new, bundle)  # the old App at its name again, the new one in the staging folder
+            except OSError as back:
+                raise Fallback(NOT_PUT_BACK) from back  # the old App stays in the staging folder: it may be what is left
+            shutil.rmtree(stage, ignore_errors=True)
+            raise Failed(NOT_STARTED) from error
+        shutil.rmtree(stage, ignore_errors=True)  # the new App may have removed it already
+        self.finished = True
+
+    def stop_server(self) -> None:
+        """Stops the server and waits until it has let go of its port, which the new App needs."""
+        self.server.should_exit = True
+        end = time.monotonic() + STOP_WAIT
+        while listening(self.server.config.port):
+            if time.monotonic() > end:
+                raise TimeoutError("the server did not stop")
+            time.sleep(0.1)
 
 
 def ask_in_console(version: str) -> None:
-    """Windows: the words in the console and in a Yes or No box, brought in front. A Mac that cannot draw its window:
-    the words and the link."""
+    """Windows: the words in the console and a Yes or No box in front; Yes opens the download. A Mac with no window: the link."""
     if sys.platform == "darwin":
-        print(f"{available(version)} Download it: {download()}", flush=True)
+        print(f"{available(version)} Download it: {download(version)}", flush=True)
         return
-    import ctypes
-
-    words = f"{question(version)}\n\n{UPDATE_YES}"
+    words = f"{available(version)} Download it now?\n\n{DOWNLOAD_YES}"
     print(words, flush=True)
     yes_no, question_icon, in_front, yes = 0x4, 0x20, 0x40000, 6
     if ctypes.windll.user32.MessageBoxW(None, words, UPDATE_TITLE, yes_no | question_icon | in_front) == yes:
-        webbrowser.open(download())
+        webbrowser.open(download(version))
 
 
-def ask_in_window(root, version: str) -> None:
+def ask_in_window(root, version: str) -> bool:
     from tkinter import messagebox
 
-    if messagebox.askyesno(UPDATE_TITLE, question(version), detail=UPDATE_YES, parent=root):
-        webbrowser.open(download())
+    return messagebox.askyesno(UPDATE_TITLE, question(version), detail=UPDATE_YES, parent=root)
 
 
 def console() -> int:
@@ -166,6 +476,9 @@ def window() -> int:
     serving.start()
     updates = queue.SimpleQueue()  # Tk is not thread-safe: the window asks, on its own thread, what the check found
     check_for_updates(updates.put)
+    update = Update(companion, report=lambda line: print(line, flush=True))  # in the log too, as the Studio's browsers line is
+    cleaning = None  # the thread that removes what an earlier update left, which no pop-up is asked before
+    leaving = False  # the person closed the window while an update ran: the window is hidden, and the App quits when it ends
 
     root = tkinter.Tk()
     root.title("Knowsis App")
@@ -180,6 +493,8 @@ def window() -> int:
     stop_line.pack(anchor="w", pady=(8, 0))
     browsers = tkinter.StringVar(value=MAC)
     ttk.Label(frame, textvariable=browsers, wraplength=380).pack(anchor="w", pady=(8, 16))
+    update_line = tkinter.StringVar()
+    update_label = ttk.Label(frame, textvariable=update_line, wraplength=380)
 
     def open_studio() -> None:
         browsers.set(MAC if studio() else NO_BROWSER)
@@ -188,25 +503,49 @@ def window() -> int:
     ttk.Button(frame, text="Open Knowsis Studio", command=open_studio).pack(anchor="e")
 
     def stop() -> None:
+        nonlocal leaving
         companion.should_exit = True
-        root.quit()
+        if update.committed:  # an update that has swapped the App in is not left without its undo
+            leaving = True
+            root.withdraw()  # at once: Tk's thread must not wait, or the person will Force Quit
+        else:
+            root.quit()
 
     root.protocol("WM_DELETE_WINDOW", stop)
     root.createcommand("::tk::mac::Quit", stop)  # Quit in the App's menu, Command-Q, and macOS closing apps to log out
 
     def watch(opened: bool) -> None:
+        nonlocal cleaning
+        if leaving:
+            if update.running:
+                root.after(200, watch, opened)
+            else:
+                root.quit()
+            return
         if companion.started and not opened:
             open_studio()  # once the server answers, so the Studio finds it on its first look
             opened = True
-        if serving.is_alive():
-            root.after(200, watch, opened)
-        elif not companion.should_exit:  # it stopped on its own, as when another program holds the port
-            said.set(STOPPED)
+        if companion.started and not cleaning:
+            # Only now: an update's old App, which an earlier App still waits for, goes once this one serves.
+            cleaning = threading.Thread(target=remove_leftovers, daemon=True)
+            cleaning.start()
+        if not serving.is_alive() and update.state is not State.RESTARTING:  # stopped on its own (another program holds the port) or by an update that did not start
+            said.set(STOPPED if update.state is None else STOPPED_BY_UPDATE)
             stop_line.pack_forget()
-        if not updates.empty():
-            ask_in_window(root, updates.get())
+        if update.state:  # the update's line, from its thread, in the window's own
+            update_line.set(update.line)
+            update_label.pack(anchor="w", pady=(0, 16))
+        if update.finished:  # the new App has started
+            stop()
+            return
+        # No update for a server that is not running, and none while the clean-up could remove what the update makes.
+        if not updates.empty() and cleaning and not cleaning.is_alive() and serving.is_alive():
+            version = updates.get()
+            if not update.running and ask_in_window(root, version):
+                update.start(version)
             while not updates.empty():  # the checks that ran while the pop-up was open are settled by its answer
                 updates.get()
+        root.after(200, watch, opened)
 
     watch(False)
     root.mainloop()

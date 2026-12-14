@@ -23,7 +23,7 @@ from test_chatgpt import KNOWSIS, REDIRECT, FakeOpenAI, api, sign_in, stored
 
 from knowsis_companion import chatgpt, chatgpt_api
 from knowsis_companion.chatgpt import ChatGPT, SignInError, Unavailable
-from knowsis_companion.server import create_app
+from knowsis_companion.server import answering, create_app
 
 clock, signin, no_real_browser = signing.clock, signing.signin, signing.no_real_browser
 RESPONSES, MODELS = "https://api.openai.com/v1/responses", "https://api.openai.com/v1/models"
@@ -946,3 +946,21 @@ def test_nothing_is_sent_to_openai_for_a_caller_already_gone(signin, openai):
     with pytest.raises(chatgpt_api.Refused):
         anyio.run(chatgpt_api.models, signin, Gone())
     assert openai.asked == []
+
+
+def watched(seen, *chunks):
+    """An answer that notes, as OpenAI sends it, how many plan requests the Companion counts as being answered."""
+    seen.append(len(answering))
+    yield from chunks
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+def test_a_plan_request_counts_as_being_answered_until_its_answer_has_gone_and_never_after(c, openai, stream):
+    # The Knowsis App updates itself only between plan requests: one can run for minutes and the Studio never retries it.
+    seen = []
+    openai.answers = [watched(seen, sse(CREATED, DELTA, COMPLETED)), cut(sse(CREATED)), (500, {"detail": "no"})]
+    for _ in range(3):
+        c.post("/chatgpt/v1/responses", json={**ASK, "stream": stream}, headers=FROM)
+        assert not answering
+    c.post("/chatgpt/v1/responses", json={"input": "not a list"}, headers=FROM)  # refused before OpenAI is asked
+    assert seen == [1] and not answering
