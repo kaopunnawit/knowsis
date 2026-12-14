@@ -13,6 +13,12 @@ export const plan = reactive<{ state: 'out' | 'waiting' | 'in'; email: string | 
   note: undefined,
 });
 
+/** The first way to connect an AI, as the card on AI connections and the question of how to connect (#399) both say it. */
+export const CHATGPT_WAY = {
+  name: 'Sign in with ChatGPT',
+  who: 'For most people. Uses your paid ChatGPT plan from OpenAI, such as Plus or Pro. It is your plan, not an API key. Needs the Knowsis App on this computer.',
+};
+
 const NO_ANSWER = 'The Knowsis App did not answer. Check that it is still running.';
 const NOTES = {
   waiting: 'Finish signing in on OpenAI’s page, which the Knowsis App opened in your browser.',
@@ -21,7 +27,7 @@ const NOTES = {
   noModels: 'Signed in, but the Knowsis App listed no models for this plan, so no Role can use it yet. Update the Knowsis App.',
   unlisted: 'Signed in, but the plan’s list of models could not be read just now. Open AI connections again in a moment to read it.',
   unconfirmed: 'Signed out on this computer. OpenAI did not confirm that it ended the sign-in on its side.',
-  unplaced: 'Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, pick one of its models for each Role above.',
+  unplaced: 'Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.',
 };
 
 /** What to do when the plan is usable, Automatic fills no Role with the models it listed, and no Role names one. */

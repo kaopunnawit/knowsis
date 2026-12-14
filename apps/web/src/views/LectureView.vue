@@ -426,7 +426,10 @@ const turn = computed(() => (job.value ? halting(job.value.id) : { running: fals
       {{ appWay }}
       <a :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.words }}</a>, then reload this page. {{ APP_DOWNLOAD.firstRun }}
     </p>
-    <ol v-if="local.checked && !local.version && !local.reach && APP_DOWNLOAD.steps.length" class="muted small first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
+    <template v-if="local.checked && !local.version && !local.reach && APP_DOWNLOAD.steps.length">
+      <p class="muted small"><b>{{ APP_DOWNLOAD.stepsTitle }}</b></p>
+      <ol class="muted small first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
+    </template>
   </form>
   <p v-if="job?.source === 'file' && !busy" class="muted small">
     To play the recording beside the transcript, choose the file again:

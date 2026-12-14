@@ -154,6 +154,9 @@ kbd { padding: 1px 6px; border: 1px solid var(--rule-2); border-bottom-width: 2p
 .col-narrow { flex: 1 1 280px; min-width: 0; }
 .col-wide { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 .inset { background: var(--inset); border-radius: 8px; padding: 14px 16px; }
+/* The way to connect an AI that Knowsis recommends: a card or a choice with the accent's border and tint, and a tag filled with the accent. */
+.recommended { border-color: var(--accent); background: var(--accent-soft); }
+.tag.recommended { background: var(--accent); color: #ffffff; }
 
 /* Leaf: a course or document drawn as a small handout page (accent rule on top, dotted notes margin). */
 .leaves { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 16px; }

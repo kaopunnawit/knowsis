@@ -77,6 +77,6 @@ test('hides the Judge access box where the site has no /api/session', async ({ p
   const checked = page.waitForResponse('**/api/session');
   await page.goto('#/connections');
   await checked;
-  await expect(page.getByRole('heading', { name: 'Preset' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sign in with ChatGPT' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Judge access' })).toHaveCount(0);
 });

@@ -24,8 +24,10 @@ export interface AppDownload {
   words: string;
   /** The words on the button that goes to `href`. */
   button: string;
-  /** What a person should know before the first run, and all it asks of them when that is one sentence. For a system with `steps`, it ends where they begin. */
+  /** What a person should know before the first run, and all it asks of them when that is one sentence. */
   firstRun: string;
+  /** What the steps are for, as the line a screen sets above them; empty for a system with no steps. */
+  stepsTitle: string;
   /** The steps of the first run, in order; empty for a system with no more than one. */
   steps: string[];
 }
@@ -38,6 +40,7 @@ const SOURCE: AppDownload = {
   words: 'Run the Companion from source',
   button: 'Run the Companion from source',
   firstRun: 'There is no download for this computer, only for Windows and for Macs with Apple silicon. companion/README.md says how to run the Companion from source.',
+  stepsTitle: '',
   steps: [],
 };
 
@@ -47,6 +50,7 @@ const BY_SYSTEM: Record<System, AppDownload> = {
     words: 'Download it for Windows and open it',
     button: DOWNLOAD,
     firstRun: 'The first time, Windows asks before it runs: choose More info, then Run anyway.',
+    stepsTitle: '',
     steps: [],
   },
   mac: {
@@ -56,7 +60,8 @@ const BY_SYSTEM: Record<System, AppDownload> = {
     firstRun:
       'It needs a Mac with Apple silicon (M1 or newer) and macOS 14 Sonoma or newer; an Intel Mac has no download yet. ' +
       'On a Mac, Knowsis Studio reaches the Knowsis App from Chrome, Edge or Firefox, not from Safari yet. ' +
-      'The first time, macOS says it cannot open Knowsis App, because the download is not notarized by Apple. Steps to allow it:',
+      'The download is not notarized by Apple, so the first time macOS says it cannot open Knowsis App.',
+    stepsTitle: 'To let macOS open Knowsis App:',
     steps: [
       'Move Knowsis App into your Applications folder, double-click it, and click Done or Cancel on the alert.',
       'Open the Apple menu (top left of the screen) and choose System Settings.',

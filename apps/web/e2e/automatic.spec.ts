@@ -1,5 +1,5 @@
 import { type Page, expect } from '@playwright/test';
-import { CORS, DECK, HEME_PLAN, anthropicRouter, claudeJson, deckPdf, geminiJson, geminiRouter, test } from './fixtures.ts';
+import { CORS, DECK, HEME_PLAN, anthropicRouter, claudeJson, deckPdf, geminiJson, geminiRouter, openAdvanced, test } from './fixtures.ts';
 
 const SAME_FAMILY = 'Checks use the same family as the writer. A verifier from another family gives a stronger check.';
 /** The Fact-check Stage's line when a Role is unfilled or a family is unknown. */
@@ -31,6 +31,8 @@ const sidebar = (page: Page) => page.locator('.side .model');
 test('no key: Automatic is the first Preset and pressed, every Role says nothing is connected, and the home page asks for a key', async ({ page }) => {
   await startWith(page);
   await page.goto('#/connections');
+  // With nothing connected, Advanced starts closed.
+  await openAdvanced(page);
   await expect(presets(page).first()).toHaveText('Automatic');
   await expect(presets(page).first()).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByLabel('Writer model')).toHaveValue('');
@@ -49,8 +51,8 @@ test('one key: one family writes and checks, with one warning, and the screens n
   await expect(page.getByText('Same family as the writer', { exact: true })).toBeVisible();
   await expect(page.getByText(SAME_FAMILY)).toHaveCount(1);
   await expect(page.getByText('same model family')).toHaveCount(0);
-  // The Roles heading states the rule, so it does not contradict the badge and the warning under it.
-  await expect(page.getByRole('region', { name: 'Roles' }).getByText(/model family/)).toHaveText('The verifier should come from a different model family than the writer');
+  // The Roles heading says what a verifier from another family gives, and tells nobody what to do, so it does not contradict the badge and the warning under it.
+  await expect(page.getByRole('region', { name: 'Roles' }).getByText(/model family/)).toHaveText('A verifier from another model family than the writer gives a stronger check');
 
   await page.goto('#/');
   await expect(status(page)).toContainText(

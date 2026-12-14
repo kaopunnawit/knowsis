@@ -11,7 +11,7 @@ const HOW = 'To allow it in Chrome, click the icon at the left of the address ba
 const ASKING = 'Your browser is asking whether this page may reach apps on this computer. Choose Allow so this page can reach the Knowsis App.';
 const NOT_RUNNING = 'The Knowsis App is not running on this computer.';
 
-const row = (page: Page) => page.locator('.row', { hasText: 'ChatGPT Plus or Pro' });
+const card = (page: Page) => page.getByRole('region', { name: 'Sign in with ChatGPT' });
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'How do you want to connect an AI?' });
 const COMPANION = 'http://127.0.0.1:8780/**';
 
@@ -40,12 +40,14 @@ test('a browser that blocks the page is named on AI connections and in the quest
   await chromeSays(page, baseURL, 'denied');
   await refused(page);
   await page.goto('#/connections');
-  await expect(row(page)).toContainText(BLOCKED);
-  await expect(row(page)).toContainText(HOW);
-  await expect(row(page)).not.toContainText(NOT_RUNNING);
-  // The App may well be on this computer, so the row offers no download.
-  await expect(row(page).locator('a.btn')).toHaveCount(0);
-  await expect(row(page).getByRole('button', { name: 'Continue with ChatGPT' })).toBeDisabled();
+  await expect(card(page)).toContainText(BLOCKED);
+  await expect(card(page)).toContainText(HOW);
+  await expect(card(page)).not.toContainText(NOT_RUNNING);
+  // The App may well be on this computer, so the card offers no download.
+  await expect(card(page).locator('a.btn')).toHaveCount(0);
+  await expect(card(page).getByRole('button', { name: 'Continue with ChatGPT' })).toBeDisabled();
+  await expect(card(page).getByText('Not connected', { exact: true })).toBeVisible();
+  await expect(card(page).getByText('Local only')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Choose how to connect' }).click();
   await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
@@ -75,9 +77,9 @@ test('a browser asking whether the page may reach this computer says so, not tha
   // Chrome holds each request while its question waits for an answer.
   await page.route(COMPANION, () => {});
   await page.goto('#/connections');
-  await expect(row(page)).toContainText(ASKING);
-  await expect(row(page)).not.toContainText(NOT_RUNNING);
-  await expect(row(page).locator('a.btn')).toHaveCount(0);
+  await expect(card(page)).toContainText(ASKING);
+  await expect(card(page)).not.toContainText(NOT_RUNNING);
+  await expect(card(page).locator('a.btn')).toHaveCount(0);
 
   // The question about how to connect, and the Lecture screen, say the same and offer no download.
   await page.getByRole('button', { name: 'Choose how to connect' }).click();
@@ -88,17 +90,17 @@ test('a browser asking whether the page may reach this computer says so, not tha
   await dialog(page).getByRole('button', { name: 'Close' }).click();
   await expect(dialog(page)).toBeHidden();
   await page.goto('#/lecture');
-  // The row is gone once the Lecture screen is drawn, so the words that follow are that screen's.
-  await expect(row(page)).toHaveCount(0);
+  // The card is gone once the Lecture screen is drawn, so the words that follow are that screen's.
+  await expect(card(page)).toHaveCount(0);
   await expect(page.getByText(ASKING)).toBeVisible();
   await expect(page.getByText(NOT_RUNNING)).toHaveCount(0);
   await page.goto('#/connections');
-  await expect(row(page)).toContainText(ASKING);
+  await expect(card(page)).toContainText(ASKING);
 
   await app(page);
   await page.context().grantPermissions(['local-network-access']);
-  await expect(row(page).getByRole('button', { name: 'Continue with ChatGPT' })).toBeEnabled();
-  await expect(row(page)).not.toContainText(ASKING);
+  await expect(card(page).getByRole('button', { name: 'Continue with ChatGPT' })).toBeEnabled();
+  await expect(card(page)).not.toContainText(ASKING);
 });
 
 test.describe('a browser that allows the page', () => {
@@ -107,8 +109,8 @@ test.describe('a browser that allows the page', () => {
   test('says the App is not running when none answers, as before', async ({ page }) => {
     await page.route(COMPANION, (route) => route.abort('connectionrefused'));
     await page.goto('#/connections');
-    await expect(row(page)).toContainText(NOT_RUNNING);
-    await expect(row(page).locator('a.btn')).toHaveCount(1);
+    await expect(card(page)).toContainText(NOT_RUNNING);
+    await expect(card(page).locator('a.btn')).toHaveCount(1);
   });
 });
 
@@ -119,8 +121,8 @@ test.describe('on a Mac', () => {
     await chromeSays(page, baseURL, 'denied');
     await refused(page);
     await page.goto('#/connections');
-    await expect(row(page)).toContainText(BLOCKED);
-    await expect(row(page).locator('ol.first-run')).toHaveCount(0);
+    await expect(card(page)).toContainText(BLOCKED);
+    await expect(card(page).locator('ol.first-run')).toHaveCount(0);
     await page.goto('#/lecture');
     await expect(page.getByText(BLOCKED)).toBeVisible();
     await expect(page.locator('ol.first-run')).toHaveCount(0);

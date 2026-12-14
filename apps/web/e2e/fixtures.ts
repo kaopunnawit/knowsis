@@ -61,6 +61,13 @@ export async function openMenu(page: Page) {
   if ((await menu.isVisible()) && (await menu.getAttribute('aria-expanded')) === 'false') await menu.click();
 }
 
+/** AI connections folds its API keys, local models, Presets and Roles under Advanced, which starts open only when something in it is the person's own. */
+export const advanced = (page: Page) => page.locator('details.advanced');
+export async function openAdvanced(page: Page) {
+  const open = await advanced(page).evaluate((el) => (el as HTMLDetailsElement).open);
+  if (!open) await advanced(page).locator('summary').click();
+}
+
 /** Anthropic and Google keys, with the Best quality Preset: these screens' recorded replies are keyed to its models. Automatic has its own tests (automatic.spec.ts). */
 export async function connect(page: Page) {
   await page.addInitScript(() => {

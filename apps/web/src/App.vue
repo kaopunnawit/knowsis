@@ -184,7 +184,7 @@ watch(() => route.path, (path) => inGroup(path) && (groupOpen.value = true));
           </template>
           <template v-else>
             <span class="eyebrow">No AI connected yet</span>
-            <span>Add a key or a local model to start.</span>
+            <span>Connect an AI to start.</span>
           </template>
           <span v-if="judging" class="mode on" role="status">Judge mode: AI runs on Knowsis’s account</span>
           <span v-else class="mode" :class="{ on: local.version }">{{ local.version ? `${APP} · Companion ${local.version}` : 'Knowsis Web' }}</span>

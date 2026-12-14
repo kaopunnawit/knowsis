@@ -56,12 +56,12 @@ watch(
   <header class="hero">
     <p class="eyebrow">{{ KNOWSIS }} Studio</p>
     <h1>What do you want to make today?</h1>
-    <p class="lede">Start from your own lecture. Every claim cites its source, a second AI checks it, and nothing is shared until you approve it.</p>
+    <p class="lede">Start from your own lecture. Every claim cites its source, a model checks it, and nothing is shared until you approve it.</p>
     <!-- Nothing is said until the site has answered whether this is a judge's session, so a judge never sees "First step". -->
     <p class="status">
       <template v-if="judge.state === 'checking'" />
       <template v-else-if="judging"><span class="v v-ok">Judge mode</span><span>The AI runs on Knowsis’s account. Tap a sample to watch a handout build.</span></template>
-      <template v-else-if="stop === 'connect'"><span class="v v-warn">First step</span><span>No AI is connected yet. <RouterLink :to="CONNECT">Connect an AI</RouterLink> with a key or a local model.</span></template>
+      <template v-else-if="stop === 'connect'"><span class="v v-warn">First step</span><span>No AI is connected yet. <RouterLink :to="CONNECT">Connect an AI</RouterLink> with your ChatGPT plan, a key or a local model.</span></template>
       <template v-else-if="stop === 'missing'"><span class="v v-warn">One more step</span><span>Your models run on {{ missing.join(' and ') }}, which {{ missing.length > 1 ? 'are' : 'is' }} not connected. <RouterLink to="/connections">Connect {{ missing.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
       <template v-else-if="stop === 'unlisted'"><span class="v v-warn">One more step</span><span>Your Roles use {{ new Intl.ListFormat('en-GB').format(unlisted) }}, which your local model server did not list at its last test. <RouterLink to="/connections">Test it again, download {{ unlisted.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
       <template v-else-if="stop === 'stuck'"><span class="v v-warn">One more step</span><span>Nothing you connected can fill the {{ stuck.length > 1 ? `${stuck.slice(0, -1).join(', ')} and ${stuck.at(-1)}` : stuck[0] }}. <RouterLink to="/connections">Connect another AI or test your local model</RouterLink>.</span></template>

@@ -174,7 +174,7 @@ describe('a plan that fills no Role', () => {
   it('says to pick a plan model for each Role when Automatic fills none with the plan and no Role names one', () => {
     Object.assign(plan, { state: 'in', usable: true });
     ai.choices.planModels = ['a-model-of-tomorrow'];
-    expect(unplacedNote({})).toBe('Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, pick one of its models for each Role above.');
+    expect(unplacedNote({})).toBe('Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.');
     // Another Connection filling the Roles does not make the plan used.
     expect(unplacedNote({ writer: claude })).toBe(unplacedNote({}));
   });

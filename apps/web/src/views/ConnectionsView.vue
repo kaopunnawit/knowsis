@@ -10,11 +10,11 @@ import {
   verifierFamily,
 } from '@knowsis/ai';
 import type { Role } from '@knowsis/core';
-import { computed, reactive, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import LocalReport from '../components/LocalReport.vue';
 import { AUTOMATIC, ai, asking, choosePreset, preset, roles } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
-import { plan, readPlan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
+import { CHATGPT_WAY, plan, readPlan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
 import { REACH, local } from '../companion.ts';
 import { KEY_ROWS, type KeyProvider, connected, drafts, editing, remove, report, save, saveLocal, setup, status, test, tests } from '../connections.ts';
 import { judge, judging, signIn, signOut } from '../judge.ts';
@@ -106,7 +106,7 @@ watch(() => local.version, (version) => version && void readPlan().catch(() => u
 const planNote = computed(() => plan.note ?? unplacedNote(roles.value));
 const planStatus = computed(() =>
   !local.version
-    ? { cls: 'tag', text: 'Local only' }
+    ? { cls: 'tag', text: 'Not connected' }
     : plan.state === 'waiting'
       ? { cls: 'tag', text: 'Waiting for sign-in…' }
       : plan.state === 'out'
@@ -116,6 +116,16 @@ const planStatus = computed(() =>
 
 // The row's words when no App answers: what the browser said, when it stands in the way (#61), else how to get the App.
 const NO_APP = computed(() => (local.reach ? REACH[local.reach] : `The Knowsis App is not running on this computer. ${APP_DOWNLOAD.words}, then reload this page. ${APP_DOWNLOAD.firstRun}`));
+
+// Advanced starts closed for a person with only the ChatGPT plan, or nothing. It opens, and never closes by itself, once
+// something in it is the person's own or needs them: a key or a local server, a Preset or a changed Role, or the note that
+// points at the Roles table. The other notes (signing in, no plan usage, an App that did not answer) are the card's to say.
+const own = computed(() => Object.entries(ai.connections).some(([provider, c]) => c && provider !== 'chatgpt') || ai.choices.preset !== AUTOMATIC.id || customised.value > 0 || !!unplacedNote(roles.value));
+const advanced = ref(false);
+watch(own, (now) => now && (advanced.value = true), { immediate: true });
+
+// The Roles table's inset says the same sentence, so the card says it only while Advanced is closed and the inset is out of sight.
+const weaker = computed(() => plan.usable && family.value === 'same' && !advanced.value);
 
 // The question of how to connect an AI (#399) is App.vue's, which also asks it on arrival and for ?connect (#411).
 const ask = () => (asking.value = true);
@@ -127,8 +137,8 @@ const ask = () => (asking.value = true);
       <p class="crumbs"><span>Settings</span></p>
       <h1>AI connections</h1>
       <p class="lede">
-        Knowsis asks for a role, never a specific model. Choose who fills each role; your keys stay on this device and
-        go only to the provider.
+        Connect an AI so Knowsis can make material for you. Most people sign in with the ChatGPT plan they already pay
+        for. API keys and models on your computer are under Advanced.
       </p>
     </div>
     <button v-if="!judging" class="btn" type="button" @click="ask">Choose how to connect</button>
@@ -168,6 +178,40 @@ const ask = () => (asking.value = true);
     </div>
   </section>
 
+  <section class="sheet rows recommended chatgpt" aria-labelledby="chatgpt-h">
+    <div class="row">
+      <div class="what">
+        <h2><span id="chatgpt-h">{{ CHATGPT_WAY.name }}</span> <span class="tag recommended">Recommended</span></h2>
+        <p>{{ CHATGPT_WAY.who }}</p>
+        <span v-if="plan.state === 'in'" class="meta">Signed in as {{ plan.email ?? 'your ChatGPT account' }}</span>
+        <span v-if="weaker" class="meta">{{ SAME_FAMILY_WARNING }}</span>
+        <span v-if="planNote" class="meta" role="status">{{ planNote }}</span>
+        <p v-if="local.checked && !local.version">{{ NO_APP }}</p>
+        <template v-if="local.checked && !local.version && !local.reach && APP_DOWNLOAD.steps.length">
+          <b>{{ APP_DOWNLOAD.stepsTitle }}</b>
+          <ol class="first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
+        </template>
+      </div>
+      <span :class="planStatus.cls">{{ planStatus.text }}</span>
+      <a v-if="local.checked && !local.version && !local.reach" class="btn btn-primary" :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.button }}</a>
+      <button v-if="plan.state === 'in'" class="btn" type="button" aria-label="Sign out of ChatGPT" @click="signOutPlan">Sign out</button>
+      <button v-else class="btn" :class="{ 'btn-primary': local.version }" type="button" :disabled="!local.version || plan.state === 'waiting'" @click="signInPlan">Continue with ChatGPT</button>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="profile-h">
+    <div class="section-h">
+      <h2 id="profile-h">Specialty profile</h2>
+      <span class="muted">Sets the subject colours, exam labels and Hook source of new handouts.</span>
+    </div>
+    <select v-model="profileId" class="select" aria-label="Specialty profile">
+      <option v-for="p in PROFILES" :key="p.id" :value="p.id">{{ p.name }}</option>
+    </select>
+  </section>
+
+  <details class="advanced sheet" :open="advanced" @toggle="advanced = ($event.target as HTMLDetailsElement).open">
+  <summary>Advanced: API keys, local models, Presets and Roles</summary>
+  <div class="advanced-body">
   <section class="section" aria-labelledby="preset-h">
     <div class="section-h">
       <h2 id="preset-h">Preset</h2>
@@ -187,20 +231,10 @@ const ask = () => (asking.value = true);
     </div>
   </section>
 
-  <section class="section" aria-labelledby="profile-h">
-    <div class="section-h">
-      <h2 id="profile-h">Specialty profile</h2>
-      <span class="muted">Sets the subject colours, exam labels and Hook source of new handouts.</span>
-    </div>
-    <select v-model="profileId" class="select" aria-label="Specialty profile">
-      <option v-for="p in PROFILES" :key="p.id" :value="p.id">{{ p.name }}</option>
-    </select>
-  </section>
-
   <section class="section" aria-labelledby="roles-h">
     <div class="section-h">
       <h2 id="roles-h">Roles</h2>
-      <span class="muted">The verifier should come from a different model family than the writer</span>
+      <span class="muted">A verifier from another model family than the writer gives a stronger check</span>
     </div>
     <div class="sheet scroll">
       <table class="table roles-table">
@@ -279,23 +313,6 @@ const ask = () => (asking.value = true);
 
         <div class="row">
           <div class="what">
-            <b>ChatGPT Plus or Pro</b>
-            <span class="meta">
-              <template v-if="plan.state === 'in'">Signed in as {{ plan.email ?? 'your ChatGPT account' }} · </template>
-              Official Sign in with ChatGPT; comes with the Knowsis App
-            </span>
-            <span v-if="planNote" class="meta" role="status">{{ planNote }}</span>
-            <span v-if="local.checked && !local.version" class="meta">{{ NO_APP }}</span>
-            <ol v-if="local.checked && !local.version && !local.reach && APP_DOWNLOAD.steps.length" class="meta first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
-          </div>
-          <span :class="planStatus.cls">{{ planStatus.text }}</span>
-          <a v-if="local.checked && !local.version && !local.reach" class="btn" :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.button }}</a>
-          <button v-if="plan.state === 'in'" class="btn" type="button" aria-label="Sign out of ChatGPT" @click="signOutPlan">Sign out</button>
-          <button v-else class="btn" type="button" :disabled="!local.version || plan.state === 'waiting'" @click="signInPlan">Continue with ChatGPT</button>
-        </div>
-
-        <div class="row">
-          <div class="what">
             <b>Models on your computer</b>
             <span class="meta">Ollama, LM Studio or any OpenAI-compatible server</span>
             <form class="key-form" @submit.prevent="saveLocal">
@@ -310,7 +327,11 @@ const ask = () => (asking.value = true);
         </div>
       </div>
     </section>
+  </div>
+  </div>
+  </details>
 
+  <div class="cols">
     <section class="col-wide" aria-labelledby="pub-h">
       <h2 id="pub-h">Publishing</h2>
       <div class="sheet rows">
@@ -369,6 +390,9 @@ const ask = () => (asking.value = true);
   .roles-table td:nth-child(2) { width: 100%; }
   .role-pick .select { width: 100%; }
 }
+.chatgpt .what { gap: 8px; }
+.advanced > summary { padding: 12px 20px; font: 600 14px/20px var(--f-body); cursor: pointer; }
+.advanced-body { display: flex; flex-direction: column; gap: 32px; padding: 8px 20px 24px; }
 .key-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .key-form input { flex: 1 1 220px; min-width: 0; }
 .notes { display: flex; flex-direction: column; gap: 16px; }
