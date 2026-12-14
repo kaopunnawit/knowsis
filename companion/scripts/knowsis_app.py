@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.request
 import webbrowser
 from pathlib import Path
@@ -48,6 +49,7 @@ TIMEOUT = 10  # seconds a check waits for GitHub
 UPDATE_TITLE = "Knowsis App update"
 STOP_WAIT = 15  # seconds the server has to stop, so that the new App finds its port free
 START_WAIT = 60  # seconds the new App has to answer on that port before the update is undone
+BUSY_WAIT = 5 * 60  # seconds the update waits, once it is ready to swap, for the Studio's work to end
 BUNDLE_ID = "io.github.kaopunnawit.knowsis"
 UPDATE_YES = "Yes downloads the update and restarts the Knowsis App. Anything it is transcribing or answering for the Studio stops."
 DOWNLOAD_YES = "Yes opens the download in your browser. When it has finished, close this Knowsis App and open the new one."
@@ -66,11 +68,13 @@ NOT_THE_APP = (
     "too, the release itself may be at fault."
 )
 BUSY = "The Knowsis App is working for the Studio right now, so it did not update. It asks again at the next check."
+CLOSED = "The window was closed, so the update stopped before it changed anything."
 NOT_STARTED = "The update did not start, so the old Knowsis App is back where it was. Close this window and open Knowsis App again."
 NOT_PUT_BACK = (
-    "The update did not start, and the old Knowsis App could not be put back where it was, so the Knowsis App may "
-    "need to be downloaded again."
+    "The update did not start, and the old Knowsis App could not be put back where it was. The releases page is opening "
+    "in your browser, for an earlier release."
 )
+KEPT = " The old App is kept in the hidden folder {}, in the folder that holds Knowsis App. In Finder, Command-Shift-Period shows hidden folders."
 RUNNING = f"The Knowsis App is running on this computer. Use it in Knowsis Studio: {STUDIO}"
 STOP = "Close this window to stop it."
 STOPPED = "The Knowsis App has stopped. Another Knowsis App or Companion may be running already. Close this window."
@@ -186,7 +190,9 @@ def remove_leftovers() -> None:
         return
     if "KNOWSIS_UPDATE" in os.environ:
         return  # an update is still proving this App, and the old App it may need to put back is in that folder
-    shutil.rmtree(staging(installed()), ignore_errors=True)
+    stage = staging(installed())
+    stop_inside(stage)  # a copy that was being proved when a kill ended its App is still serving
+    shutil.rmtree(stage, ignore_errors=True)
     for folder in Path(tempfile.gettempdir()).glob("knowsis-update-*"):
         subprocess.run(["hdiutil", "detach", "-force", folder / "image"], capture_output=True)
         shutil.rmtree(folder, ignore_errors=True)
@@ -226,17 +232,22 @@ def exchange(first: Path, second: Path) -> None:
         raise OSError(error, os.strerror(error), str(first))
 
 
-def stop_started(token: str) -> None:
-    """Stops the processes that `open` started with this token in their environment (ps eww shows it): nothing else has it."""
+def stop_inside(folder: Path, token: str = "") -> None:
+    """Stops the other processes whose program is in `folder` (their ps line begins with its path) and, with a token,
+    that have it in their environment (ps eww shows it). A browser the new App started has it too, and is not in the App.
+    macOS may spell an accented letter of the path either way (é, or e and its accent), so both spellings count."""
+    prefix = tuple(os.fsencode(unicodedata.normalize(form, str(folder))) + b"/" for form in ("NFC", "NFD"))
     for line in subprocess.run(["ps", "eww", "-ax", "-o", "pid=,command="], capture_output=True).stdout.splitlines():
-        if token.encode() in line and (pid := int(line.split()[0])) != os.getpid():
+        pid, _, command = line.strip().partition(b" ")
+        if command.lstrip().startswith(prefix) and token.encode() in command and int(pid) != os.getpid():
             with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGTERM)
+                os.kill(int(pid), signal.SIGTERM)
 
 
 class State(enum.Enum):
     DOWNLOADING = "downloading"
     INSTALLING = "installing"
+    WAITING = "waiting"
     RESTARTING = "restarting"
     COULD_NOT = "could not"
 
@@ -246,25 +257,27 @@ class Fallback(Exception):
 
 
 class Failed(Exception):
-    """The update failed and nothing has changed or all is put back: the browser would fetch the same file."""
+    """The update failed: the browser would fetch the same file."""
 
 
 class Update:
     """One update in place on a Mac, as the line of text that says where it is: DOWNLOADING (with a percentage),
-    INSTALLING, RESTARTING, or COULD_NOT. Everything up to the swap leaves the installed App as it was. The swap is one
-    exchange, so the App's name always has a whole App at it; the old App is kept in the staging folder until the new
-    one answers on the port, and put back if it does not. `finished` is the new App answering: this one may quit."""
+    INSTALLING, WAITING (for the Studio's work to end), RESTARTING, or COULD_NOT. Everything up to the swap leaves the
+    installed App as it was. The swap is one exchange, so the App's name always has a whole App at it; the old App is
+    kept in the staging folder until the new one answers on the port, and put back if it does not. `finished` is the new
+    App answering: this one may quit."""
 
     def __init__(self, server, report=lambda line: None):
         self.server, self.report = server, report
         self.state, self.percent, self.version, self.reason = None, 0, "", ""
-        self.finished, self.worker = False, None
+        self.finished, self.worker, self.closed = False, None, False  # closed: the person closed the window
 
     @property
     def line(self) -> str:
         return {
             State.DOWNLOADING: f"Downloading Knowsis App {self.version}: {self.percent}%",
             State.INSTALLING: f"Installing Knowsis App {self.version}.",
+            State.WAITING: f"Waiting for the Studio's work to finish, to install Knowsis App {self.version}.",
             State.RESTARTING: "Restarting the Knowsis App.",
             State.COULD_NOT: self.reason,
         }[self.state]
@@ -280,7 +293,7 @@ class Update:
     @property
     def committed(self) -> bool:
         """Whether the exit must wait: from the copy to the end the update runs what an exit would cut short."""
-        return self.running and self.state in (State.INSTALLING, State.RESTARTING)
+        return self.running and self.state in (State.INSTALLING, State.WAITING, State.RESTARTING)
 
     def start(self, version: str) -> None:
         if not self.running:
@@ -306,6 +319,18 @@ class Update:
     def idle(self) -> None:
         if busy():
             raise Failed(BUSY)
+
+    def ready(self) -> None:
+        """Just before the swap, with nothing changed yet: gives the Studio's work BUSY_WAIT to end, and stops if the window was closed."""
+        if busy():
+            self.set(State.WAITING)
+            end = time.monotonic() + BUSY_WAIT
+            while busy() and not self.closed and time.monotonic() < end:
+                time.sleep(0.5)
+            self.set(State.INSTALLING)
+        if self.closed:
+            raise Failed(CLOSED)
+        self.idle()
 
     def fetch(self, to: Path) -> None:
         """The release's file for this system into `to`, with the progress in 5% steps, and its size checked."""
@@ -388,7 +413,7 @@ class Update:
                 tool("ditto", source, new)
                 self.proves(new)
                 self.genuine(new)  # the copy that is swapped in, not only the image it came from, and still whole after it ran
-                self.idle()  # a download takes minutes, and the Studio may have started work since Yes
+                self.ready()
             except BaseException:
                 shutil.rmtree(stage, ignore_errors=True)
                 raise
@@ -415,11 +440,13 @@ class Update:
                 time.sleep(0.5)
         except Exception as error:
             print(f"The new App did not start: {error!r}", flush=True)
-            stop_started(token)
+            stop_inside(bundle, token)
             try:
                 exchange(new, bundle)  # the old App at its name again, the new one in the staging folder
             except OSError as back:
-                raise Fallback(NOT_PUT_BACK) from back  # the old App stays in the staging folder: it may be what is left
+                webbrowser.open(RELEASES)  # not the download: that release is what just failed
+                kept = KEPT.format(stage.name) if new.exists() else ""  # the new App may have removed it
+                raise Failed(NOT_PUT_BACK + kept) from back
             shutil.rmtree(stage, ignore_errors=True)
             raise Failed(NOT_STARTED) from error
         shutil.rmtree(stage, ignore_errors=True)  # the new App may have removed it already
@@ -487,12 +514,14 @@ def window() -> int:
     root.config(menu=tkinter.Menu(root))
     frame = ttk.Frame(root, padding=20)
     frame.pack()
+    usual = ttk.Frame(frame)  # what the window says of the running App, which is not true while the update restarts it
+    usual.pack(fill="x")
     said = tkinter.StringVar(value=RUNNING)
-    ttk.Label(frame, textvariable=said, wraplength=380).pack(anchor="w")
-    stop_line = ttk.Label(frame, text=STOP)
+    ttk.Label(usual, textvariable=said, wraplength=380).pack(anchor="w")
+    stop_line = ttk.Label(usual, text=STOP)
     stop_line.pack(anchor="w", pady=(8, 0))
     browsers = tkinter.StringVar(value=MAC)
-    ttk.Label(frame, textvariable=browsers, wraplength=380).pack(anchor="w", pady=(8, 16))
+    ttk.Label(usual, textvariable=browsers, wraplength=380).pack(anchor="w", pady=(8, 16))
     update_line = tkinter.StringVar()
     update_label = ttk.Label(frame, textvariable=update_line, wraplength=380)
 
@@ -500,11 +529,12 @@ def window() -> int:
         browsers.set(MAC if studio() else NO_BROWSER)
         print(browsers.get(), flush=True)  # in the log too, for a person who started the App in the Terminal
 
-    ttk.Button(frame, text="Open Knowsis Studio", command=open_studio).pack(anchor="e")
+    ttk.Button(usual, text="Open Knowsis Studio", command=open_studio).pack(anchor="e")
 
     def stop() -> None:
         nonlocal leaving
         companion.should_exit = True
+        update.closed = True  # an update that has not swapped yet stops there: nothing is changed, and the App quits
         if update.committed:  # an update that has swapped the App in is not left without its undo
             leaving = True
             root.withdraw()  # at once: Tk's thread must not wait, or the person will Force Quit
@@ -529,14 +559,19 @@ def window() -> int:
             # Only now: an update's old App, which an earlier App still waits for, goes once this one serves.
             cleaning = threading.Thread(target=remove_leftovers, daemon=True)
             cleaning.start()
-        if not serving.is_alive() and update.state is not State.RESTARTING:  # stopped on its own (another program holds the port) or by an update that did not start
+        if not serving.is_alive():  # stopped on its own (another program holds the port) or by an update
             said.set(STOPPED if update.state is None else STOPPED_BY_UPDATE)
             stop_line.pack_forget()
         if update.state:  # the update's line, from its thread, in the window's own
             update_line.set(update.line)
-            update_label.pack(anchor="w", pady=(0, 16))
-        if update.finished:  # the new App has started
+            update_label.pack(anchor="w", pady=(0, 16), side="bottom")
+            if update.state is State.RESTARTING:  # the server is stopped: only this line is true
+                usual.pack_forget()
+            else:
+                usual.pack(fill="x")
+        if update.finished:  # the new App has started: quit now, or, if its thread has not ended, when it has
             stop()
+            root.after(200, watch, opened)
             return
         # No update for a server that is not running, and none while the clean-up could remove what the update makes.
         if not updates.empty() and cleaning and not cleaning.is_alive() and serving.is_alive():
