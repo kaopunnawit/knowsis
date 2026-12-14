@@ -35,7 +35,9 @@ const SCREENS = [
   },
 ];
 
-async function open(page: Page, hash: string, session: { status: number; json: object }) {
+type Session = { status: number; json: object };
+
+async function open(page: Page, hash: string, session: Session) {
   await page.route('**/api/session', (route) => route.fulfill(session));
   const checked = page.waitForResponse('**/api/session');
   await page.goto(hash);
@@ -56,4 +58,27 @@ for (const screen of SCREENS) {
     await expect(start).toContainText(`${screen.before} ${screen.outside}`);
     await expect(start).not.toContainText('judge mode');
   });
+}
+
+// The first request to /api/session takes a round trip. Until it answers, the Studio does not know which sentence is true.
+for (const screen of SCREENS) {
+  for (const [who, session, sentence] of [
+    ['a judge', { status: 200, json: { role: 'judge' } }, screen.judge],
+    ['no session', { status: 401, json: { error: 'No session.' } }, screen.outside],
+  ] as const) {
+    test(`${screen.name} start screen says nothing about the files until the session answers, then tells ${who}`, async ({ page }) => {
+      let answer!: (session: Session) => void;
+      const held = new Promise<Session>((done) => (answer = done));
+      await page.route('**/api/session', async (route) => route.fulfill(await held));
+      const asked = page.waitForRequest('**/api/session');
+      await page.goto(screen.hash);
+      await asked;
+      const start = page.locator('.start');
+      await expect(start).toContainText(screen.before);
+      await expect(start).not.toContainText('stay on this device');
+      await expect(start).not.toContainText('judge mode');
+      answer(session);
+      await expect(start).toContainText(`${screen.before} ${sentence}`);
+    });
+  }
 }
