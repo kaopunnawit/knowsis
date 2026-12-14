@@ -390,11 +390,8 @@ def server(port: int = PORT):
     return uvicorn.Server(uvicorn.Config(create_app(port=port), host="127.0.0.1", port=port, log_level="info"))
 
 
-def serve(host: str = "127.0.0.1", port: int = PORT) -> None:
-    import uvicorn
-
-    if host not in ("127.0.0.1", "localhost", "::1"):
-        raise SystemExit("The Companion only listens on this computer (127.0.0.1).")
+def end_on_console_close() -> None:
+    """Windows: ends the transcriptions when the console window closes. Nothing elsewhere."""
     if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
@@ -402,4 +399,12 @@ def serve(host: str = "127.0.0.1", port: int = PORT) -> None:
         global CONSOLE_HANDLER  # kept for as long as the process lives, since Windows may call it until the end
         CONSOLE_HANDLER = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(console_closed)
         ctypes.windll.kernel32.SetConsoleCtrlHandler(CONSOLE_HANDLER, True)
+
+
+def serve(host: str = "127.0.0.1", port: int = PORT) -> None:
+    import uvicorn
+
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        raise SystemExit("The Companion only listens on this computer (127.0.0.1).")
+    end_on_console_close()
     uvicorn.run(create_app(port=port), host=host, port=port, log_level="info")

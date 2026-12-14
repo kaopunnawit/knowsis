@@ -882,7 +882,7 @@ def test_the_mac_window_shows_the_update_line_and_closes_itself_when_the_new_app
     seen = []
 
     def run(self, version):  # the update, as far as the window can see it
-        self.state, self.percent = type(self.state).DOWNLOADING, 40
+        self.version, self.state, self.percent = version, type(self.state).DOWNLOADING, 40
         time.sleep(0.1)
         seen.append(self.line)
         self.state, self.finished = type(self.state).RESTARTING, True

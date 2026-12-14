@@ -50,10 +50,14 @@ def run_transcribe(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def utf8_streams() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def main(argv: list[str] | None = None) -> int:
+    utf8_streams()
 
     parser = argparse.ArgumentParser(prog="knowsis-companion", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
