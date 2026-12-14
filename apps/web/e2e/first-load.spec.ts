@@ -113,3 +113,22 @@ test('the shell asks for the Job store and the history only after the first scre
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Guide');
   await expect(page.locator('.recent a', { hasText: 'All Jobs' })).toHaveCount(1);
 });
+
+test('an address typed in while the first screen still loads opens that screen, and the bar keeps it', async ({ page }) => {
+  // Home's code is held, as on a slow line, so the first screen is still loading when the address changes.
+  let release!: () => void;
+  const line = new Promise<void>((open) => (release = open));
+  let loading!: () => void;
+  const asked = new Promise<void>((done) => (loading = done));
+  await page.route('**/views/HomeView.vue*', async (route) => {
+    loading();
+    await line;
+    await route.continue();
+  });
+  await page.goto('#/', { waitUntil: 'commit' });
+  await asked;
+  await page.goto('#/mdcu');
+  release();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('For MDCU');
+  await expect(page).toHaveURL(/#\/mdcu$/);
+});
