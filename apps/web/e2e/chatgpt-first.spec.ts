@@ -130,6 +130,9 @@ test('a person with only the ChatGPT plan finds it connected, Advanced closed, a
   const inset = page.getByRole('region', { name: 'Roles' }).getByRole('status');
   const sentence = ((await inset.textContent()) ?? '').trim();
   expect(sentence).not.toBe('');
+  // Open, Advanced says it in the inset, so the card does not say it again.
+  await expect(page.getByText(sentence).locator('visible=true')).toHaveCount(1);
+  await expect(card(page).getByText(sentence)).toHaveCount(0);
   await advanced(page).locator('summary').click();
   await expect(advanced(page)).not.toHaveAttribute('open');
 
@@ -139,6 +142,7 @@ test('a person with only the ChatGPT plan finds it connected, Advanced closed, a
   await expect(note).toHaveCSS('font-size', '13.5px');
   await expect(note).toHaveCSS('color', await colour(page, 'ink-2'));
   await expect(inset).toBeHidden();
+  await expect(page.getByText(sentence).locator('visible=true')).toHaveCount(1);
 });
 
 test('Continue with ChatGPT on the card leaves Advanced closed while it waits and once the plan is signed in', async ({ page }) => {
@@ -191,6 +195,19 @@ for (const note of NOTES) {
     await expect(advanced(page)).not.toHaveAttribute('open');
   });
 }
+
+test('a plan and a verifier of another family picked by hand: the card says nothing of a same family', async ({ page }) => {
+  await companion(page, { ...IN });
+  await page.goto('#/connections');
+  await openAdvanced(page);
+  await page.getByLabel('Verifier model').selectOption('anthropic|claude-sonnet-5-5');
+  await expect(page.getByText('Other family', { exact: true })).toBeVisible();
+  await advanced(page).locator('summary').click();
+  await expect(advanced(page)).not.toHaveAttribute('open');
+  await expect(card(page).getByText('Connected', { exact: true })).toBeVisible();
+  await expect(card(page).locator('.meta')).toHaveText('Signed in as student@example.com');
+  await expect(page.getByText(/same family as the writer/i)).toHaveCount(0);
+});
 
 const OWN: Array<[string, { connections?: object; ai?: object }]> = [
   ['an API key is saved', { connections: { anthropic: { apiKey: 'sk-ant-e2e' } } }],

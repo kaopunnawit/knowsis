@@ -117,15 +117,15 @@ const planStatus = computed(() =>
 // The row's words when no App answers: what the browser said, when it stands in the way (#61), else how to get the App.
 const NO_APP = computed(() => (local.reach ? REACH[local.reach] : `The Knowsis App is not running on this computer. ${APP_DOWNLOAD.words}, then reload this page. ${APP_DOWNLOAD.firstRun}`));
 
-// The card says the same note as the Roles table's, so a person with only the plan sees it with Advanced closed.
-const weaker = computed(() => plan.usable && family.value === 'same');
-
 // Advanced starts closed for a person with only the ChatGPT plan, or nothing. It opens, and never closes by itself, once
 // something in it is the person's own or needs them: a key or a local server, a Preset or a changed Role, or the note that
 // points at the Roles table. The other notes (signing in, no plan usage, an App that did not answer) are the card's to say.
 const own = computed(() => Object.entries(ai.connections).some(([provider, c]) => c && provider !== 'chatgpt') || ai.choices.preset !== AUTOMATIC.id || customised.value > 0 || !!unplacedNote(roles.value));
 const advanced = ref(false);
 watch(own, (now) => now && (advanced.value = true), { immediate: true });
+
+// The Roles table's inset says the same sentence, so the card says it only while Advanced is closed and the inset is out of sight.
+const weaker = computed(() => plan.usable && family.value === 'same' && !advanced.value);
 
 // The question of how to connect an AI (#399) is App.vue's, which also asks it on arrival and for ?connect (#411).
 const ask = () => (asking.value = true);
