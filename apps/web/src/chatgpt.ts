@@ -90,7 +90,11 @@ export async function signInPlan(): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       // The Companion may miss an answer or two, as while it finishes the sign-in; the third in a row ends the wait.
       try {
-        if (await readPlan()) return;
+        if (await readPlan()) {
+          // Signed in with the plan just now, so it is the one Automatic runs on (ai.ts), as a key that passes its test is.
+          if (plan.usable) ai.choices.main = 'chatgpt';
+          return;
+        }
         missed = 0;
       } catch (error) {
         if (++missed === 3) throw error;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { ai } = vi.hoisted(() => ({ ai: { connections: {} as Record<string, unknown>, choices: { planModels: [] as string[] } } }));
+const { ai } = vi.hoisted(() => ({ ai: { connections: {} as Record<string, unknown>, choices: { planModels: [] as string[], main: undefined as string | undefined } } }));
 vi.mock('./ai.ts', () => ({ ai }));
 
 import { plan, readPlan, signInPlan, signOutPlan, unplacedNote } from './chatgpt.ts';
@@ -18,6 +18,7 @@ beforeEach(() => {
   Object.assign(plan, { state: 'out', email: null, usable: false, note: undefined });
   ai.connections = {};
   ai.choices.planModels = [];
+  ai.choices.main = undefined;
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const call = `${init?.method ?? 'GET'} ${url.replace('http://127.0.0.1:8780', '')}`;
     calls.push(call);
@@ -44,6 +45,36 @@ describe('the ChatGPT sign-in', () => {
     expect(ai.connections).toEqual({ chatgpt: { baseURL: 'http://127.0.0.1:8780/chatgpt/v1' } });
     expect(ai.choices.planModels).toEqual(['gpt-6-luna']);
     expect(calls.filter((c) => c === 'POST /chatgpt/sign-in')).toHaveLength(1);
+  });
+
+  it('makes the plan the main provider once the sign-in is done, and only when it allows plan usage', async () => {
+    ai.choices.main = 'google';
+    const done = signInPlan();
+    await vi.advanceTimersByTimeAsync(2500);
+    // Still waiting: nothing is chosen yet.
+    expect(ai.choices.main).toBe('google');
+    companion['GET /chatgpt'] = { json: { ...IN, planUsage: false } };
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+    expect(plan).toMatchObject({ state: 'in', usable: false });
+    expect(ai.choices.main).toBe('google');
+
+    companion['GET /chatgpt'] = { json: OUT };
+    await readPlan();
+    const again = signInPlan();
+    companion['GET /chatgpt'] = { json: IN };
+    await vi.advanceTimersByTimeAsync(2000);
+    await again;
+    expect(plan).toMatchObject({ state: 'in', usable: true });
+    expect(ai.choices.main).toBe('chatgpt');
+  });
+
+  it('leaves the main provider alone when the plan is only read, as the screen does each time it opens', async () => {
+    ai.choices.main = 'google';
+    companion['GET /chatgpt'] = { json: IN };
+    await readPlan();
+    expect(plan).toMatchObject({ state: 'in', usable: true });
+    expect(ai.choices.main).toBe('google');
   });
 
   it('keeps asking when the Companion says a sign-in is already open in the browser, and shows its sentence', async () => {

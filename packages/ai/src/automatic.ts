@@ -57,7 +57,7 @@ function candidates(role: Role, provider: ProviderId): ModelChoice[] {
  */
 export function automaticRoles(
   connected: ReadonlySet<ProviderId>,
-  { localModels = [], planModels = [], main: wanted }: { localModels?: readonly string[]; planModels?: readonly string[]; main?: ProviderId } = {},
+  { localModels = [], planModels = [], main: wanted }: { localModels?: readonly string[]; planModels?: readonly string[]; main?: ProviderId | undefined } = {},
 ): Automatic {
   const providers = ProviderId.options.filter((p) => connected.has(p));
   const served = (c: ModelChoice) => (c.provider === 'local' ? localModels : c.provider === 'chatgpt' ? planModels : [c.model]).includes(c.model);

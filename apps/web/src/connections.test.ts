@@ -10,15 +10,15 @@ vi.mock('@knowsis/ai/pull', () => ({ pullModel }));
 // ai.ts reads localStorage, which Node does not have.
 vi.mock('./ai.ts', async () => {
   const { reactive, ref } = await import('vue');
-  return { ai: reactive({ connections: {} as Record<string, unknown>, choices: { localModels: [] as string[] } }), roles: ref({}) };
+  return { ai: reactive({ connections: {} as Record<string, unknown>, choices: { localModels: [] as string[], main: undefined as string | undefined } }), roles: ref({}) };
 });
 vi.stubGlobal('location', { origin: 'http://localhost:5173' });
 
 const { ai, roles } = (await import('./ai.ts')) as unknown as {
-  ai: { connections: Record<string, unknown>; choices: { localModels: string[] } };
+  ai: { connections: Record<string, unknown>; choices: { localModels: string[]; main?: string } };
   roles: { value: Record<string, { provider: string; model: string }> };
 };
-const { connected, drafts, editing, remove, report, save, saveLocal, setup, status, tests } = await import('./connections.ts');
+const { connected, drafts, editing, remove, report, save, saveLocal, setup, status, test, tests } = await import('./connections.ts');
 const { pullAll, pulls } = await import('./pulls.ts');
 
 beforeEach(() => {
@@ -26,6 +26,7 @@ beforeEach(() => {
   for (const key of Object.keys(ai.connections)) delete ai.connections[key];
   for (const key of Object.keys(tests)) delete tests[key as keyof typeof tests];
   ai.choices.localModels = [];
+  delete ai.choices.main;
   roles.value = {};
 });
 
@@ -173,5 +174,77 @@ describe('a local model server', () => {
     expect(pulls.error).toBe(why);
     remove('local');
     expect(pulls.error).toBeUndefined();
+  });
+});
+
+describe('the main provider, which Automatic runs on', () => {
+  const ok = { ok: true, model: 'any-model', ms: 100 } as const;
+  const refused = { ok: false, problem: 'bad-key', message: 'That provider did not accept this key.' } as const;
+
+  it('is the last Connection that passed its test: a key, then another key, then a model server', async () => {
+    testConnection.mockResolvedValue({ ...ok, models: ['gpt-oss:20b'] });
+    drafts.anthropic = 'sk-ant-unit';
+    await save('anthropic');
+    expect(ai.choices.main).toBe('anthropic');
+    drafts.google = 'AIza-unit';
+    await save('google');
+    expect(ai.choices.main).toBe('google');
+    drafts.local = 'http://localhost:11434/v1';
+    await saveLocal();
+    expect(ai.choices.main).toBe('local');
+  });
+
+  it('is not changed by a key that fails its test, a server that does not answer, or an address that is no address', async () => {
+    ai.choices.main = 'anthropic';
+    testConnection.mockResolvedValueOnce(refused);
+    drafts.google = 'AIza-wrong';
+    await save('google');
+    testConnection.mockResolvedValueOnce({ ok: false, problem: 'not-running', message: 'No model server answered at that address.' });
+    drafts.local = 'http://localhost:11434/v1';
+    await saveLocal();
+    drafts.local = 'localhost 11434';
+    await saveLocal();
+    expect(ai.choices.main).toBe('anthropic');
+  });
+
+  it('is not taken by a key that is removed while its test runs', async () => {
+    let answer = (_: ConnectionTest) => {};
+    testConnection.mockReturnValueOnce(new Promise((go) => (answer = go)));
+    drafts.google = 'AIza-gone';
+    const saving = save('google');
+    remove('google');
+    answer(ok);
+    await saving;
+    expect(ai.choices.main).toBeUndefined();
+  });
+
+  it('is not taken by a key that is replaced while its test runs, until the new key passes its own', async () => {
+    let first = (_: ConnectionTest) => {};
+    let second = (_: ConnectionTest) => {};
+    testConnection.mockReturnValueOnce(new Promise((go) => (first = go))).mockReturnValueOnce(new Promise((go) => (second = go)));
+    drafts.google = 'AIza-old';
+    const old = save('google');
+    drafts.google = 'AIza-new';
+    const replacing = save('google');
+    first(ok);
+    await old;
+    expect(ai.choices.main).toBeUndefined();
+    second(ok);
+    await replacing;
+    expect(ai.choices.main).toBe('google');
+  });
+
+  it('stays what it was when a Connection is removed, and when a saved one is tested again', async () => {
+    testConnection.mockResolvedValue(ok);
+    drafts.anthropic = 'sk-ant-unit';
+    await save('anthropic');
+    drafts.google = 'AIza-unit';
+    await save('google');
+    ai.choices.main = 'anthropic';
+    // The person's own pick holds while a saved key is tested, which the Test button and a finished download do.
+    await test('google');
+    expect(ai.choices.main).toBe('anthropic');
+    remove('anthropic');
+    expect(ai.choices.main).toBe('anthropic');
   });
 });

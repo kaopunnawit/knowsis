@@ -32,7 +32,7 @@ export async function save(provider: KeyProvider) {
   ai.connections[provider] = { apiKey: key };
   drafts[provider] = '';
   editing.value = null;
-  await test(provider);
+  await testNew(provider);
 }
 
 export function remove(provider: KeyProvider | 'local') {
@@ -52,7 +52,14 @@ export async function saveLocal() {
     return;
   }
   ai.connections.local = { baseURL: address };
-  await test('local');
+  await testNew('local');
+}
+
+/** Tests a Connection just saved. One that passes is the one Automatic runs on from now on (ai.ts), until the person picks another. */
+async function testNew(provider: KeyProvider | 'local') {
+  await test(provider);
+  const result = tests[provider];
+  if (typeof result === 'object' && result.ok) ai.choices.main = provider;
 }
 
 export async function test(provider: TestableProvider) {
