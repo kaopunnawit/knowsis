@@ -111,11 +111,6 @@ def remove(folder: Path, waits: tuple[float, ...] = (0.2, 1, 3, 10)) -> None:
 in_use: dict[Path, threading.Event] = {}
 
 
-# The ChatGPT plan requests being answered for the Studio, from the request's arrival until its answer has been sent.
-# A plan request can run for many minutes and the Studio never retries it, so the Knowsis App updates only between them.
-answering: set[object] = set()
-
-
 def folder_for(stop: threading.Event, prefix: str) -> Path:
     folder = Path(tempfile.mkdtemp(prefix=prefix))
     in_use[folder] = stop
@@ -377,25 +372,8 @@ def create_app(transcriber: Transcriber = default_transcriber, fetcher: Fetcher 
 
     @app.post("/chatgpt/v1/responses", dependencies=[Depends(from_knowsis)])
     async def chatgpt_responses(request: Request):
-        this = object()
-        answering.add(this)
-        try:
-            answer = await chatgpt_api.responses(signin, request)
-        except BaseException:
-            answering.discard(this)
-            raise
-        if isinstance(answer, dict):
-            answering.discard(this)
-            return answer
-
-        async def sent():
-            try:
-                async for chunk in answer:
-                    yield chunk
-            finally:
-                answering.discard(this)
-
-        return StreamingResponse(sent(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+        answer = await chatgpt_api.responses(signin, request)
+        return answer if isinstance(answer, dict) else StreamingResponse(answer, media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
     @app.get("/chatgpt/v1/models", dependencies=[Depends(from_knowsis)])
     async def chatgpt_models(request: Request) -> dict:

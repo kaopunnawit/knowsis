@@ -161,10 +161,10 @@ def download(version: str) -> str:
 
 def busy() -> bool:
     """Whether the App is working for the Studio: a transcription runs (the Companion keeps the folder of each one until
-    it ends), or a ChatGPT plan answer is on its way."""
-    from knowsis_companion.server import answering, in_use
+    it ends)."""
+    from knowsis_companion.server import in_use
 
-    return bool(in_use or answering)
+    return bool(in_use)
 
 
 def installed() -> Path:
