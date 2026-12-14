@@ -115,7 +115,7 @@ test.describe('a first-time person on a Mac with no Knowsis App', () => {
   });
 });
 
-test('a person with only the ChatGPT plan finds it connected, Advanced closed, and the weaker check said on the card in plain small text', async ({ page }) => {
+test('a person with only the ChatGPT plan finds it connected, Advanced closed, and the weaker check said just above Advanced in plain small text', async ({ page }) => {
   await companion(page, { ...IN });
   await page.goto('#/connections');
   await expect(card(page)).toContainText('Signed in as student@example.com');
@@ -124,21 +124,22 @@ test('a person with only the ChatGPT plan finds it connected, Advanced closed, a
   await expect(advanced(page)).not.toHaveAttribute('open');
 
   // One plan is one family, so the writer and the checker are the same. Under Advanced, the Roles keep their tag and their
-  // inset, which holds the sentence (@knowsis/ai's SAME_FAMILY_WARNING, whatever its words are): the card says that sentence too.
+  // inset, which holds the sentence (@knowsis/ai's SAME_FAMILY_WARNING, whatever its words are): above Advanced says that sentence too.
   await openAdvanced(page);
   await expect(page.getByText('Same family as the writer', { exact: true })).toBeVisible();
   const inset = page.getByRole('region', { name: 'Roles' }).getByRole('status');
   const sentence = ((await inset.textContent()) ?? '').trim();
   expect(sentence).not.toBe('');
-  // Open, Advanced says it in the inset, so the card does not say it again.
+  // Open, Advanced says it in the inset, so it is not said again above it, and never on the card.
   await expect(page.getByText(sentence).locator('visible=true')).toHaveCount(1);
   await expect(card(page).getByText(sentence)).toHaveCount(0);
   await advanced(page).locator('summary').click();
   await expect(advanced(page)).not.toHaveAttribute('open');
 
-  // With Advanced closed the card still says it, calmly: ordinary small text, not an inset and not a warning colour.
-  const note = card(page).getByText(sentence);
-  await expect(note).toBeVisible();
+  // With Advanced closed it is said directly above Advanced, calmly: ordinary small text, not an inset and not a warning colour.
+  const note = advanced(page).locator('xpath=preceding-sibling::*[1]');
+  await expect(note).toHaveText(sentence);
+  await expect(card(page).getByText(sentence)).toHaveCount(0);
   await expect(note).toHaveCSS('font-size', '13.5px');
   await expect(note).toHaveCSS('color', await colour(page, 'ink-2'));
   await expect(inset).toBeHidden();

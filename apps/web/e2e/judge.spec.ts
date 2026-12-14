@@ -40,6 +40,9 @@ test('a judge link signs in, runs the AI on Knowsis’s account, and sign-out br
   await expect(page.getByRole('button', { name: 'Balanced' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'Balanced' })).toBeDisabled();
   await expect(page.getByLabel('Writer model')).toBeDisabled();
+  // The person's two keys are still there, so the choice of main provider is shown, locked as the Presets are, and says so.
+  await expect(page.getByLabel('Automatic runs on')).toBeDisabled();
+  await expect(page.locator('.main-pick')).toContainText('The Balanced Preset has its own models.');
   await page.screenshot({ path: `test-results/judge-${test.info().project.name}.png`, fullPage: true });
 
   await send(page);
