@@ -2,7 +2,7 @@ import { automaticRoles } from '@knowsis/ai/automatic';
 import type { Roles } from '@knowsis/ai/catalog';
 import { COMPANION } from '@knowsis/pipelines/companion';
 import { reactive } from 'vue';
-import { ai } from './ai.ts';
+import { ai, takeMain } from './ai.ts';
 
 // Sign in with ChatGPT (#61). The Companion runs OpenAI's sign-in and keeps the tokens on this computer; the Studio
 // asks it who is signed in and sends a Role's requests through it. No address, code or token ever reaches this page.
@@ -90,7 +90,11 @@ export async function signInPlan(): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       // The Companion may miss an answer or two, as while it finishes the sign-in; the third in a row ends the wait.
       try {
-        if (await readPlan()) return;
+        if (await readPlan()) {
+          // Signed in with the plan just now, so it is the one Automatic runs on (ai.ts), as a key that passes its test is.
+          takeMain('chatgpt');
+          return;
+        }
         missed = 0;
       } catch (error) {
         if (++missed === 3) throw error;

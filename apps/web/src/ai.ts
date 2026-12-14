@@ -1,6 +1,6 @@
 import type { Gateway } from '@knowsis/ai';
 import { automaticRoles } from '@knowsis/ai/automatic';
-import { Connections, ModelChoice, PRESETS, PROVIDERS, type ProviderId, type Roles, describeChoice, findModel } from '@knowsis/ai/catalog';
+import { Connections, ModelChoice, PRESETS, PROVIDERS, ProviderId, type Roles, describeChoice, findModel } from '@knowsis/ai/catalog';
 import { Role } from '@knowsis/core';
 import { computed, reactive, ref, toRaw, watch } from 'vue';
 import { z } from 'zod';
@@ -13,6 +13,8 @@ const AUTOMATIC_ID = 'automatic';
 const Choices = z.object({
   /** 'automatic', or the id of a named Preset a person chose. */
   preset: z.string().default(AUTOMATIC_ID),
+  /** The provider Automatic runs on: the last Connection that passed its test (connections.ts, chatgpt.ts), or the person's pick. Absent, or not able to write, it is the first of Automatic's own order. */
+  main: ProviderId.optional(),
   overrides: z.partialRecord(Role, ModelChoice).default({}),
   localModels: z.array(z.string()).default([]),
   /** The models the person's ChatGPT plan listed when it was last read (chatgpt.ts). Never stored. */
@@ -57,15 +59,33 @@ export interface Plan {
 
 export const AUTOMATIC = { id: AUTOMATIC_ID, name: 'Automatic', use: 'Fills each Role from the AI you connected.' } as const;
 
+/** Automatic's answer for the Connections as they are now, which also says the providers it can run on and the one it does. */
+export const automatic = computed(() => {
+  const connected = new Set(Object.keys(ai.connections).filter((p) => ai.connections[p as keyof Connections]) as ProviderId[]);
+  // The Knowsis App transcribes on this computer while it answers, after any connected model that watches a link.
+  if (local.version) connected.add('companion');
+  return automaticRoles(connected, { localModels: ai.choices.localModels, planModels: ai.choices.planModels, main: ai.choices.main });
+});
+
+/**
+ * A Connection that just passed its test becomes the one Automatic runs on, if Automatic can run on it. One it cannot, such
+ * as a model server that lists no model Knowsis knows, is not stored: Automatic would ignore it and every Role would move to another way.
+ */
+export function takeMain(provider: ProviderId) {
+  if (automatic.value.mains.includes(provider)) ai.choices.main = provider;
+}
+
 export const preset = computed<Plan>(() => {
   if (judging.value) return BALANCED;
   const named = PRESETS.find((p) => p.id === ai.choices.preset);
   if (named) return named;
-  const connected = new Set(Object.keys(ai.connections).filter((p) => ai.connections[p as keyof Connections]) as ProviderId[]);
-  // The Knowsis App transcribes on this computer while it answers, after any connected model that watches a link.
-  if (local.version) connected.add('companion');
-  const { roles, fallbacks } = automaticRoles(connected, { localModels: ai.choices.localModels, planModels: ai.choices.planModels });
+  const { roles, fallbacks } = automatic.value;
   return { ...AUTOMATIC, roles, fallbacks };
+});
+/** The name of the way Automatic runs on, while Automatic is the Preset and two or more ways can write, so which one runs is not plain. A screen says it then. */
+export const automaticRunsOn = computed(() => {
+  const { main, mains } = automatic.value;
+  return preset.value.id === AUTOMATIC_ID && mains.length > 1 && main ? PROVIDERS[main] : undefined;
 });
 export const roles = computed<Partial<Roles>>(() => ({ ...preset.value.roles, ...(judging.value ? {} : ai.choices.overrides) }));
 /** Whether the Knowsis App, while it answers, transcribes: a lecture link is then fetched and transcribed on this computer (#61). */

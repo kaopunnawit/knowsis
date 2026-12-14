@@ -162,6 +162,23 @@ describe('automaticRoles: named cases', () => {
     for (const main of ['openai', 'chatgpt', 'local', 'companion'] as const) expect(automaticRoles(keys, { main }), main).toEqual(automaticRoles(keys));
   });
 
+  it('names the providers it can run on, in its own order, and the one it does run on', () => {
+    const keys = new Set<Provider>(['google', 'anthropic', 'companion']);
+    // The Companion only transcribes, so it is never one to run on.
+    expect(automaticRoles(keys)).toMatchObject({ mains: ['anthropic', 'google'], main: 'anthropic' });
+    expect(automaticRoles(keys, { main: 'google' })).toMatchObject({ mains: ['anthropic', 'google'], main: 'google' });
+    // A main provider that cannot write, or is not connected, runs nothing: the first of the order does.
+    expect(automaticRoles(keys, { main: 'local' })).toMatchObject({ mains: ['anthropic', 'google'], main: 'anthropic' });
+    expect(automaticRoles(keys, { main: 'companion' })).toMatchObject({ main: 'anthropic' });
+    expect(automaticRoles(new Set<Provider>())).toMatchObject({ mains: [], main: undefined });
+  });
+
+  it('counts the plan and a model server only when they list a model that writes', () => {
+    const both = new Set<Provider>(['chatgpt', 'local', 'anthropic']);
+    expect(automaticRoles(both, { planModels: ['a-model-of-tomorrow'], localModels: [] }).mains).toEqual(['anthropic']);
+    expect(automaticRoles(both, { planModels: ['gpt-6-luna'], localModels: ['gpt-oss:20b'] }).mains).toEqual(['chatgpt', 'anthropic', 'local']);
+  });
+
   it('OpenRouter named as the main provider, with a Gemini key too: what a model refuses is answered by another family on OpenRouter, before the Gemini key', () => {
     const r = automaticRoles(new Set<Provider>(['openrouter', 'google']), { main: 'openrouter' });
     expect(r.roles.writer).toMatchObject({ provider: 'openrouter' });

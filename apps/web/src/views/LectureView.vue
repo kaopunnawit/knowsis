@@ -557,7 +557,7 @@ const turn = computed(() => (job.value ? halting(job.value.id) : { running: fals
             </select>
             <button class="btn" type="button" :disabled="!checkWith || !!busy" @click="checkHandout">Check against this handout</button>
           </div>
-          <span class="muted small">A second model sees each statement with only the handout pages that cover it. Another handout starts the check over.</span>
+          <span class="muted small">The verifier sees each statement with only the handout pages that cover it. Another handout starts the check over.</span>
           <span v-if="job?.check" class="muted small">Checked {{ job.check.verdicts.length - unchecked.size }} of the {{ job.check.statements.filter((s) => s.pages.length).length }} statements the handout covers.</span>
           <span v-if="unchecked.size" class="muted small">{{ unchecked.size }} {{ unchecked.size === 1 ? 'statement' : 'statements' }} not checked by any model.</span>
         </div>
