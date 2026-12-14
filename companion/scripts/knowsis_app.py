@@ -227,8 +227,12 @@ class Update:
         self.state, self.percent, self.reason = state, percent, reason
         self.report(self.line)
 
+    @property
+    def running(self) -> bool:
+        return self.worker is not None and self.worker.is_alive()
+
     def start(self, version: str) -> None:
-        if self.worker is None or not self.worker.is_alive():
+        if not self.running:
             self.worker = threading.Thread(target=self.run, args=(version,), daemon=True)
             self.worker.start()
 
@@ -443,7 +447,7 @@ def window() -> int:
             return
         if not updates.empty():
             version = updates.get()
-            if update.worker is None and ask_in_window(root, version):
+            if not update.running and ask_in_window(root, version):
                 update.start(version)
             while not updates.empty():  # the checks that ran while the pop-up was open are settled by its answer
                 updates.get()

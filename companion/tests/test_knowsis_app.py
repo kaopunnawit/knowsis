@@ -911,3 +911,18 @@ def test_when_it_cannot_update_in_place_the_mac_window_says_why_and_stays_open(l
     assert [url for url in module.opened if url != STUDIO] == [f"{page.url}/latest/download/KnowsisApp-mac.dmg"]
     assert shown(lines)[-1].endswith(BROWSER)
     assert not root.ended_itself
+
+
+def test_one_update_runs_at_a_time_and_one_that_ended_in_the_browser_does_not_stop_the_next(app):
+    runs, go = [], threading.Event()
+    app.Update.run = lambda self, version: runs.append(version) or go.wait(5)
+    update = app.Update(None)
+    update.start("1.0.0")
+    update.start("2.0.0")  # asked again while the first still runs
+    until(lambda: runs)
+    assert runs == ["1.0.0"]
+    go.set()
+    update.worker.join(5)
+    update.start("3.0.0")
+    update.worker.join(5)
+    assert runs == ["1.0.0", "3.0.0"]
