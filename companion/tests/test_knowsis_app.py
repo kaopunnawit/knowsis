@@ -659,7 +659,7 @@ class Mac:
     def __init__(self, monkeypatch, tmp_path, opened, translocated=False, folder="Applications"):
         self.folder = tmp_path / "AppTranslocation" / "ABCD" / "d" if translocated else tmp_path / folder
         self.bundle = self.folder / "Knowsis App.app"
-        self.old_copy = Path(str(self.bundle) + ".new")
+        self.old_copy = self.folder / ".Knowsis App-update" / "Knowsis App.app"  # where the update keeps the old App
         make_bundle(self.bundle, OLD, version="0.1.3")
         self.signed, self.copy_signed, self.identifier, self.version = True, True, BUNDLE_ID, "99.0.0"
         self.new_app, self.refuses, self.ditto_fails, self.open_fails = "answers", False, False, False
@@ -723,7 +723,9 @@ class Mac:
                 shutil.rmtree(command[-1])
                 self.mounted.remove(Path(command[-1]))
                 Path(command[-1]).mkdir()
-        elif command[0] == "codesign" and not (self.copy_signed if command[-1].endswith(".new") else self.signed):
+        elif command[0] == "codesign" and not command[-1].endswith(".app"):
+            raise failed  # codesign takes only a folder named .app for a bundle
+        elif command[0] == "codesign" and not (self.copy_signed if "/.Knowsis App-update/" in command[-1] else self.signed):
             raise failed
         elif command[0] == "ditto":
             shutil.copytree(command[1], command[2], symlinks=True)
@@ -810,7 +812,7 @@ def test_where_this_mac_does_not_let_the_app_replace_itself_nothing_changes_and_
     assert update.state is module.State.COULD_NOT and not update.finished
     assert update.line == f"{getattr(module, says)} {BROWSER}"
     assert browser == [f"{page.url}/latest/download/KnowsisApp-mac.dmg"]
-    assert tree(tmp_path) == before, "no .new is left behind, and the App is as it was"
+    assert tree(tmp_path) == before, "no staging folder is left behind, and the App is as it was"
     assert mac.mounted == [] and mac.started == []
 
 
@@ -920,7 +922,7 @@ def test_stopping_what_an_update_started_leaves_every_other_process_alone(monkey
 def test_the_old_app_copes_with_the_new_one_having_removed_the_old_copy_already(mac_update):
     mac, page, module, update, browser, lines = mac_update()
     starts = mac.starts
-    mac.starts = lambda version: (shutil.rmtree(mac.old_copy), starts(version))  # the new App cleans up as it serves
+    mac.starts = lambda version: (shutil.rmtree(mac.old_copy.parent), starts(version))  # the new App cleans up as it serves
     update.run("99.0.0")
     assert update.finished and os.listdir(mac.folder) == ["Knowsis App.app"]
 
@@ -950,9 +952,9 @@ def test_a_leftover_from_a_cut_short_update_is_removed_once_the_new_app_serves_a
     mac.mounted.append(crashed / "image")
     window(monkeypatch, starts=False)
     time.sleep(0.2)
-    assert mac.old_copy.exists() and crashed.exists(), "the server is not running, so nothing is removed"
+    assert mac.old_copy.parent.exists() and crashed.exists(), "the server is not running, so nothing is removed"
     window(monkeypatch)
-    until(lambda: not crashed.exists() and not mac.old_copy.exists())
+    until(lambda: not crashed.exists() and not mac.old_copy.parent.exists())
     assert os.listdir(mac.folder) == ["Knowsis App.app"] and not crashed.exists()
     assert ["hdiutil", "detach", "-force", str(crashed / "image")] in mac.commands, "the image is detached first"
     assert (mac.bundle / "Contents" / "MacOS" / "Knowsis App").read_bytes() == OLD
@@ -963,7 +965,7 @@ def test_the_companion_from_source_removes_nothing_at_start(monkeypatch, tmp_pat
     make_bundle(mac.old_copy, b"mine")
     window(monkeypatch)
     time.sleep(0.2)
-    assert mac.old_copy.exists()
+    assert mac.old_copy.parent.exists()
 
 
 def test_it_does_not_ask_while_a_transcription_runs_and_asks_at_the_next_check(app, frozen, monkeypatch, tmp_path):

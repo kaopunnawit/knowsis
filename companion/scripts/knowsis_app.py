@@ -164,14 +164,16 @@ def installed() -> Path:
     return Path(sys.executable).parents[2]
 
 
-def beside(path: Path, suffix: str) -> Path:
-    return path.with_name(path.name + suffix)
+def staging(bundle: Path) -> Path:
+    """A hidden folder beside the App, for the copy that is swapped in and then, until the update is proved, the old App.
+    The copy is inside it, not named .new, because codesign takes only a folder named .app for a bundle."""
+    return bundle.parent / f".{bundle.stem}-update"
 
 
 def remove_leftovers() -> None:
     """After an update that was cut short: removes the App it set aside, or half-copied, beside this one, and its
     temporary folder, whose disk image it detaches first."""
-    shutil.rmtree(beside(installed(), ".new"), ignore_errors=True)
+    shutil.rmtree(staging(installed()), ignore_errors=True)
     for folder in Path(tempfile.gettempdir()).glob("knowsis-update-*"):
         subprocess.run(["hdiutil", "detach", "-force", folder / "image"], capture_output=True)
         shutil.rmtree(folder, ignore_errors=True)
@@ -234,7 +236,7 @@ class Failed(Exception):
 class Update:
     """One update in place on a Mac, as the line of text that says where it is: DOWNLOADING (with a percentage),
     INSTALLING, RESTARTING, or COULD_NOT. Everything up to the swap leaves the installed App as it was. The swap is one
-    exchange, so the App's name always has a whole App at it; the old App is kept at the temporary name until the new
+    exchange, so the App's name always has a whole App at it; the old App is kept in the staging folder until the new
     one answers on the port, and put back if it does not. `finished` is the new App answering: this one may quit."""
 
     def __init__(self, server, report=lambda line: None):
@@ -321,13 +323,14 @@ class Update:
         if not os.access(bundle.parent, os.W_OK):
             raise Fallback(CANNOT_CHANGE if bundle.parent.name == "Applications" else WHERE_MAC)
         self.idle()
-        new = beside(bundle, ".new")
+        stage = staging(bundle)
+        new = stage / bundle.name
         with tempfile.TemporaryDirectory(prefix="knowsis-update-", ignore_cleanup_errors=True) as work:
             image, mount = Path(work, "KnowsisApp-mac.dmg"), Path(work, "image")
             self.fetch(image)
             self.set(State.INSTALLING)
             mount.mkdir()
-            shutil.rmtree(new, ignore_errors=True)
+            shutil.rmtree(stage, ignore_errors=True)
             try:
                 tool("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, image)
             except subprocess.CalledProcessError as error:
@@ -338,11 +341,12 @@ class Update:
                 except ValueError as error:
                     raise Failed(NOT_THE_APP) from error
                 self.genuine(source)
+                stage.mkdir()
                 tool("ditto", source, new)
                 self.genuine(new)  # the copy that is swapped in, not only the image it came from
                 self.idle()  # a download takes minutes, and the Studio may have started work since Yes
             except BaseException:
-                shutil.rmtree(new, ignore_errors=True)
+                shutil.rmtree(stage, ignore_errors=True)
                 raise
             finally:
                 if subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True).returncode:
@@ -351,7 +355,7 @@ class Update:
         try:
             exchange(new, bundle)
         except OSError as error:
-            shutil.rmtree(new, ignore_errors=True)
+            shutil.rmtree(stage, ignore_errors=True)
             raise Fallback(NOT_ALLOWED) from error
         # From here the old App's own files, at its path, are the new build's: PyInstaller reads each module from its
         # archive by that path, so everything below uses only modules this process imported before the exchange.
@@ -368,10 +372,10 @@ class Update:
         except Exception as error:
             print(f"The new App did not start: {error!r}", flush=True)
             stop_started(token)
-            exchange(new, bundle)  # the old App at its name again, the new one at the temporary name
-            shutil.rmtree(new, ignore_errors=True)
+            exchange(new, bundle)  # the old App at its name again, the new one in the staging folder
+            shutil.rmtree(stage, ignore_errors=True)
             raise Failed(NOT_STARTED) from error
-        shutil.rmtree(new, ignore_errors=True)  # the new App may have removed it already
+        shutil.rmtree(stage, ignore_errors=True)  # the new App may have removed it already
         self.finished = True
 
     def stop_server(self) -> None:
