@@ -150,7 +150,7 @@ Two tools: a fact-check for recorded tutoring videos, and a deck builder that pr
 
 ## Pillar 3: Handout ProMax
 
-Upload a lecture PDF and your past papers, and get a GoodNotes-ready handout plus an interactive study page. Every fact cites its slide, a second model checks it, and a person signs off. Your PROMPT.md's rules become code checks, so a weaker model cannot quietly skip them.
+Upload a lecture PDF and your past papers, and get a GoodNotes-ready handout plus an interactive study page. Every fact cites its slide, a model checks it, and a person signs off. Your PROMPT.md's rules become code checks, so a weaker model cannot quietly skip them.
 
 1. **Inventory and numbering:** list every file, and read printed slide numbers from page images (corner crops on a contact sheet), never guessed.
 2. **Topic plan:** runs of consecutive slides, plus a skip list with reasons.
