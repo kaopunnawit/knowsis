@@ -26,7 +26,7 @@ test('a block that will not fit queues nothing and says so; with room it queues'
   await silenceModels(page);
   // Chrome's estimate() does not follow a forced quota, so what the browser says is left is set here.
   await page.addInitScript(() => {
-    const room = { left: 2 ** 20, asked: 0 };
+    const room = { left: 1, asked: 0 };
     Object.assign(window, { room });
     navigator.storage.estimate = async () => ({ quota: 100_000_000 + room.left, usage: 100_000_000 });
     navigator.storage.persist = async () => (room.asked++, false);
@@ -34,10 +34,10 @@ test('a block that will not fit queues nothing and says so; with room it queues'
   const pdf = await deckPdf(browser);
   await page.goto('#/handout');
 
-  // 12 decks of 50 kB need about 1.3 MB; the browser has 1 MB left.
+  // How big a deck's PDF is depends on the machine's fonts, so the browser has a byte left, and the sentence names about how much the block needs.
   await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles(pdfs(pdf, 12));
   await page.getByRole('button', { name: 'Queue 12 handouts' }).click();
-  await expect(page.getByRole('alert')).toHaveText('Knowsis needs about 2 MB to read these files, but this browser has only 1 MB left for it, so nothing was read. Delete Jobs in the Library, or free disk space, then try again.');
+  await expect(page.getByRole('alert')).toHaveText(/^Knowsis needs about \d+ MB to read these files, but this browser has only 0 MB left for it, so nothing was read\. Delete Jobs in the Library, or free disk space, then try again\.$/);
   expect(await storedKeys(page)).toEqual([]);
   expect(await page.evaluate(() => (window as unknown as { room: { asked: number } }).room.asked)).toBe(1);
   await page.goto('#/library');
