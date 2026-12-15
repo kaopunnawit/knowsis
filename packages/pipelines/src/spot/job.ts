@@ -18,7 +18,7 @@ export interface SpotDeps extends Halt {
   photo: (page: number) => Promise<Uint8Array>;
   image: (sourceId: string, page: number) => Promise<Uint8Array>;
   save: (job: SpotJob) => Promise<void>;
-  progress?: (text: string, fraction: number) => void;
+  progress?: (text: string, fraction?: number) => void;
   now?: () => Date;
 }
 

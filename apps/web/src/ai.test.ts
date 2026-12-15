@@ -85,6 +85,27 @@ it('gives the transcriber to the Knowsis App while it answers, where no connecte
   expect(transcriber({}, { app: true, preset: 'local' })).toEqual({ choice: WHISPER, app: true });
 });
 
+it('lets Automatic’s own Roles move to their Connection’s next models, and not a Role picked by hand, a named Preset or judge mode', async () => {
+  const { spares } = await import('./ai.ts');
+  const { judge } = await import('./judge.ts');
+  for (const provider of Object.keys(ai.connections)) delete ai.connections[provider as keyof typeof ai.connections];
+  ai.connections.chatgpt = { baseURL: 'http://127.0.0.1:8780/chatgpt/v1' };
+  Object.assign(ai.choices, { preset: 'automatic', overrides: {}, localModels: [], planModels: ['gpt-6.2-sol', 'gpt-6-luna'], main: undefined });
+  const luna = [{ provider: 'chatgpt', model: 'gpt-6-luna' }];
+  expect(spares.value).toMatchObject({ writer: luna, verifier: luna });
+
+  ai.choices.overrides = { writer: { provider: 'chatgpt', model: 'gpt-6.2-sol' } };
+  expect(spares.value.writer).toBeUndefined();
+  expect(spares.value.verifier).toEqual(luna);
+
+  ai.choices.preset = 'openai';
+  expect(spares.value).toEqual({});
+  ai.choices.preset = 'automatic';
+  judge.state = 'signed-in';
+  expect(spares.value).toEqual({});
+  judge.state = 'signed-out';
+});
+
 it('runs Automatic on the main provider the person chose, falls back to the first connected way when it is gone, and keeps the choice', async () => {
   const { automatic, roles } = await import('./ai.ts');
   const { local } = await import('./companion.ts');

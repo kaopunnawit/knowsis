@@ -1,5 +1,5 @@
 import { Role } from '@knowsis/core';
-import { MODELS, type ModelChoice, type ModelInfo, PRESETS, ProviderId, type Roles, canRead, familyOf } from './catalog.ts';
+import { MODELS, type ModelChoice, type ModelInfo, PRESETS, ProviderId, type Roles, type Spares, canRead, familyOf } from './catalog.ts';
 
 /** ADR 0004: shown when the verifier shares the writer's family. */
 export const SAME_FAMILY_WARNING = 'Checks use the same family as the writer. A verifier from another family gives a stronger check.';
@@ -8,10 +8,11 @@ type Check = { sameFamily: false } | { sameFamily: true; warning: typeof SAME_FA
 
 /**
  * Automatic's answer, plain JSON. A Role nothing connected can fill is named once in `missing`, in Role order, never
- * defaulted. `fallbacks` answer a refused request, as a Preset's do, so `roles` and `fallbacks` go to `createGateway` as they are.
+ * defaulted. `fallbacks` answer a refused request, as a Preset's do, and `spares` a failure another model of the Role's own
+ * provider may get past, so `roles`, `fallbacks` and `spares` go to `createGateway` as they are.
  * `mains` are the connected providers it can run on, in MAIN_ORDER, and `main` is the one it does run on.
  */
-export type Automatic = Check & { main: ProviderId | undefined; mains: readonly ProviderId[]; fallbacks: Partial<Roles> } &
+export type Automatic = Check & { main: ProviderId | undefined; mains: readonly ProviderId[]; fallbacks: Partial<Roles>; spares: Spares } &
   ({ complete: true; roles: Roles } | { complete: false; roles: Partial<Roles>; missing: readonly Role[] });
 
 /** Claude, then GPT, then Gemini, then (3) any other family, such as a model on the computer. */
@@ -89,11 +90,21 @@ export function automaticRoles(
   for (const role of Role.options) if (role !== 'verifier') fallBack(role, [roles[role]], role === 'planner' || role === 'writer' ? [roles.verifier] : []);
   fallBack('verifier', [roles.verifier, roles.planner, writer], [fallbacks.planner, fallbacks.writer]);
 
+  // A Role's model moves only to the other models of its own provider, each named once. The gateway keeps the check's
+  // families apart with the Roles in use, a model picked by hand among them (ADR 0004).
+  const spares: Spares = {};
+  for (const role of Role.options) {
+    const own = roles[role];
+    if (!own || own.provider === 'companion') continue;
+    const next = options(role).filter((c, i, all) => c.provider === own.provider && c.model !== own.model && all.findIndex((d) => d.provider === c.provider && d.model === c.model) === i);
+    if (next.length) spares[role] = next;
+  }
+
   const missing = Role.options.filter((role) => !roles[role]);
   const check: Check =
     writer && roles.verifier && familyOf(writer) === familyOf(roles.verifier)
       ? { sameFamily: true, warning: SAME_FAMILY_WARNING }
       : { sameFamily: false };
-  const answer = { ...check, main, mains, fallbacks };
+  const answer = { ...check, main, mains, fallbacks, spares };
   return missing.length ? { ...answer, complete: false, roles, missing } : { ...answer, complete: true, roles: roles as Roles };
 }
