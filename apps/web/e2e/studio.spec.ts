@@ -170,6 +170,12 @@ test('reviews the deck’s flags: the cited slide, an approved fix written into 
   const printAc = page.getByRole('button', { name: 'Print AC-based learning PDF' });
   await expect(printAc).toBeDisabled();
   await expect(printAc).toHaveAttribute('title', /Printing stays locked until the high-severity flag is approved/);
+  // So do the two web page files, for the same reason.
+  const webPages = [page.getByRole('button', { name: 'Download student web page' }), page.getByRole('button', { name: 'Download tutor web page' })];
+  for (const web of webPages) {
+    await expect(web).toBeDisabled();
+    await expect(web).toHaveAttribute('title', /Printing stays locked until the high-severity flag is approved/);
+  }
   await page.getByRole('link', { name: 'Review 1 flag' }).click();
 
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Heme I');
@@ -202,6 +208,7 @@ test('reviews the deck’s flags: the cited slide, an approved fix written into 
 
   // With the decision made the PDF prints: its page is laid out in the hidden frame, with the slide loaded and the file named after the deck.
   await expect(printAc).toBeEnabled();
+  for (const web of webPages) await expect(web).toBeEnabled();
   await printAc.click();
   const frame = page.frameLocator('iframe[aria-hidden="true"]');
   await expect(frame.locator('html')).toHaveAttribute('data-fitted', '1', { timeout: 30_000 });

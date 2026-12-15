@@ -13,7 +13,7 @@ import SampleDecks from '../components/SampleDecks.vue';
 import { preset, roles } from '../ai.ts';
 import { PROMAX } from '../brand.ts';
 import { errorText } from '../errors.ts';
-import { fitPreview, printDocument } from '../files.ts';
+import { SLIDES_NOTICE, downloadStudyPage, fitPreview, printDocument } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { FACTCHECK_TEXT, STAGE_TEXT, current, inHand, live, lockedNotice, makeHandout, pageUrls, queueHandouts, runBatch, runJob, turns, unread } from '../handouts.ts';
 import { runShare } from '../status.ts';
@@ -248,6 +248,22 @@ async function printHandout() {
     printing.value = false;
   }
 }
+
+/** Whether the web page file is being made, from the click until the browser has it; a second click then saves nothing more. */
+const saving = ref(false);
+async function downloadPage() {
+  if (!job.value || printLock.value || saving.value) return;
+  saving.value = true;
+  error.value = undefined;
+  try {
+    await downloadStudyPage(job.value);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    saving.value = false;
+  }
+}
+
 const built = computed(() => job.value?.done.includes('build') ?? false);
 const printLock = computed(() => {
   if (!job.value?.done.includes('factcheck')) return 'Printing waits for the fact-check.';
@@ -277,6 +293,7 @@ const numberingLine = computed(() => {
           <template v-if="job">{{ job.source.pageCount }} pages, {{ preset.name }} preset. </template>
           Every bullet cites its slide; nothing is published until a person has reviewed the flags.
         </p>
+        <p v-if="built" class="lede">{{ SLIDES_NOTICE }}</p>
         <p v-if="numbers" class="lede">{{ numbers }}</p>
       </div>
       <div class="actions">
@@ -284,6 +301,7 @@ const numberingLine = computed(() => {
         <RouterLink v-if="report && report.flags" class="btn" :to="{ path: '/review', query: { job: job!.id } }">Review {{ report.open }} {{ report.open === 1 ? 'flag' : 'flags' }}</RouterLink>
         <button v-if="built && !preview" class="btn" type="button" @click="showPreview">Preview pages</button>
         <button v-if="built" class="btn" type="button" :disabled="Boolean(printLock) || printing" :title="printLock" @click="printHandout">Print to PDF</button>
+        <button v-if="built" class="btn" type="button" :disabled="Boolean(printLock) || saving" :title="printLock" @click="downloadPage">Download web page</button>
         <button v-if="job && !starting" class="btn" type="button" :disabled="running" @click="starting = true">New handout</button>
         <RouterLink v-if="job && !starting" class="btn btn-quiet" :to="{ path: '/library', query: { delete: job.id } }">Delete</RouterLink>
       </div>
