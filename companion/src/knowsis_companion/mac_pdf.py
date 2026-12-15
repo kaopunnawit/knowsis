@@ -6,6 +6,7 @@ App's window does)."""
 
 from __future__ import annotations
 
+import json
 import re
 import tempfile
 import threading
@@ -14,6 +15,24 @@ from pathlib import Path
 PT = {"mm": 72 / 25.4, "cm": 72 / 2.54, "in": 72.0, "px": 0.75, "pt": 1.0}
 A4 = (210 * PT["mm"], 297 * PT["mm"])
 WAIT = 120  # seconds a page has to load and print
+# A picture that did not load: Chrome prints its alt text, or nothing, where WebKit draws a "?" icon. The picture stays
+# in the page, hidden, so that a rule such as the handout's `.slide:not(:has(img))` still sees it. Only decoding tells
+# a broken picture from one still being read: both can say they are complete and have no width yet.
+BROKEN = """await Promise.all([...document.images].map(p => p.decode().catch(() => { p.after(p.alt); p.style.display = 'none'; })));
+  return true"""
+# Where each page box of a page cut into pages (the deck's .pg, the handout's and the spot test's .page) is, in CSS
+# pixels, and the links in it, from the box's corner.
+BOXES = """JSON.stringify([...document.querySelectorAll('.pg, .page')].map(e => { const r = e.getBoundingClientRect();
+  return [r.left + scrollX, r.top + scrollY, r.width, r.height, [...e.querySelectorAll('a[href^="http"]')].map(a => {
+    const l = a.getBoundingClientRect(); return [l.left - r.left, l.top - r.top, l.width, l.height, a.href]; })]; }))"""
+# The running footer that Chrome draws in an @page rule's bottom margin boxes (the deck's course line and "n / N") and
+# WebKit leaves out: a strip per page below the page's own, laid out by the page, each strip's two sides styled as the
+# rule's @bottom-left and @bottom-right boxes say.
+FEET = """(([sides, styles, width, height]) => { const top = document.documentElement.scrollHeight;
+  return JSON.stringify(sides.map((texts, i) => { const strip = document.createElement('div');
+    strip.style.cssText = `position:absolute;left:0;top:${top + i * height}px;width:${width}px;height:${height}px;display:flex;align-items:center`;
+    texts.forEach((text, k) => { const side = strip.appendChild(document.createElement('span')); side.style.cssText = styles[k]; side.textContent = text; });
+    strip.lastChild.style.marginLeft = 'auto'; document.documentElement.append(strip); return [0, top + i * height, width, height]; })); })"""
 # Loaded once its document, fonts and pictures are: the Studio sends a page that has laid itself out already. A new web
 # view holds an empty page (about:blank) until the page given to it replaces that one.
 LOADED = (
@@ -82,8 +101,41 @@ def ended_delegate():
     return delegate
 
 
+def margins(html: str) -> tuple[float, float, float, float]:
+    """The page's @page margins in points, top, right, bottom and left, from the rule's `margin` shorthand."""
+    rule = re.search(r"@page\s*\{([^{}]*)", html)
+    margin = re.search(r"(?:^|;)\s*margin\s*:\s*([^;]+)", rule[1]) if rule else None
+    lengths = [re.fullmatch(r"([\d.]+)(mm|cm|in|px|pt)?", w) for w in (margin[1].split() if margin else [])] or [None]
+    sides = [float(m[1]) * PT[m[2] or "px"] if m else 0.0 for m in lengths]
+    top, right = sides[0], sides[1 % len(sides)]
+    return top, right, sides[2] if len(sides) > 2 else top, sides[3] if len(sides) > 3 else right
+
+
+def footer(html: str, pages: int) -> tuple[list[list[str]], list[str]] | None:
+    """What each page's @bottom-left and @bottom-right boxes say (their `content` of strings, counter(page) and
+    counter(pages)), and each box's other declarations; None when the page's @page rule has neither box."""
+    text = r'"(?:[^"\\]|\\.)*"'  # a CSS string, which may hold ; or }
+    boxes = [re.search(rf"@bottom-{side}\s*\{{((?:{text}|[^}}\"])*)\}}", html) for side in ("left", "right")]
+    if not any(boxes):
+        return None
+    contents = [re.search(rf"content\s*:\s*((?:{text}|[^;\"])*);?", box[1]) if box else None for box in boxes]
+    styles = [box[1].replace(content[0], "") if content else box[1] if box else "" for box, content in zip(boxes, contents)]
+    words = [re.findall(r'"((?:[^"\\]|\\.)*)"|counter\((pages?)\)', content[1]) if content else [] for content in contents]
+
+    def said(word: tuple[str, str], page: int) -> str:
+        string, counter = word
+        if counter:
+            return str(page if counter == "page" else pages)
+        return re.sub(r"\\([0-9a-fA-F]{1,6}) ?|\\(.)", lambda m: chr(int(m[1], 16)) if m[1] else m[2], string)
+
+    return [["".join(said(word, page) for word in side) for side in words] for page in range(1, pages + 1)], styles
+
+
 def make_pdf(html: str, base: str) -> bytes:
-    """The PDF of a laid-out page; `base` is the App's own address, for any file the page names by a relative path."""
+    """The PDF of a laid-out page; `base` is the App's own address, for any file the page names by a relative path.
+    A page cut into page boxes (`.pg`, `.page`) is laid out as on screen, and each box becomes a page at the @page
+    margins: WebKit's print layout draws `columns:` as one column, and a box's overflow would hide the rest. A page
+    with no boxes (the case's slides, lecture notes) goes through WebKit's print operation, which paginates it."""
     import time
 
     import AppKit
@@ -91,41 +143,78 @@ def make_pdf(html: str, base: str) -> bytes:
     import WebKit
 
     width, height = page_size(html)
+    top, right, bottom, left = margins(html)
     view: dict = {}
 
     def load():
         config = WebKit.WKWebViewConfiguration.alloc().init()
         config.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
         config.defaultWebpagePreferences().setAllowsContentJavaScript_(False)
-        frame = Foundation.NSMakeRect(0, 0, width / PT["px"], height / PT["px"])
+        # As wide as the paper inside its margins, in print media: as Chrome lays out a page to print it. One pixel
+        # tall, as the Studio's frame that fitted the page: WebKit decodes a large picture on the side for what shows
+        # in the view, and a page box taken meanwhile went without it.
+        frame = Foundation.NSMakeRect(0, 0, (width - left - right) / PT["px"], 1)
         holder = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             Foundation.NSOffsetRect(frame, -20000, -20000), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False
         )
         holder.setReleasedWhenClosed_(False)  # Python holds it: AppKit's own release at close would be one too many
         web = WebKit.WKWebView.alloc().initWithFrame_configuration_(frame, config)
+        web.setMediaType_("print")
         holder.setContentView_(web)
         holder.orderBack_(None)  # a web view in no window on screen lays nothing out
         web.loadHTMLString_baseURL_(html, Foundation.NSURL.URLWithString_(base))
         view.update(holder=holder, web=web)
 
-    def loaded() -> bool:
-        answer = threading.Event()
-        box = {}
+    def answer(call, wait: float = 5):
+        """What a call of the web view answers through its completion handler, or None after `wait` seconds."""
+        got, box = threading.Event(), {}
+        on_main(lambda: call(view["web"], lambda value, error: box.update(value=value) or got.set()))
+        got.wait(wait)
+        return box.get("value")
 
-        def ask():
-            view["web"].evaluateJavaScript_completionHandler_(LOADED, lambda value, error: box.update(value=value) or answer.set())
+    def ask(script: str):
+        return answer(lambda web, done: web.evaluateJavaScript_completionHandler_(script, done))
 
-        on_main(ask)
-        answer.wait(5)
-        return bool(box.get("value"))
+    def wait_for(body: str):
+        """What the body of an async function answers, run in the page (WebKit's callAsyncJavaScript)."""
+        world = WebKit.WKContentWorld.pageWorld()
+        return answer(lambda web, done: web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(body, {}, None, world, done), 30)
+
+    def shot(x: float, y: float, w: float, h: float):
+        def call(web, done):
+            config = WebKit.WKPDFConfiguration.alloc().init()
+            config.setRect_(Foundation.NSMakeRect(x, y, w, h))
+            web.createPDFWithConfiguration_completionHandler_(config, done)
+
+        return answer(call, 30)
+
+    def until_loaded():
+        while not ask(LOADED):
+            if time.monotonic() > end:
+                raise PdfError("The page did not finish loading, so no PDF was made. Try again.")
+            time.sleep(0.1)
 
     on_main(load)
     try:
         end = time.monotonic() + WAIT
-        while not loaded():
-            if time.monotonic() > end:
-                raise PdfError("The page did not finish loading, so no PDF was made. Try again.")
-            time.sleep(0.1)
+        until_loaded()
+        wait_for(BROKEN)
+        boxes = json.loads(ask(BOXES) or "[]")
+        if boxes:
+            feet = footer(html, len(boxes))
+            strips = json.loads(ask(f"{FEET}({json.dumps([*feet, (width - left - right) / PT['px'], bottom / PT['px']])})")) if feet else []
+            until_loaded()  # the strips' own fonts
+            sheets = []
+            for n, (x, y, w, h, links) in enumerate(boxes):
+                pieces = [(shot(x, y, w, h), left, top), *([(shot(*strips[n]), left, height - bottom)] if strips else [])]
+                if not all(pdf for pdf, _, _ in pieces):
+                    raise PdfError("The PDF was not written. Try again.")
+                px = PT["px"]
+                sheets.append((pieces, [(left + lx * px, top + ly * px, lw * px, lh * px, url) for lx, ly, lw, lh, url in links]))
+            return composed(sheets, width, height)
+        # WebKit prints a page that has no box wider than the paper at 1.25 times the paper's width in CSS pixels, then
+        # shrinks it to the paper: 1px prints as 0.8pt, where Chrome prints 0.75pt. A zoom of the page makes up for it.
+        ask(f"document.documentElement.style.zoom = {0.75 / 0.8}; true")
         with tempfile.TemporaryDirectory(prefix="knowsis-pdf-") as folder:
             out = Path(folder, "page.pdf")
             ended = ended_delegate()
@@ -156,3 +245,27 @@ def make_pdf(html: str, base: str) -> bytes:
             return out.read_bytes()
     finally:
         on_main(lambda: view["holder"].close() if "holder" in view else None)
+
+
+def composed(sheets, width: float, height: float) -> bytes:
+    """One PDF of paper-size pages. Each sheet is its pieces, a PDF of part of the page in CSS pixels and where its
+    top-left corner goes, and its links, each a box and the address it opens; in points from the paper's top-left."""
+    import Foundation
+    import Quartz
+
+    data = Foundation.NSMutableData.data()
+    context = Quartz.CGPDFContextCreate(Quartz.CGDataConsumerCreateWithCFData(data), Quartz.CGRectMake(0, 0, width, height), None)
+    for pieces, links in sheets:
+        Quartz.CGPDFContextBeginPage(context, None)
+        for pdf, x, y in pieces:
+            page = Quartz.CGPDFDocumentGetPage(Quartz.CGPDFDocumentCreateWithProvider(Quartz.CGDataProviderCreateWithCFData(pdf)), 1)
+            Quartz.CGContextSaveGState(context)
+            Quartz.CGContextTranslateCTM(context, x, height - y - Quartz.CGPDFPageGetBoxRect(page, Quartz.kCGPDFMediaBox).size.height * PT["px"])
+            Quartz.CGContextScaleCTM(context, PT["px"], PT["px"])
+            Quartz.CGContextDrawPDFPage(context, page)
+            Quartz.CGContextRestoreGState(context)
+        for x, y, w, h, url in links:
+            Quartz.CGPDFContextSetURLForRect(context, Foundation.NSURL.URLWithString_(url), Quartz.CGRectMake(x, height - y - h, w, h))
+        Quartz.CGPDFContextEndPage(context)
+    Quartz.CGPDFContextClose(context)
+    return bytes(data)
