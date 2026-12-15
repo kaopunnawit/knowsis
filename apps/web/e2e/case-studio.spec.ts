@@ -494,4 +494,16 @@ test('downloads the student and the tutor case as one web page file each, which 
   await expect(tutor.locator('#stage .explain.on')).toContainText('Answer A · Arterial occlusion');
   await expect(tutor.locator('#say')).toContainText('Ask the class for the main mechanism.');
   await tutor.close();
+
+  // A double click on either button saves one file, as it does on the deck, the spot test and the handout.
+  for (const name of ['Download student web page', 'Download tutor web page']) {
+    const saved: string[] = [];
+    const count = (download: { suggestedFilename(): string }) => saved.push(download.suggestedFilename());
+    page.on('download', count);
+    await page.getByRole('button', { name }).dblclick();
+    await page.waitForTimeout(1500);
+    page.off('download', count);
+    expect(saved, name).toHaveLength(1);
+    await expect(page.getByRole('button', { name })).toBeEnabled();
+  }
 });

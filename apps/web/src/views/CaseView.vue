@@ -163,13 +163,19 @@ async function run() {
 
 const preview = (view: 'student' | 'tutor') => job.value && window.open(caseUrl(job.value, view), '_blank');
 
-function downloadPage(view: 'student' | 'tutor') {
-  if (!job.value || printLock.value) return;
+/** One web page file at a time. The page is made at once, so the guard holds for a moment after the save: a double click saves one file. */
+const saving = ref(false);
+async function downloadPage(view: 'student' | 'tutor') {
+  if (!job.value || printLock.value || saving.value) return;
+  saving.value = true;
   error.value = undefined;
   try {
     download(`${caseRepoName(job.value)}${view === 'tutor' ? '-tutor' : ''}.html`, casePage(job.value, view), 'text/html');
+    await new Promise((done) => setTimeout(done, 1000));
   } catch (e) {
     error.value = errorText(e, 'Saving the web page');
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -277,8 +283,8 @@ function downloadZip() {
       <button v-if="job?.done.includes('slides')" class="btn" type="button" @click="preview('student')">Preview student deck</button>
       <button v-if="job?.done.includes('slides')" class="btn" type="button" @click="preview('tutor')">Preview tutor view</button>
       <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running || printing" :title="printLock" @click="openPdfDialog">Hand-in PDF</button>
-      <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running" :title="printLock" @click="downloadPage('student')">Download student web page</button>
-      <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running" :title="printLock" @click="downloadPage('tutor')">Download tutor web page</button>
+      <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running || saving" :title="printLock" @click="downloadPage('student')">Download student web page</button>
+      <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running || saving" :title="printLock" @click="downloadPage('tutor')">Download tutor web page</button>
       <button v-if="job?.done.includes('slides')" class="btn btn-primary" type="button" :disabled="Boolean(publishLock) || running || Boolean(publishBusy)" :title="publishLock" @click="openPublish">{{ publishBusy ?? 'Publish' }}</button>
       <RouterLink v-if="job?.done.includes('factcheck') && job.flags.length" class="btn" :to="{ path: '/case/review', query: { job: job.id } }">
         {{ openFlags ? `Review ${openFlags} flag${openFlags === 1 ? '' : 's'}` : 'See the Review' }}
