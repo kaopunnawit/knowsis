@@ -217,3 +217,26 @@ test('downloads the deck ZIP without a GitHub token once both saved PDFs are cho
   expect(Buffer.from(entries[TUTOR_PDF]!).equals(TUTOR_BYTES)).toBe(true);
   expect(strFromU8(entries['README.md']!)).toContain("The deck shows the lecturers' slides. Publish it only with permission.");
 });
+
+test("the Studio's preview of a deck keeps the blanks a card with a slide had open when the preview is opened again", async ({ page, browser }) => {
+  await connect(page);
+  await buildDeck(page, browser, false);
+  const open = async () => {
+    const popup = page.waitForEvent('popup');
+    await page.getByRole('button', { name: 'Preview student deck' }).click();
+    return popup;
+  };
+  const first = await open();
+  await first.evaluate(() => (location.hash = '#H-C1'));
+  await expect(first.locator('#stage figure.scan img')).toHaveCount(1);
+  expect(await first.locator('#stage figure.scan img').getAttribute('src')).toMatch(/^blob:/);
+  await first.keyboard.press(' ');
+  await first.keyboard.press(' ');
+  await expect(first.locator('#stage .cz.on')).toHaveCount(2);
+  await first.close();
+
+  const again = await open();
+  await again.evaluate(() => (location.hash = '#H-C1'));
+  await expect(again.locator('#stage .cz')).toHaveCount(3);
+  await expect(again.locator('#stage .cz.on')).toHaveCount(2);
+});

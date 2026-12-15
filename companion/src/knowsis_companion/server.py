@@ -461,13 +461,18 @@ def create_app(
     return app
 
 
+CONSOLE_HANDLER = None
+
+
 def end_with_the_console() -> None:
-    """On Windows: closing the console window, signing out or shutting down end the transcriptions first."""
-    if sys.platform == "win32":
+    """On Windows: closing the console window, signing out or shutting down end the transcriptions first. Once: the
+    App's window and the browser fallback after it both ask, and a second callback would free the first while Windows
+    still holds it."""
+    global CONSOLE_HANDLER  # kept for as long as the process lives, since Windows may call it until the end
+    if sys.platform == "win32" and CONSOLE_HANDLER is None:
         import ctypes
         from ctypes import wintypes
 
-        global CONSOLE_HANDLER  # kept for as long as the process lives, since Windows may call it until the end
         CONSOLE_HANDLER = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(console_closed)
         ctypes.windll.kernel32.SetConsoleCtrlHandler(CONSOLE_HANDLER, True)
 

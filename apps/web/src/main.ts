@@ -9,7 +9,8 @@ import './styles/knowsis.css';
 // In the Knowsis App's window, a link to another site opens in the person's browser: the window shows only the Studio,
 // and has no Back button to return to it. The App opens a link that asks for a new window there (pywebview). A link to
 // anything but a website (a file on this computer, say) opens nowhere. A file dropped anywhere but on a file input
-// would replace the Studio with that file, so the window takes no drop there.
+// would replace the Studio with that file, so the window takes no file drop there, and a link or text dropped anywhere
+// but into a text field would navigate the same way. Text dropped into a text field is the person's own: it stays.
 if (IN_APP) {
   document.addEventListener(
     'click',
@@ -23,7 +24,10 @@ if (IN_APP) {
   );
   for (const type of ['dragover', 'drop']) {
     document.addEventListener(type, (event) => {
-      if (!(event.target instanceof HTMLInputElement && event.target.type === 'file')) event.preventDefault();
+      const target = event.target;
+      const fileInput = target instanceof HTMLInputElement && target.type === 'file';
+      const textField = target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && !fileInput) || (target instanceof HTMLElement && target.isContentEditable);
+      if ((event as DragEvent).dataTransfer?.types.includes('Files') ? !fileInput : !textField) event.preventDefault();
     });
   }
 }

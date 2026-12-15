@@ -80,11 +80,15 @@ NOT_PUT_BACK = (
 KEPT = " The old App is kept in the hidden folder {}, in the folder that holds Knowsis App. In Finder, Command-Shift-Period shows hidden folders."
 RUNNING = f"The Knowsis App is running on this computer. Use it in Knowsis Studio: {STUDIO}"
 STOP = "Close this window to stop it."
+# A Mac that gave up its window has no event loop: the Dock's Quit and an update's Yes cannot reach the App. SIGINT and
+# SIGTERM still end it, with its transcriptions (uvicorn shuts down), and Force Quit ends it at once.
+STOP_MAC_BROWSER = "Press Control-C in this Terminal to stop it. The Dock's Quit does not work in this mode: Force Quit (Option-Command-Esc) does."
 TITLE = "Knowsis"
 # Where the App's own window could not start: Windows without WebView2 or with a broken one, or a Mac with no screen.
 IN_BROWSER = "The Knowsis App is running on this computer. It could not open its own window, so Knowsis Studio opens in your browser: {}"
 WEBVIEW2 = "To have its window, install Microsoft Edge WebView2 Runtime from Microsoft, then open the Knowsis App again."
 LOAD_WAIT = 30  # seconds the window has to show the Studio before the App opens it in the browser instead
+FORWARD_WAIT = 3  # seconds a second start on Windows looks for the first App's window, which may not be up yet
 ANOTHER_APP = (
     "Another Knowsis App, or the Companion, is already running on this computer, so this one could not start. "
     "Quit the other one, then open Knowsis App again."
@@ -525,7 +529,7 @@ def console(why: str = "") -> int:
             ctypes.windll.user32.ShowWindow(ctypes.windll.kernel32.GetConsoleWindow(), 5)  # SW_SHOW
     else:
         print(RUNNING)
-    print(STOP)
+    print(STOP_MAC_BROWSER if folder and sys.platform == "darwin" else STOP)
     if sys.platform == "darwin" and not folder:  # a Mac where the App cannot draw its window, as over ssh
         print(MAC)
     print(flush=True)
@@ -551,12 +555,34 @@ def no_window() -> str | None:
     return None if sys.platform == "darwin" and on_screen() else ""
 
 
+def knowsis_window() -> int:
+    """The App's own window on Windows: titled Knowsis and made by pywebview's .NET form (pywebview names no class of
+    its own, so it has Windows Forms' "WindowsForms10..."). Another program's window can bear the title, as an Explorer
+    folder named Knowsis does. 0 when there is none."""
+    user32, found = ctypes.windll.user32, 0
+    while found := user32.FindWindowExW(None, found, None, TITLE):
+        kind = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(found, kind, len(kind))
+        if kind.value.startswith("WindowsForms10."):
+            return found
+    return 0
+
+
 def forward() -> None:
-    """Brings the App's window to the front, for a person who opened the App again while it ran: on Windows, where a
-    second double-click starts a second App, often while the first is still unpacking. A Mac shows the one that runs."""
-    if sys.platform == "win32" and (shown := ctypes.windll.user32.FindWindowW(None, TITLE)):
-        ctypes.windll.user32.ShowWindow(shown, 9)  # SW_RESTORE
-        ctypes.windll.user32.SetForegroundWindow(shown)
+    """For a person who opened the App again while it ran, on Windows, where a second double-click starts a second App,
+    often while the first is still unpacking: brings the first App's window to the front, as it is (a maximized window
+    stays so), or, when that App has no window (it is in its browser fallback), opens the Studio it serves in the
+    browser. A Mac shows the one that runs."""
+    if sys.platform != "win32":
+        return
+    user32, end = ctypes.windll.user32, time.monotonic() + FORWARD_WAIT
+    while not (shown := knowsis_window()) and time.monotonic() < end:
+        time.sleep(0.1)
+    if shown:
+        user32.ShowWindow(shown, 9 if user32.IsIconic(shown) else 5)  # SW_RESTORE only for a minimized one; SW_SHOW
+        user32.SetForegroundWindow(shown)
+    else:
+        webbrowser.open(f"http://127.0.0.1:{port()}/")
 
 
 def mac_delegate() -> None:
@@ -629,10 +655,13 @@ def studio_window(studio: Path) -> int:
     update = Update(companion, report=report)
     leaving = threading.Event()  # the person closed the window while an update ran: the App quits when it ends
     blank = []  # why the window showed no page, when it did not: the browser shows the Studio instead
+    gone = threading.Event()  # the window is closing
+    gave_up = []  # the Studio had not loaded when LOAD_WAIT ended, and the App closed the window
 
     def closing():
         """The close button and Quit, on the window's thread. Quit ends the process as soon as this returns, before
         Python's own exit, so what that exit would do is done here."""
+        gone.set()
         update.closed = True  # an update that has not swapped yet stops there: nothing is changed, and the App quits
         if update.committed:  # one that has swapped the App in is not left without its undo
             leaving.set()
@@ -654,13 +683,17 @@ def studio_window(studio: Path) -> int:
                 window.destroy()
 
     def started() -> None:
-        if not window.events.loaded.wait(LOAD_WAIT):
-            blank.append("")
-            window.destroy()
-            return
+        end = time.monotonic() + LOAD_WAIT
+        while not window.events.loaded.is_set():
+            if gone.wait(0.1):  # closed while still blank: the App ends, as for any close, and does not wait out LOAD_WAIT
+                return
+            if time.monotonic() > end:
+                gave_up.append(True)
+                window.destroy()
+                return
         if serving.is_alive():  # only now: an update's old App, which an earlier App still waits for, goes once this one serves
             remove_leftovers()
-        check_for_updates(ask if sys.platform == "darwin" else ask_in_console)
+            check_for_updates(ask if sys.platform == "darwin" else ask_in_console)  # none for an App that is not serving
 
     home = Path(os.environ.get("KNOWSIS_HOME") or Path.home() / ".knowsis")
     try:
@@ -668,6 +701,8 @@ def studio_window(studio: Path) -> int:
         webview.start(started, private_mode=False, storage_path=str(home / "window") if sys.platform == "win32" else None)
     except Exception as error:  # pywebview loaded, but its web view did not start
         blank.append(f"Why: {error!r}")
+    if gave_up and not window.events.loaded.is_set():  # a window that loads after all stays: the browser is not opened beside it
+        blank.append("")
     companion.should_exit = True
     serving.join(timeout=10)
     end_transcriptions()

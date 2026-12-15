@@ -90,8 +90,13 @@ def open_app(
     """Opens the built App with a Studio in it on `platform`, after `setup` has set stand-ins on it. Once the window
     `shows` the Studio, `person` acts on it; then the person quits, unless the App closed the window first. A quit the
     App refuses waits until the App destroys the window. `fails`: what webview.start raises. `holder`: the version of
-    the App that holds the port when the server does not start. No releases page answers unless the test serves one."""
+    the App that holds the port when the server does not start. No releases page answers unless the test serves one.
+    The browser fallback and the browser are stand-ins too (`opened.consoles`, `opened.browser`): a regression into the
+    fallback must fail a test, not serve on a port, wait for ever and open the developer's browser."""
     app = load()
+    consoles, browser = [], []
+    monkeypatch.setattr(app, "console", lambda why="": consoles.append(why) or 0)
+    monkeypatch.setattr(app.webbrowser, "open", lambda url, *a, **k: browser.append(url) or True)
     if platform == "darwin":
         app.remove_leftovers = lambda: None  # never the real folders of this computer
         app.mac_delegate = lambda: None  # a subclass of pywebview's Cocoa delegate, which needs AppKit
@@ -119,7 +124,8 @@ def open_app(
         fake.options = options
         if fails:
             raise fails
-        threading.Thread(target=func, daemon=True).start()
+        fake.thread = threading.Thread(target=func, daemon=True)
+        fake.thread.start()
         window = fake.windows[0]
         if shows:
             window.events.loaded.set()
@@ -138,12 +144,15 @@ def open_app(
     except Quit:
         pass
     window = fake.windows[0] if fake.windows else None
-    return SimpleNamespace(app=app, webview=fake, window=window, companion=companions[0], studio=studio, ended=ended)
+    return SimpleNamespace(
+        app=app, webview=fake, window=window, companion=companions[0], studio=studio, ended=ended, consoles=consoles, browser=browser
+    )
 
 
 def test_the_app_shows_the_studio_it_serves_in_its_own_window_and_closing_it_stops_the_app(frozen, monkeypatch, tmp_path):
     opened = open_app(monkeypatch, tmp_path)
     assert opened.companion.studio == opened.studio
+    assert opened.consoles == [] and opened.browser == []  # the window it is, and no browser beside it
     assert opened.window.url == f"http://127.0.0.1:{PORT}/" and opened.window.title == "Knowsis"
     assert opened.window.options == {"width": 1280, "height": 860, "text_select": True}  # its words can be selected and copied
     # Storage that lasts from one run to the next, and a download asks where to save instead of leaving the Studio.
@@ -267,7 +276,8 @@ def test_without_a_web_view_the_app_opens_the_studio_it_serves_in_the_browser_an
     assert served == [["serve", "--port", "8780", "--studio", str(studio)]]
     timers[0]()
     assert opened == ["http://127.0.0.1:8780/"]
-    assert capsys.readouterr().out.splitlines() == [app.IN_BROWSER.format("http://127.0.0.1:8780/"), app.STOP, ""]
+    # A Mac's fallback has no window to close and no event loop for the Dock's Quit: the line says what stops it.
+    assert capsys.readouterr().out.splitlines() == [app.IN_BROWSER.format("http://127.0.0.1:8780/"), app.STOP_MAC_BROWSER, ""]
     # KNOWSIS_PORT: a check beside the App a person uses, in the browser too.
     monkeypatch.setenv("KNOWSIS_PORT", "8891")
     assert app.run([]) == 0
@@ -327,33 +337,130 @@ def test_on_a_screen_smaller_than_the_window_the_window_fits_it(frozen, monkeypa
     assert (opened.window.options["width"], opened.window.options["height"]) == (1152, 648)
 
 
+class Desktop:
+    """What the App asks of user32 on Windows: top-level windows as (handle, title, class), and what it did to them."""
+
+    def __init__(self, *windows, minimized=()):
+        self.windows, self.minimized, self.done = list(windows), minimized, []
+        self.user32 = SimpleNamespace(
+            FindWindowExW=self.find, GetClassNameW=self.kind, IsIconic=lambda handle: handle in self.minimized,
+            ShowWindow=lambda *a: self.done.append(("show", *a)), SetForegroundWindow=lambda *a: self.done.append(("front", *a)),
+        )
+
+    def find(self, parent, after, kind, title):
+        later = [w for w in self.windows if title == w[1]]
+        if after:
+            later = later[[w[0] for w in later].index(after) + 1 :]
+        return later[0][0] if later else 0
+
+    def kind(self, handle, buffer, size):
+        buffer.value = next(w[2] for w in self.windows if w[0] == handle)
+
+
+FORM = "WindowsForms10.Window.8.app.0.141b42a_r6_ad1"
+
+
+def desktop(monkeypatch, *windows, **options):
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=(it := Desktop(*windows, **options)).user32), raising=False)
+    return it
+
+
 @pytest.mark.parametrize("platform", ["darwin", "win32"])
 def test_opened_again_while_it_runs_the_app_brings_the_first_forward_and_shows_no_second_window(frozen, monkeypatch, tmp_path, platform):
-    raised = []
-    user32 = SimpleNamespace(FindWindowW=lambda kind, title: 7 if title == "Knowsis" else 0, ShowWindow=lambda *a: raised.append(a), SetForegroundWindow=lambda *a: raised.append(a))
-    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
+    screen = desktop(monkeypatch, (7, "Knowsis", FORM))
     opened = open_app(monkeypatch, tmp_path, platform=platform, starts=False, holder="0.1.3")
-    assert opened.window is None
-    assert raised == ([(7, 9), (7,)] if platform == "win32" else [])
+    assert opened.window is None and opened.browser == []
+    assert screen.done == ([("show", 7, 5), ("front", 7)] if platform == "win32" else [])  # not restored: it is not minimized
 
 
-def test_a_window_that_shows_no_page_gives_way_to_the_browser(frozen, monkeypatch, tmp_path):
-    consoles = []
+def test_on_windows_a_minimized_window_is_restored_and_a_maximized_one_stays_so(monkeypatch):
+    app = load()
+    monkeypatch.setattr(sys, "platform", "win32")
+    screen = desktop(monkeypatch, (7, "Knowsis", FORM), minimized=(7,))
+    app.forward()
+    assert screen.done[0] == ("show", 7, 9)  # SW_RESTORE
+    screen.minimized = ()
+    app.forward()
+    assert screen.done[2] == ("show", 7, 5)  # SW_SHOW: SW_RESTORE would shrink a maximized window
+
+
+def test_on_windows_a_folder_named_knowsis_is_not_the_apps_window(monkeypatch):
+    app = load()
+    monkeypatch.setattr(sys, "platform", "win32")
+    screen = desktop(monkeypatch, (3, "Knowsis", "CabinetWClass"), (7, "Knowsis", FORM))
+    app.forward()
+    assert screen.done == [("show", 7, 5), ("front", 7)]
+
+
+def test_on_windows_opened_again_while_the_first_app_is_in_the_browser_the_studio_opens_in_the_browser(frozen, monkeypatch, tmp_path):
+    # The first App has no window (no WebView2): the second finds its server, and would otherwise show nothing.
+    screen = desktop(monkeypatch, (3, "Knowsis", "CabinetWClass"))
+    setup = lambda app: monkeypatch.setattr(app, "FORWARD_WAIT", 0)  # noqa: E731
+    opened = open_app(monkeypatch, tmp_path, platform="win32", starts=False, holder="0.1.3", setup=setup)
+    assert opened.window is None and screen.done == [] and opened.browser == [f"http://127.0.0.1:{PORT}/"]
+
+
+def test_a_window_that_shows_no_page_gives_way_to_the_browser_and_asks_nothing_itself(frozen, latest, monkeypatch, tmp_path):
+    latest("app-v99.0.0")
+    asked = []
 
     def setup(app):
         monkeypatch.setattr(app, "LOAD_WAIT", 0.2)
-        monkeypatch.setattr(app, "console", lambda why="": consoles.append(why) or 0)
+        app.remove_leftovers = lambda: asked.append("clean up")
+        app.check_for_updates = lambda ask: asked.append("update")
 
-    # A broken WebView2: the window stays blank, and the App closes it after LOAD_WAIT.
-    opened = open_app(monkeypatch, tmp_path, platform="win32", shows=False, setup=setup, person=lambda app, window: until(lambda: window.destroyed, 10))
-    assert opened.window.destroyed and opened.companion.should_exit and consoles == [""]
+    # A broken WebView2: the window stays blank, and the App closes it after LOAD_WAIT. Its thread ends there: the
+    # browser's own App, not this one, cleans up and asks.
+    def person(app, window):
+        destroy = window.destroy
+        window.destroy = lambda: asked.append("destroy") or destroy()
+        until(lambda: window.destroyed, 10)
+        time.sleep(0.3)  # the server still runs, as it does while the window closes: the thread's next step would ask
+
+    opened = open_app(monkeypatch, tmp_path, platform="win32", shows=False, setup=setup, person=person)
+    assert opened.window.destroyed and opened.companion.should_exit and opened.consoles == [""]
+    assert asked == ["destroy"]  # once, and then nothing: no clean-up, no question, no second close
+
+
+def test_a_window_closed_while_still_blank_ends_the_app_at_once_and_does_not_open_the_browser(frozen, monkeypatch, tmp_path):
+    def person(app, window):  # the person closes the white window, long before LOAD_WAIT
+        for handler in window.events.closing:
+            handler()
+        window.destroyed = True
+
+    opened = open_app(monkeypatch, tmp_path, platform="win32", shows=False, person=person)
+    # The thread pywebview starts is not a daemon: while it waits for a page, the process cannot end.
+    opened.webview.thread.join(3)
+    assert not opened.webview.thread.is_alive()
+    assert opened.consoles == [] and opened.browser == []
+
+
+def test_a_window_that_loads_after_the_app_gave_up_waiting_stays_and_the_browser_is_not_opened_beside_it(frozen, monkeypatch, tmp_path):
+    def setup(app):
+        monkeypatch.setattr(app, "LOAD_WAIT", 0.2)
+
+    def person(app, window):
+        window.destroy = lambda: None  # a WebView2 whose form is not up yet: nothing to close
+        time.sleep(0.6)  # past LOAD_WAIT
+        window.events.loaded.set()  # it shows the Studio after all
+        window.destroyed = True  # and the person closes it later: webview.start returns
+
+    opened = open_app(monkeypatch, tmp_path, platform="win32", shows=False, setup=setup, person=person)
+    assert opened.consoles == [] and opened.browser == []
 
 
 def test_a_web_view_that_does_not_start_gives_way_to_the_browser_and_says_why(frozen, monkeypatch, tmp_path):
-    consoles = []
-    setup = lambda app: monkeypatch.setattr(app, "console", lambda why="": consoles.append(why) or 0)  # noqa: E731
-    opened = open_app(monkeypatch, tmp_path, platform="win32", fails=RuntimeError("no WebView2 environment"), setup=setup)
-    assert opened.companion.should_exit and consoles == ["Why: RuntimeError('no WebView2 environment')"]
+    opened = open_app(monkeypatch, tmp_path, platform="win32", fails=RuntimeError("no WebView2 environment"))
+    assert opened.companion.should_exit and opened.consoles == ["Why: RuntimeError('no WebView2 environment')"]
+
+
+def test_on_windows_an_app_that_is_not_serving_asks_no_update(frozen, latest, monkeypatch, tmp_path):
+    latest("app-v99.0.0")
+    asked = []
+    setup = lambda app: setattr(app, "ask_in_console", asked.append)  # noqa: E731
+    # Another program holds the port: the window says so, and a Yes in a message box would swap in an App that cannot start either.
+    open_app(monkeypatch, tmp_path, platform="win32", starts=False, setup=setup, person=lambda app, window: time.sleep(0.5))
+    assert asked == []
 
 
 def mac_delegate(monkeypatch, panel=None):
