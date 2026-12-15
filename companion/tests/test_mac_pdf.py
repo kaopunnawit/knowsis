@@ -188,3 +188,21 @@ def test_a_picture_that_did_not_load_prints_its_alt_text_or_nothing_as_in_chrome
     pdf = on_the_main_loop(lambda: make_pdf(f"<style>@page {{ size: A4; margin: 0 }}</style>{page.format(f'<p>before {pictures} after')}", "http://127.0.0.1:9/"))
     assert colored_dots(pdf) == 0, "WebKit's blue question mark is on the page"
     assert "before Normal JVP. after" in pdf_pages(pdf)[0][0]
+
+
+def test_a_page_with_no_page_boxes_prints_its_text_at_the_size_chrome_does_as_a_page_cut_into_boxes_does(mac):
+    """Lecture notes are such a page: WebKit's print operation paginates them, and its text came out 6.7% larger."""
+    from knowsis_companion.mac_pdf import make_pdf
+
+    line = '<p style="font: 20pt Helvetica; margin: 0">WWWWWWWWWW</p>'
+    rule = "<style>@page { size: A4; margin: 16mm }</style>"
+
+    def width(pdf: bytes) -> float:
+        import Foundation
+        import Quartz
+
+        page = Quartz.PDFDocument.alloc().initWithData_(Foundation.NSData.dataWithBytes_length_(pdf, len(pdf))).pageAtIndex_(0)
+        return page.selectionForRange_((page.string().index("W"), 10)).boundsForPage_(page).size.width
+
+    flowing, boxed = on_the_main_loop(lambda: [make_pdf(f"{rule}{page}", "http://127.0.0.1:9/") for page in (line, f'<div class="page">{line}</div>')])
+    assert width(flowing) == pytest.approx(width(boxed), rel=0.01)

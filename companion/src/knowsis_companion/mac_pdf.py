@@ -202,6 +202,9 @@ def make_pdf(html: str, base: str) -> bytes:
                 px = PT["px"]
                 sheets.append((pieces, [(left + lx * px, top + ly * px, lw * px, lh * px, url) for lx, ly, lw, lh, url in links]))
             return composed(sheets, width, height)
+        # WebKit prints a page that has no box wider than the paper at 1.25 times the paper's width in CSS pixels, then
+        # shrinks it to the paper: 1px prints as 0.8pt, where Chrome prints 0.75pt. A zoom of the page makes up for it.
+        ask(f"document.documentElement.style.zoom = {0.75 / 0.8}; true")
         with tempfile.TemporaryDirectory(prefix="knowsis-pdf-") as folder:
             out = Path(folder, "page.pdf")
             ended = ended_delegate()
