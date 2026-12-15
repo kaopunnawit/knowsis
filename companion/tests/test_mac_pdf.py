@@ -242,6 +242,16 @@ def test_a_pdf_is_made_while_a_save_panel_holds_the_app_in_a_modal_session(mac):
     assert all(pdf.startswith(b"%PDF") for pdf in pdfs) and seconds < 10
 
 
+def test_two_first_pdfs_at_once_each_get_the_print_operation_s_delegate(mac):
+    """The App's first two PDFs of pages with no boxes (lecture notes and a case) may start together, on two threads."""
+    first = (
+        "import threading\nfrom knowsis_companion.mac_pdf import ended_delegate\nstart, errors = threading.Barrier(2), []\n"
+        "def made():\n    start.wait()\n    try:\n        ended_delegate()\n    except Exception as error:\n        errors.append(repr(error))\n"
+        "both = [threading.Thread(target=made) for _ in range(2)]\nfor t in both: t.start()\nfor t in both: t.join()\nprint(errors)"
+    )
+    assert subprocess.run([sys.executable, "-c", first], capture_output=True, text=True, check=True).stdout.strip() == "[]"
+
+
 def test_every_page_box_s_large_picture_is_in_the_pdf(mac):
     """WebKit decodes a large picture on the side for the part of the page it shows: a page box taken meanwhile lost it."""
     import AppKit

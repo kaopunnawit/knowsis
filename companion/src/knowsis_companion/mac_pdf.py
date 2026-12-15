@@ -78,24 +78,25 @@ def on_main(act, wait: float = 30):
     return box.get("value")
 
 
-_ended = None
+_ended, _defining = None, threading.Lock()
 
 
 def ended_delegate():
     """A print operation's delegate that sets its `event` once the operation has run to its end (AppKit's own
     callback): the file is whole then, and the operation has let go of its window."""
     global _ended
-    if _ended is None:
-        import Foundation
-        import objc
+    with _defining:  # Objective-C refuses a second class of the same name: two first PDFs at once would define two
+        if _ended is None:
+            import Foundation
+            import objc
 
-        class KnowsisPrintEnded(Foundation.NSObject):
-            @objc.typedSelector(b"v@:@Z^v")
-            def printOperationDidRun_success_contextInfo_(self, operation, success, context):
-                self.success = bool(success)
-                self.event.set()
+            class KnowsisPrintEnded(Foundation.NSObject):
+                @objc.typedSelector(b"v@:@Z^v")
+                def printOperationDidRun_success_contextInfo_(self, operation, success, context):
+                    self.success = bool(success)
+                    self.event.set()
 
-        _ended = KnowsisPrintEnded
+            _ended = KnowsisPrintEnded
     delegate = _ended.alloc().init()
     delegate.event, delegate.success = threading.Event(), False
     return delegate
