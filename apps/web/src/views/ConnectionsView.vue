@@ -6,6 +6,7 @@ import {
   PROVIDERS,
   type ProviderId,
   SAME_FAMILY_WARNING,
+  UNKNOWN_FAMILY_WARNING,
   describeChoice,
   findModel,
   verifierFamily,
@@ -130,7 +131,9 @@ const advanced = ref(false);
 watch(own, (now) => now && (advanced.value = true), { immediate: true });
 
 // The Roles table's inset says the same sentence, so it is said above Advanced only while Advanced is closed and the inset is out of sight.
-const weaker = computed(() => family.value === 'same' && !advanced.value);
+// ADR 0004: the warning shows whenever the check is not known to be from another family, in words that say which.
+const familyWarning = computed(() => (family.value === 'same' ? SAME_FAMILY_WARNING : family.value === 'unknown' && roles.value.writer && roles.value.verifier ? UNKNOWN_FAMILY_WARNING : undefined));
+const weaker = computed(() => !!familyWarning.value && !advanced.value);
 
 // The question of how to connect an AI (#399) is App.vue's, which also asks it on arrival and for ?connect (#411).
 const ask = () => (asking.value = true);
@@ -214,7 +217,7 @@ const ask = () => (asking.value = true);
     </select>
   </section>
 
-  <p v-if="weaker" class="muted small">{{ SAME_FAMILY_WARNING }}</p>
+  <p v-if="weaker" class="muted small">{{ familyWarning }}</p>
 
   <details class="advanced sheet" :open="advanced" @toggle="advanced = ($event.target as HTMLDetailsElement).open">
   <summary>Advanced: API keys, local models, Presets and Roles</summary>
@@ -277,6 +280,7 @@ const ask = () => (asking.value = true);
                 <template v-if="row.role === 'verifier'">
                   <span v-if="family === 'same'" class="v v-warn">Same family as the writer</span>
                   <span v-else-if="family === 'other'" class="v v-ok">Other family</span>
+                  <span v-else-if="familyWarning" class="v v-warn">Family not known</span>
                 </template>
               </span>
             </td>
@@ -285,7 +289,7 @@ const ask = () => (asking.value = true);
         </tbody>
       </table>
     </div>
-    <p v-if="family === 'same'" class="inset" role="status">{{ SAME_FAMILY_WARNING }}</p>
+    <p v-if="familyWarning" class="inset" role="status">{{ familyWarning }}</p>
   </section>
 
   <div class="cols">

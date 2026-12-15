@@ -3,6 +3,8 @@ import { MODELS, type ModelChecks, type ModelChoice, type ModelInfo, PRESETS, Pr
 
 /** ADR 0004: shown when the verifier shares the writer's family. */
 export const SAME_FAMILY_WARNING = 'Checks use the same family as the writer. A verifier from another family gives a stronger check.';
+/** ADR 0004: shown instead when Knowsis does not know the family of the writer or the verifier, so the check may be either. */
+export const UNKNOWN_FAMILY_WARNING = 'Knowsis does not know whether the verifier’s family differs from the writer’s. A verifier from another family gives a stronger check.';
 
 type Check = { sameFamily: false } | { sameFamily: true; warning: typeof SAME_FAMILY_WARNING };
 
@@ -21,11 +23,13 @@ const FAMILY_RANK: Record<string, number> = { claude: 0, gpt: 1, gemini: 2 };
 const PROVIDER_RANK: Record<ProviderId, number> = { anthropic: 0, openai: 0, google: 0, local: 0, companion: 0, openrouter: 1, chatgpt: 1 };
 /**
  * The main provider's models first, since Automatic does not mix providers; then a model the catalog knows before one only
- * its check vouches for, which keeps the order its Connection listed it in; then by family, then direct before gateway.
+ * its check vouches for, and of those one whose check saw it read a picture before one that only wrote, so a scanned page
+ * finds the model that reads it; otherwise in the order its Connection listed them; then by family, then direct before gateway.
  */
-const byRank = (main?: ProviderId) => (a: ModelChoice, b: ModelChoice) =>
+const byRank = (main: ProviderId | undefined, checks: ModelChecks) => (a: ModelChoice, b: ModelChoice) =>
   Number(b.provider === main) - Number(a.provider === main) ||
   Number(!!findModel(b)) - Number(!!findModel(a)) ||
+  Number(!findModel(b) && canRead(b, 'image', checks)) - Number(!findModel(a) && canRead(a, 'image', checks)) ||
   (FAMILY_RANK[familyOf(a)] ?? 3) - (FAMILY_RANK[familyOf(b)] ?? 3) ||
   PROVIDER_RANK[a.provider] - PROVIDER_RANK[b.provider];
 /** Which provider runs Automatic when the person names none, or names one that cannot write: the ChatGPT plan, then a key in this order, then the computer. */
@@ -77,7 +81,7 @@ export function automaticRoles(
   const writers = offered('writer');
   const mains = MAIN_ORDER.filter((p) => writers.some((c) => c.provider === p));
   const main = wanted && mains.includes(wanted) ? wanted : mains[0];
-  const options = (role: Role) => offered(role).sort(byRank(main));
+  const options = (role: Role) => offered(role).sort(byRank(main, checks));
 
   const roles: Partial<Roles> = {};
   for (const role of Role.options) {
