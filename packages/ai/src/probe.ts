@@ -59,9 +59,14 @@ export const CHECK_MAX = 6;
 /** How long each question of a model check may take: a model on the computer may first load from disk. */
 const CHECK_WAIT = 90_000;
 const CHECK_SYSTEM = 'Answer in as few words as you are asked for.';
-/** Colours no one names two ways, so a model that reads the picture names them as asked. */
+/** The colours a test picture is drawn in, and other plain words for them. */
 const COLOURS = ['red', 'green', 'blue', 'yellow', 'black', 'white'] as const;
 type Colour = (typeof COLOURS)[number];
+const SAID: Record<string, Colour> = { ...Object.fromEntries(COLOURS.map((c) => [c, c])), crimson: 'red', scarlet: 'red', lime: 'green', navy: 'blue' };
+const COLOUR_WORD = new RegExp(`\\b(${Object.keys(SAID).join('|')})\\b`, 'g');
+/** Every left and right half of two different colours: thirty pictures. */
+const PAIRS = COLOURS.flatMap((left) => COLOURS.filter((right) => right !== left).map((right) => [left, right] as const));
+type Pair = (typeof PAIRS)[number];
 
 /** A 64 by 32 PNG whose left half is one plain colour and right half another, drawn by the browser. */
 async function twoHalves(left: Colour, right: Colour): Promise<Uint8Array> {
@@ -75,20 +80,47 @@ async function twoHalves(left: Colour, right: Colour): Promise<Uint8Array> {
 }
 
 /**
- * Asks a model the catalog does not know the two questions of its model check (ADR 0004), once each and the way a Job's
- * request goes (the plan through the Knowsis App): one word of text, then, only if it gave that word, the colours of a
- * picture's two halves. Two colours of six, in order, are guessed one time in thirty. A question with no answer in time,
- * or an error, is not passed. A cancel throws.
+ * Whether an answer names a picture's colours: left then right, or each with its side ("green on the right, red on the
+ * left"). An answer maps to one left and one right at most, so sides and plain other words let no guess pass more often.
+ */
+function namesBoth(answer: string, [left, right]: Pair): boolean {
+  const said = answer.replace(/\bleft to right\b/g, '');
+  const colours = (said.match(COLOUR_WORD) ?? []).map((word) => SAID[word]);
+  if (colours.length !== 2) return false;
+  if (!/\b(left|right)\b/.test(said)) return colours[0] === left && colours[1] === right;
+  const sides = said.split(/[,;.\n]|\band\b|\bwhile\b/).flatMap((part) => {
+    const [colour, ...more] = part.match(COLOUR_WORD) ?? [];
+    const [side, ...other] = part.match(/\b(left|right)\b/g) ?? [];
+    return colour && side && !more.length && !other.length ? [[side, SAID[colour]] as const] : [];
+  });
+  const of = Object.fromEntries(sides);
+  return sides.length === 2 && of.left === left && of.right === right;
+}
+
+/** What one model check found: the check to keep, the requests it took, and whether the browser could draw its picture. */
+export type CheckFound = { check: ModelCheck; asked: number; drawn: boolean };
+type CheckOptions = { fetch?: typeof globalThis.fetch; signal?: AbortSignal; before?: ModelCheck | undefined; picture?: typeof twoHalves; random?: () => number; now?: Date; wait?: number };
+
+/**
+ * Asks a model the catalog does not know its model check (ADR 0004), the way a Job's request goes (the plan through the
+ * Knowsis App): one word of text, then, while it answers right, the colours of two pictures, each of another pair than the
+ * one before; four when its last check (`before`) did not see it read one, so a lucky check never undoes another. The same
+ * answer each time never passes; a random one passes two in 900, four in 810,000. A question with no answer in time
+ * (`late`), or an error, is not passed. A cancel throws.
  */
 export async function checkModel(
   choice: ModelChoice,
   connections: Connections,
-  { fetch, signal, picture = twoHalves, random = Math.random, today = new Date() }: { fetch?: typeof globalThis.fetch; signal?: AbortSignal; picture?: typeof twoHalves; random?: () => number; today?: Date } = {},
-): Promise<ModelCheck> {
-  const saw = (reads: ModelCheck['reads']): ModelCheck => ({ reads, on: today.toISOString().slice(0, 10), v: CHECK_VERSION });
-  const ask = async (content: UserContent): Promise<string | undefined> => {
+  { fetch, signal, before, picture = twoHalves, random = Math.random, now = new Date(), wait = CHECK_WAIT }: CheckOptions = {},
+): Promise<CheckFound> {
+  let asked = 0;
+  let late = false;
+  let drawn = true;
+  const saw = (reads: ModelCheck['reads']): CheckFound => ({ check: { reads, on: now.toISOString(), ...(late ? { late } : {}), v: CHECK_VERSION }, asked, drawn });
+  const ask = async (content: UserContent): Promise<string> => {
     signal?.throwIfAborted();
-    const wait = AbortSignal.timeout(CHECK_WAIT);
+    const timeout = AbortSignal.timeout(wait);
+    asked += 1;
     try {
       const { text } = await generateText({
         model: languageModel(choice, connections, fetch),
@@ -97,26 +129,30 @@ export async function checkModel(
         providerOptions: providerOptions(choice, CHECK_SYSTEM),
         maxOutputTokens: 2048,
         maxRetries: 0,
-        abortSignal: signal ? AbortSignal.any([signal, wait]) : wait,
+        abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       return text.toLowerCase();
     } catch (error) {
       if (signal?.aborted) throw error;
-      return undefined;
+      late = timeout.aborted;
+      return '';
     }
   };
-  if (!/\bready\b/.test((await ask('Reply with the single word: ready')) ?? '')) return saw('nothing');
-  const left = COLOURS[Math.floor(random() * COLOURS.length)]!;
-  const others = COLOURS.filter((c) => c !== left);
-  const right = others[Math.floor(random() * others.length)]!;
-  const data = await picture(left, right).catch(() => undefined);
-  if (!data) return saw('text');
-  const said = await ask([
-    { type: 'text', text: 'This picture is two halves of plain colour. Name the colour of the left half, then of the right half: two words.' },
-    { type: 'file', data, mediaType: 'image/png' },
-  ]);
-  const named = said?.match(new RegExp(`\\b(${COLOURS.join('|')})\\b`, 'g')) ?? [];
-  return saw(named.length === 2 && named[0] === left && named[1] === right ? 'images' : 'text');
+  if (!/\bready\b/.test(await ask('Reply with the single word: ready'))) return saw('nothing');
+  let pair: Pair | undefined;
+  for (let n = before?.v === CHECK_VERSION && before.reads !== 'images' ? 4 : 2; n > 0; n--) {
+    const others = PAIRS.filter((p) => p !== pair);
+    pair = others[Math.floor(random() * others.length)]!;
+    const data = await picture(...pair).catch(() => undefined);
+    drawn = !!data;
+    if (!data) return saw('text');
+    const said = await ask([
+      { type: 'text', text: 'This picture is two halves of plain colour. Name the colour of the left half, then of the right half: two words.' },
+      { type: 'file', data, mediaType: 'image/png' },
+    ]);
+    if (!namesBoth(said, pair)) return saw('text');
+  }
+  return saw('images');
 }
 
 // What widenContext asks for: the text of a long lecture runs past 16,000 tokens.

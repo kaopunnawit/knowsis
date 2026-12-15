@@ -1,4 +1,4 @@
-import { CHECK_MAX, CHECK_VERSION, type ConnectionTest, type ModelCheck, type TestableProvider, checkModel, findModel, localSetup, testConnection } from '@knowsis/ai';
+import { CHECK_MAX, CHECK_VERSION, type CheckFound, type ConnectionTest, type ModelCheck, type TestableProvider, checkModel, findModel, localSetup, testConnection } from '@knowsis/ai';
 import { computed, reactive, ref, watch } from 'vue';
 import { ai, roles, takeMain } from './ai.ts';
 import { systemOf } from './app-download.ts';
@@ -38,7 +38,10 @@ export async function save(provider: KeyProvider) {
 export function remove(provider: KeyProvider | 'local') {
   delete ai.connections[provider];
   delete tests[provider];
-  if (provider === 'local') delete pulls.error;
+  if (provider === 'local') {
+    delete pulls.error;
+    delete found.local;
+  }
 }
 
 // Why a download failed stays on the card through the test that follows it, until the person acts again.
@@ -81,50 +84,69 @@ export async function test(provider: TestableProvider, saved = false) {
 type Listing = 'chatgpt' | 'local';
 /** What the model checks of a plan or server, in this tab, are asking (`busy`) or found, in the words its card and the question show. */
 export const found = reactive<Partial<Record<Listing, { busy: boolean; said: string }>>>({});
-const SAW: Record<ModelCheck['reads'], (model: string) => string> = {
-  images: (model) => `${model} can write and read images.`,
-  text: (model) => `${model} can write, but did not name the colours of a test picture, so Knowsis sends it no images.`,
-  nothing: (model) => `${model} did not answer a one-word question, so Knowsis will not use it.`,
-};
+/** What one model's check found, said plainly; the two colours of a small picture show a model receives pictures, no more. */
+function saw(model: string, { check, asked, drawn }: CheckFound): string {
+  if (check.reads === 'images') return `${model} answered a test question and named the colours of ${asked > 3 ? 'four' : 'two'} test pictures, so Knowsis will send it pages and pictures.`;
+  if (check.reads === 'nothing') return `${model} did not answer a one-word question${check.late ? ' in time' : ''}, so Automatic gives it no Role${check.late ? '. Knowsis will ask it first next time' : ''}.`;
+  if (!drawn) return `${model} can write. This browser could not draw a test picture, so Knowsis sends it no images.`;
+  if (check.late) return `${model} can write, but did not answer about a test picture in time, so Knowsis sends it no images and will ask it first next time.`;
+  return `${model} can write, but did not name the colours of a test picture, so Knowsis sends it no images.`;
+}
 const WHERE: Record<Listing, [string, string]> = { chatgpt: ['on your plan', 'Check models'], local: ['on your model server', 'Save and test'] };
 const checking = new Map<Listing, Promise<void>>();
 
 /**
- * The model check (ADR 0004) of each model a plan or server lists that the catalog does not know, one model at a time: those
- * with no check of this version first, in the order it lists them, then, `again`, those checked before; CHECK_MAX at most.
- * Each answer is kept (ai.ts), so a model is asked once until the person asks again. A round already running is joined.
+ * The models of a plan or server that the catalog does not know, in the order a round of checks asks them: those never
+ * asked, then those that did not answer in time, then, `again`, the one asked longest ago, so repeated rounds walk the list.
  */
-export function checkModels(provider: Listing, again = false): Promise<void> {
+function queue(provider: Listing, again: boolean, models: readonly string[] = provider === 'local' ? ai.choices.localModels : ai.choices.planModels): string[] {
+  const last = (model: string): ModelCheck | undefined => {
+    const check = ai.choices.checks[`${provider}:${model}`];
+    return check?.v === CHECK_VERSION ? check : undefined;
+  };
+  const rank = (model: string) => (!last(model) ? 0 : last(model)!.late ? 1 : 2);
+  return models
+    .filter((model) => !findModel({ provider, model }) && (again || rank(model) < 2))
+    .sort((a, b) => rank(a) - rank(b) || (last(a)?.on ?? '').localeCompare(last(b)?.on ?? ''));
+}
+
+/**
+ * The model check (ADR 0004) of the models a plan or server lists that the catalog does not know (`only`: of these), one
+ * model at a time and CHECK_MAX at most, in queue order. Each answer is kept (ai.ts); a model is asked again only when
+ * the person asks again, or after it did not answer in time. A round already running is joined.
+ */
+export function checkModels(provider: Listing, again = false, only?: readonly string[]): Promise<void> {
   const running = checking.get(provider);
   if (running) return running;
-  const listed = (provider === 'local' ? ai.choices.localModels : ai.choices.planModels).filter((model) => !findModel({ provider, model }));
-  const fresh = (model: string) => ai.choices.checks[`${provider}:${model}`]?.v === CHECK_VERSION;
-  const queue = [...listed.filter((m) => !fresh(m)), ...(again ? listed.filter(fresh) : [])];
-  const asking = queue.slice(0, CHECK_MAX);
+  const waiting = queue(provider, again, only);
+  const asking = waiting.slice(0, CHECK_MAX);
   if (!asking.length) return Promise.resolve();
   const round = (async () => {
-    found[provider] = { busy: true, said: `Checking ${asking.length} new model${asking.length > 1 ? 's' : ''}…` };
+    found[provider] = { busy: true, said: `Checking ${asking.length} model${asking.length > 1 ? 's' : ''}…` };
     const connections = JSON.parse(JSON.stringify(ai.connections)) as typeof ai.connections;
     const said: string[] = [];
     let requests = 0;
     for (const model of asking) {
       // A Connection removed meanwhile is asked nothing more.
       if (!ai.connections[provider]) break;
-      const check = await checkModel({ provider, model }, connections);
-      ai.choices.checks = { ...ai.choices.checks, [`${provider}:${model}`]: check };
-      requests += check.reads === 'nothing' ? 1 : 2;
-      said.push(SAW[check.reads](model));
+      const key = `${provider}:${model}`;
+      const result = await checkModel({ provider, model }, connections, { before: ai.choices.checks[key] });
+      ai.choices.checks = { ...ai.choices.checks, [key]: result.check };
+      requests += result.asked;
+      said.push(saw(model, result));
     }
-    const left = queue.length - asking.length;
-    const [where, again] = WHERE[provider];
+    const left = waiting.slice(CHECK_MAX);
+    const next = queue(provider, true, only).slice(0, CHECK_MAX);
+    const [where, button] = WHERE[provider];
     said.push(`That used ${requests} very small request${requests > 1 ? 's' : ''} ${where}.`);
-    if (left) said.push(`${left} more ${left > 1 ? 'were' : 'was'} not asked this time. Choose ${again} to ask them.`);
-    found[provider] = { busy: false, said: said.join(' ') };
+    if (left.length) said.push(`${left.length} more ${left.length > 1 ? 'were' : 'was'} not asked this time. Choose ${button} to ask ${left.every((m) => next.includes(m)) ? (left.length > 1 ? 'them' : 'it') : 'more'}.`);
+    // A Connection forgotten or signed out meanwhile keeps no line.
+    if (ai.connections[provider]) found[provider] = { busy: false, said: said.join(' ') };
+    else delete found[provider];
   })().finally(() => checking.delete(provider));
   checking.set(provider, round);
   return round;
 }
-
 
 /** The last test's outcome in one plain sentence. */
 export function report(provider: TestableProvider): string | undefined {
