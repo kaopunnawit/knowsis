@@ -8,6 +8,8 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -41,12 +43,37 @@ def test_the_running_footer_says_what_the_page_rule_s_bottom_boxes_say_on_each_p
     assert footer("<style>@page { size: A4; margin: 0 }</style>", 3) is None
 
 
-# Where each page box is, and the questions and answer-key entries in it, once the deck's own fit step has run.
-PAGES = """JSON.stringify([...document.querySelectorAll('.pg')].map(pg => ({
-  questions: [...pg.querySelectorAll('.pq .pqh b')].map(b => b.textContent),
-  answers: [...pg.querySelectorAll('.ak .akq b')].map(b => b.textContent) })))"""
+# Each page box once the page's own fit step has run (the deck's .pg, the spot test's .page): its text as printed, its
+# figures (this test's pictures, by their alt text) and whether the fit could not place it; and the page's whole text.
+PAGES = """JSON.stringify([[...document.querySelectorAll('.pg, .page')].map(pg => ({ text: pg.innerText, overflow: pg.hasAttribute('data-overflow'),
+  figures: [...pg.querySelectorAll('img[alt^="Figure "]')].map(i => i.alt) })), document.body.innerText])"""
 # The page the Studio sends to the App to print: its scripts left out (files.ts madeByTheApp).
 SENT = "(() => { const page = document.documentElement.cloneNode(true); for (const s of page.querySelectorAll('script')) s.remove(); return '<!doctype html>' + page.outerHTML; })()"
+# The colours of this test's pictures, and how a dot of a PDF page drawn small (colour managed) shows each: in bands
+# where no colour of the templates falls.
+COLORS = {"magenta": (230, 20, 230), "cyan": (20, 220, 230), "yellow": (250, 240, 20)}
+LOOKS = {
+    "magenta": lambda r, g, b: r > 150 and g < 90 and b > 150,
+    "cyan": lambda r, g, b: r < 110 and g > 150 and b > 180,
+    "yellow": lambda r, g, b: r > 190 and g > 215 and b < 110,
+}
+
+
+def jpeg(rgb: tuple[int, int, int], width: int = 2400, height: int = 1600) -> str:
+    """A picture of one colour, as a data address, as the Studio inlines a page's pictures before it sends the page."""
+    import AppKit
+
+    picture = AppKit.NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+        None, width, height, 8, 3, False, False, AppKit.NSDeviceRGBColorSpace, width * 3, 24
+    )
+    picture.bitmapData()[:] = bytes(rgb) * (width * height)
+    return f"data:image/jpeg;base64,{base64.b64encode(bytes(picture.representationUsingType_properties_(AppKit.NSBitmapImageFileTypeJPEG, {}))).decode()}"
+
+
+def chars(text: str) -> Counter:
+    """A text's letters, digits and signs as a PDF's text gives them back: no white space, invisible characters or
+    combining marks (Thai vowel and tone marks among them), and ligatures undone."""
+    return Counter(c for c in unicodedata.normalize("NFKC", text) if not c.isspace() and unicodedata.category(c) not in ("Mn", "Me", "Cf", "Cc"))
 
 
 def on_the_main_loop(work):
@@ -82,8 +109,9 @@ def on_the_main_loop(work):
     return box["value"]
 
 
-def laid_out(html: str) -> tuple[str, list[dict]]:
-    """The deck page as the Studio's hidden frame lays it out (scripts on, 1px wide), what it sends, and its pages."""
+def laid_out(html: str, ready: str = "data-fitted") -> tuple[str, list[dict], str]:
+    """The page as the Studio's hidden frame lays it out (scripts on, 1px wide) until its root has the attribute
+    `ready`, what the Studio sends of it, and its boxes and text as printed (PAGES)."""
     import AppKit
     import Foundation
     import WebKit
@@ -95,6 +123,7 @@ def laid_out(html: str) -> tuple[str, list[dict]]:
     def load():
         config = WebKit.WKWebViewConfiguration.alloc().init()
         config.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
+        config.preferences().setInactiveSchedulingPolicy_(WebKit.WKInactiveSchedulingPolicyNone)  # as the Studio's window
         frame = Foundation.NSMakeRect(0, 0, 1, 1)
         holder = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             Foundation.NSOffsetRect(frame, -20000, -20000), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False
@@ -115,10 +144,12 @@ def laid_out(html: str) -> tuple[str, list[dict]]:
     on_main(load)
     try:
         end = time.monotonic() + 90
-        while not js("document.documentElement.hasAttribute('data-fitted')"):
-            assert time.monotonic() < end, "the deck never laid itself out"
+        while not js(f"document.documentElement.hasAttribute('{ready}')"):
+            assert time.monotonic() < end, "the page never laid itself out"
             time.sleep(0.2)
-        return js(SENT), json.loads(js(PAGES))
+        sent = js(SENT)
+        on_main(lambda: view["web"].setMediaType_("print"))
+        return sent, *json.loads(js(PAGES))
     finally:
         on_main(lambda: view["holder"].close())
 
@@ -150,35 +181,73 @@ def decks(mac, tmp_path_factory):
     return folder
 
 
-@pytest.mark.parametrize("kind", ["ac", "tutor"])
-def test_a_long_deck_s_pdf_holds_every_question_and_answer_on_the_page_the_studio_laid_it_out_on(decks, kind):
-    from knowsis_companion.mac_pdf import make_pdf
-
-    sent, pages = on_the_main_loop(lambda: laid_out((decks / f"{kind}.html").read_text()))
-    texts, paper, links = pdf_pages(on_the_main_loop(lambda: make_pdf(sent, "http://127.0.0.1:9/")))
-    assert len(texts) == len(pages)
-    assert sum(len(page["questions"]) for page in pages) == 58  # the Tutor PDF shows each answer beside its question
-    assert sum(len(page["answers"]) for page in pages) == (58 if kind == "ac" else 0)
-    for n, (page, text) in enumerate(zip(pages, texts), 1):
-        missing = [label for label in page["questions"] + page["answers"] if not re.search(rf"(?<![A-Z0-9]){label}(?!\d)", text)]
-        assert not missing, f"page {n} of the {kind} PDF lacks {missing}"
-        # The running footer Chrome draws: the deck's title and kind, and the page number the contents table points to.
-        assert f"{n} / {len(pages)}" in text and f"the long deck · {'AC-based learning' if kind == 'ac' else 'Tutor guide'}" in text
-    assert links == ["https://example.github.io/cvs1-deck/"]  # the cover's QR code opens the published deck, as in Chrome
-    assert paper == (595.3, 841.9)  # A4 exactly, as Chrome's: AppKit's print rounds it to 595 x 842 and cuts the right edge
-
-
 def colored_dots(pdf: bytes, page: int = 0) -> int:
     """How many dots of a page of the PDF, drawn small, have a colour (not black, grey or white)."""
+    return sum(1 for r, g, b in dots(pdf, page) if abs(r - b) > 40)
+
+
+def dots(pdf: bytes, page: int, size: tuple[int, int] = (298, 421)) -> list[tuple[int, int, int]]:
+    """The dots of a page of the PDF drawn small, as a screen shows it."""
     import AppKit
     import Foundation
     import Quartz
 
     page = Quartz.PDFDocument.alloc().initWithData_(Foundation.NSData.dataWithBytes_length_(pdf, len(pdf))).pageAtIndex_(page)
-    image = page.thumbnailOfSize_forBox_(Foundation.NSMakeSize(298, 421), Quartz.kPDFDisplayBoxMediaBox)
+    image = page.thumbnailOfSize_forBox_(Foundation.NSMakeSize(*size), Quartz.kPDFDisplayBoxMediaBox)
     picture = AppKit.NSBitmapImageRep.imageRepWithData_(image.TIFFRepresentation())
-    dots, step = bytes(picture.bitmapData()), picture.samplesPerPixel()
-    return sum(1 for i in range(0, len(dots) - 2, step) if abs(dots[i] - dots[i + 2]) > 40)
+    data, step = bytes(picture.bitmapData()), picture.samplesPerPixel()
+    return [tuple(data[i : i + 3]) for i in range(0, len(data) - 2, step)]
+
+
+def with_pictures(html: str) -> str:
+    """The page with its figures (FIGURE<n>, deck_pdf_pages.mjs) as large pictures, each of its own: one colour of three."""
+    return re.sub(r"data:image/jpeg;base64,FIGURE(\d+)", lambda m: jpeg(list(COLORS.values())[int(m[1]) % 3], 1600, 900 + int(m[1])), html)
+
+
+@pytest.mark.parametrize("kind, runs", [("ac", 20), ("tutor", 5)])
+def test_a_long_deck_s_pdf_holds_its_every_word_and_picture_on_the_page_the_studio_laid_it_out_on_every_time(decks, kind, runs):
+    """The PDF of the same page, made many times in one App: once WebKit had not yet decoded the pictures a page box
+    shows (the box came out without them), once a box was laid out longer than the Studio's fit and lost its last lines."""
+    from knowsis_companion.mac_pdf import make_pdf
+
+    sent, pages, _ = on_the_main_loop(lambda: laid_out(with_pictures((decks / f"{kind}.html").read_text())))
+    assert sum(len(page["figures"]) for page in pages) > 20
+    # The back matter, which comes last: the answer key, the blanks of the concepts and the questions' explanations.
+    assert any("Concept blanks" in page["text"] for page in pages) == (kind == "ac")
+    pdfs = on_the_main_loop(lambda: [make_pdf(sent, "http://127.0.0.1:9/") for _ in range(runs)])
+    for run, pdf in enumerate(pdfs, 1):
+        texts, paper, links = pdf_pages(pdf)
+        assert len(texts) == len(pages) and paper == (595.3, 841.9)  # A4 exactly, as Chrome's
+        assert links == ["https://example.github.io/cvs1-deck/"]  # the cover's QR code opens the published deck
+        for n, (page, text) in enumerate(zip(pages, texts), 1):
+            # The running footer Chrome draws: the deck's title and kind, and the page number the contents point to.
+            assert f"{n} / {len(pages)}" in text and f"the long deck · {'AC-based learning' if kind == 'ac' else 'Tutor guide'}" in text
+            missing = chars(page["text"]) - chars(text)
+            assert page["overflow"] or not missing, f"PDF {run}, page {n} lacks {''.join(sorted(missing.elements()))[:60]!r}"
+            if page["figures"]:  # each covers some 1,800 dots of the page drawn this small
+                shown = Counter(name for dot in dots(pdf, n - 1, (149, 210)) for name, looks in LOOKS.items() if looks(*dot))
+                lost = [alt for alt in page["figures"] if shown[list(LOOKS)[int(alt.split()[1]) % 3]] < 500]
+                assert not lost, f"PDF {run}, page {n} lacks {lost}"
+
+
+@pytest.mark.xfail(strict=True, reason="WebKit fits the long Tutor deck's notes with a zoom below its 9px floor, so pages overflow and the Studio in the App refuses the PDF; the deck engine's fit by transform mends it, and then this mark goes")
+def test_the_studio_in_the_app_prints_the_long_tutor_deck(decks):
+    _, pages, _ = on_the_main_loop(lambda: laid_out(with_pictures((decks / "tutor.html").read_text())))
+    assert [n for n, page in enumerate(pages, 1) if page["overflow"]] == []  # what DeckView refuses a PDF for
+
+
+def test_a_case_prints_whole_on_landscape_paper(decks):
+    """The case's slides are 1280 x 720 px: WebKit's print operation paginates them, on paper turned as its @page says."""
+    from knowsis_companion.mac_pdf import make_pdf
+
+    case = (decks / "case.html").read_text()
+    for n, name in enumerate(sorted(set(re.findall(r"img/[\w.-]+\.(?:png|jpg)", case)))):
+        case = case.replace(name, jpeg(list(COLORS.values())[n % 3], 1600, 900 + n))  # as the Studio inlines them
+    sent, _, text = on_the_main_loop(lambda: laid_out(case, "data-ready"))
+    texts, paper, _ = pdf_pages(on_the_main_loop(lambda: make_pdf(sent, "http://127.0.0.1:9/")))
+    assert paper == (960.0, 540.0)
+    missing = chars(text) - chars("".join(texts))
+    assert not missing, f"the case's PDF lacks {''.join(sorted(missing.elements()))[:60]!r}"
 
 
 @pytest.mark.parametrize("page", ['<div class="page" style="height:297mm">{}</div>', "{}"], ids=["page boxes", "no page boxes"])
@@ -252,21 +321,13 @@ def test_two_first_pdfs_at_once_each_get_the_print_operation_s_delegate(mac):
     assert subprocess.run([sys.executable, "-c", first], capture_output=True, text=True, check=True).stdout.strip() == "[]"
 
 
-def test_every_page_box_s_large_picture_is_in_the_pdf(mac):
-    """WebKit decodes a large picture on the side for the part of the page it shows: a page box taken meanwhile lost it."""
-    import AppKit
-
+@pytest.mark.parametrize("each", ['<div class="page">{}</div>', '<div style="break-after: page">{}</div>'], ids=["page boxes", "no page boxes"])
+def test_every_large_picture_is_in_the_pdf_every_time(mac, each):
+    """WebKit draws a large picture only from a copy it decoded at the size it draws it at: a PDF made meanwhile lacked it."""
     from knowsis_companion.mac_pdf import make_pdf
 
-    def red(width: int, height: int) -> str:
-        picture = AppKit.NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
-            None, width, height, 8, 3, False, False, AppKit.NSDeviceRGBColorSpace, 0, 0
-        )
-        picture.bitmapData()[:] = bytes([220, 40, 40]) * (len(picture.bitmapData()) // 3)
-        return f"data:image/jpeg;base64,{base64.b64encode(bytes(picture.representationUsingType_properties_(AppKit.NSBitmapImageFileTypeJPEG, {}))).decode()}"
-
-    pages = "".join(f'<div class="page"><img src="{red(2400, 1600)}" style="width: 100%"></div>' for _ in range(3))
-    page = f"<style>@page {{ size: A4; margin: 0 }} .page {{ height: 297mm }}</style>{pages}"
+    page = "<style>@page { size: A4; margin: 0 } .page { height: 297mm }</style>"
+    page += "".join(each.format(f'<img src="{jpeg((220, 40, 40), 2400, 1600 + n)}" style="width: 100%">') for n in range(3))
     # In the App the window's web view has started WebKit before any PDF; a process's very first web view lost them all.
     pdfs = on_the_main_loop(lambda: [make_pdf(page, "http://127.0.0.1:9/") for page in ("<p>x", page, page, page)][1:])
     assert [[colored_dots(pdf, n) > 1000 for n in range(3)] for pdf in pdfs] == [[True] * 3] * 3
@@ -284,3 +345,31 @@ def test_a_page_box_as_wide_as_its_page_stays_inside_the_page_rule_s_margins(mac
     first = Quartz.PDFDocument.alloc().initWithData_(Foundation.NSData.dataWithBytes_length_(pdf, len(pdf))).pageAtIndex_(0)
     end = first.selectionForRange_((first.string().index("END"), 3)).boundsForPage_(first)
     assert 595.3 - 20 * 72 / 25.4 - 30 < end.origin.x + end.size.width <= 595.3 - 20 * 72 / 25.4 + 1
+
+
+def test_a_link_and_the_running_footer_are_where_chrome_puts_them_on_the_paper(mac):
+    """A link's box on the paper is where its words are, inside the @page margins; the footer is in the bottom margin."""
+    import Foundation
+    import Quartz
+
+    from knowsis_companion.mac_pdf import make_pdf
+
+    page = '<style>@page { size: A4; margin: 20mm 15mm 25mm; @bottom-left { content: "FOOT"; font: 10pt Helvetica } } .page { height: 50mm }</style>'
+    page += '<div class="page"><a href="https://example.org/" style="display: block; width: 40px; height: 20px">x</a></div>'
+    pdf = on_the_main_loop(lambda: make_pdf(page, "http://127.0.0.1:9/"))
+    first = Quartz.PDFDocument.alloc().initWithData_(Foundation.NSData.dataWithBytes_length_(pdf, len(pdf))).pageAtIndex_(0)
+    link, mm = first.annotations()[0].bounds(), 72 / 25.4
+    assert (round(link.origin.x, 1), round(link.origin.y + link.size.height, 1), round(link.size.width), round(link.size.height)) == (round(15 * mm, 1), round(841.9 - 20 * mm, 1), 30, 15)
+    foot = first.selectionForRange_((first.string().index("FOOT"), 4)).boundsForPage_(first)
+    assert 0 < foot.origin.y and foot.origin.y + foot.size.height < 25 * mm
+
+
+def test_a_page_box_laid_out_longer_than_the_studio_s_fit_is_refused_and_not_cut_off(mac):
+    """Once, a box of the long deck came out longer in the App's layout than in the Studio's and lost its last entry."""
+    from knowsis_companion.mac_pdf import PdfError, make_pdf
+
+    page = '<style>@page { size: A4; margin: 0 } .page { height: 50mm; overflow: hidden }</style><div class="page">A</div><div class="page"FIT>B<div style="height: 80mm"></div>LAST</div>'
+    with pytest.raises(PdfError, match="^Page 2 of the PDF came out longer than the Studio laid it out, so no PDF was made. Try again.$"):
+        on_the_main_loop(lambda: make_pdf(page.replace("FIT", ""), "http://127.0.0.1:9/"))
+    # A box the Studio's own fit could not place (the handout's "TOO LONG" page) prints cut off, as in Chrome.
+    assert len(pdf_pages(on_the_main_loop(lambda: make_pdf(page.replace("FIT", " data-overflow"), "http://127.0.0.1:9/")))[0]) == 2

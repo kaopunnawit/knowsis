@@ -20,11 +20,18 @@ WAIT = 120  # seconds a page has to load and print
 # a broken picture from one still being read: both can say they are complete and have no width yet.
 BROKEN = """await Promise.all([...document.images].map(p => p.decode().catch(() => { p.after(p.alt); p.style.display = 'none'; })));
   return true"""
+# How many pictures a part of the page shows, from `top` to `bottom`: its PDF must hold each. A picture shown twice is
+# one, and an SVG picture draws as shapes.
+PICTURES = """(e, top, bottom) => new Set([...e.querySelectorAll('img')].filter(i => { const p = i.getBoundingClientRect();
+  return i.naturalWidth && p.bottom > top && p.top < bottom && i.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    && !/^data:image\\/svg|\\.svg([?#]|$)/i.test(i.currentSrc); }).map(i => i.currentSrc)).size"""
 # Where each page box of a page cut into pages (the deck's .pg, the handout's and the spot test's .page) is, in CSS
-# pixels, and the links in it, from the box's corner.
-BOXES = """JSON.stringify([...document.querySelectorAll('.pg, .page')].map(e => { const r = e.getBoundingClientRect();
-  return [r.left + scrollX, r.top + scrollY, r.width, r.height, [...e.querySelectorAll('a[href^="http"]')].map(a => {
-    const l = a.getBoundingClientRect(); return [l.left - r.left, l.top - r.top, l.width, l.height, a.href]; })]; }))"""
+# pixels, the links in it, from the box's corner, its pictures, and whether it holds more than it shows although the
+# Studio's fit placed it (the fit marks a box it could not place with data-overflow).
+BOXES = f"""JSON.stringify([...document.querySelectorAll('.pg, .page')].map(e => {{ const r = e.getBoundingClientRect();
+  return [r.left + scrollX, r.top + scrollY, r.width, r.height, [...e.querySelectorAll('a[href^="http"]')].map(a => {{
+    const l = a.getBoundingClientRect(); return [l.left - r.left, l.top - r.top, l.width, l.height, a.href]; }}),
+    ({PICTURES})(e, r.top, r.bottom), e.scrollHeight > e.clientHeight + 1 && !e.hasAttribute('data-overflow')]; }}))"""
 # The running footer that Chrome draws in an @page rule's bottom margin boxes (the deck's course line and "n / N") and
 # WebKit leaves out: a strip per page below the page's own, laid out by the page, each strip's two sides styled as the
 # rule's @bottom-left and @bottom-right boxes say.
@@ -181,13 +188,15 @@ def make_pdf(html: str, base: str) -> bytes:
         world = WebKit.WKContentWorld.pageWorld()
         return answer(lambda web, done: web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(body, {}, None, world, done), 30)
 
-    def shot(x: float, y: float, w: float, h: float):
+    def shot(x: float, y: float, w: float, h: float) -> bytes:
         def call(web, done):
             config = WebKit.WKPDFConfiguration.alloc().init()
             config.setRect_(Foundation.NSMakeRect(x, y, w, h))
             web.createPDFWithConfiguration_completionHandler_(config, done)
 
-        return answer(call, 30)
+        if not (pdf := answer(call, 30)):
+            raise PdfError("The PDF was not written. Try again.")
+        return bytes(pdf)
 
     def until_loaded():
         while not ask(LOADED):
@@ -195,27 +204,8 @@ def make_pdf(html: str, base: str) -> bytes:
                 raise PdfError("The page did not finish loading, so no PDF was made. Try again.")
             time.sleep(0.1)
 
-    on_main(load)
-    try:
-        end = time.monotonic() + WAIT
-        until_loaded()
-        wait_for(BROKEN)
-        boxes = json.loads(ask(BOXES) or "[]")
-        if boxes:
-            feet = footer(html, len(boxes))
-            strips = json.loads(ask(f"{FEET}({json.dumps([*feet, (width - left - right) / PT['px'], bottom / PT['px']])})")) if feet else []
-            until_loaded()  # the strips' own fonts
-            sheets = []
-            for n, (x, y, w, h, links) in enumerate(boxes):
-                pieces = [(shot(x, y, w, h), left, top), *([(shot(*strips[n]), left, height - bottom)] if strips else [])]
-                if not all(pdf for pdf, _, _ in pieces):
-                    raise PdfError("The PDF was not written. Try again.")
-                px = PT["px"]
-                sheets.append((pieces, [(left + lx * px, top + ly * px, lw * px, lh * px, url) for lx, ly, lw, lh, url in links]))
-            return composed(sheets, width, height)
-        # WebKit prints a page that has no box wider than the paper at 1.25 times the paper's width in CSS pixels, then
-        # shrinks it to the paper: 1px prints as 0.8pt, where Chrome prints 0.75pt. A zoom of the page makes up for it.
-        ask(f"document.documentElement.style.zoom = {0.75 / 0.8}; true")
+    def printed() -> bytes:
+        """The page through WebKit's print operation, which paginates it."""
         with tempfile.TemporaryDirectory(prefix="knowsis-pdf-") as folder:
             out = Path(folder, "page.pdf")
             ended = ended_delegate()
@@ -244,6 +234,40 @@ def make_pdf(html: str, base: str) -> bytes:
             if not ended.event.wait(max(1, end - time.monotonic())) or not ended.success or not out.exists():
                 raise PdfError("The PDF was not written. Try again.")
             return out.read_bytes()
+
+    def whole(make, pictures: int) -> bytes:
+        """What `make` answers once it holds the page's pictures. WebKit draws a large picture only from a copy decoded
+        at the size it draws it at, and leaves out one that has none yet, which it decodes then: so a PDF short of a
+        picture is made again. CoreGraphics writes each picture it draws once, and its transparency as one more that
+        the first names as its /SMask."""
+        while len(re.findall(rb"/Subtype\s*/Image\b", pdf := make())) - len(re.findall(rb"/SMask\s+\d+\s+\d+\s+R", pdf)) < pictures:
+            if time.monotonic() > end:
+                raise PdfError("A picture of the page did not come out in the PDF, so no PDF was made. Try again.")
+            time.sleep(0.05)
+        return pdf
+
+    on_main(load)
+    try:
+        end = time.monotonic() + WAIT
+        until_loaded()
+        wait_for(BROKEN)
+        boxes = json.loads(ask(BOXES) or "[]")
+        if over := [n for n, box in enumerate(boxes, 1) if box[6]]:  # the shot would cut it off
+            raise PdfError(f"Page {over[0]} of the PDF came out longer than the Studio laid it out, so no PDF was made. Try again.")
+        if boxes:
+            feet = footer(html, len(boxes))
+            strips = json.loads(ask(f"{FEET}({json.dumps([*feet, (width - left - right) / PT['px'], bottom / PT['px']])})")) if feet else []
+            until_loaded()  # the strips' own fonts
+            sheets = []
+            for n, (x, y, w, h, links, pictures, _) in enumerate(boxes):
+                pieces = [(whole(lambda: shot(x, y, w, h), pictures), left, top), *([(shot(*strips[n]), left, height - bottom)] if strips else [])]
+                px = PT["px"]
+                sheets.append((pieces, [(left + lx * px, top + ly * px, lw * px, lh * px, url) for lx, ly, lw, lh, url in links]))
+            return composed(sheets, width, height)
+        # WebKit prints a page that has no box wider than the paper at 1.25 times the paper's width in CSS pixels, then
+        # shrinks it to the paper: 1px prints as 0.8pt, where Chrome prints 0.75pt. A zoom of the page makes up for it.
+        ask(f"document.documentElement.style.zoom = {0.75 / 0.8}; true")
+        return whole(printed, int(ask(f"({PICTURES})(document.documentElement, -Infinity, Infinity)")))
     finally:
         on_main(lambda: view["holder"].close() if "holder" in view else None)
 
