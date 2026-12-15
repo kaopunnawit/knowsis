@@ -8,7 +8,7 @@ import { CORS, SIGNED_OUT, connect, openMenu, test } from './fixtures.ts';
 const QUESTION = 'How do you want to connect an AI?';
 const dialog = (page: Page) => page.getByRole('dialog', { name: QUESTION });
 
-const HEALTH = { ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' };
+const HEALTH = { ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' };
 const CAPABILITIES = { gpus: [], auto: null, whisperCpp: [] };
 /** A Companion whose ChatGPT sign-in the test steers by changing `plan`, as chatgpt.spec.ts does. */
 async function companion(page: Page, plan: { signedIn: boolean; email: string | null; planUsage: boolean }, models: unknown[] = [{ slug: 'gpt-6-luna' }]) {

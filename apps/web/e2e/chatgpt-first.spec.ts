@@ -22,7 +22,7 @@ async function companion(page: Page, plan: Plan, models: unknown[] | null = [{ s
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const call = `${route.request().method()} ${new URL(route.request().url()).pathname}`;
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body, headers: CORS });
-    if (call === 'GET /health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (call === 'GET /health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
     if (call === 'GET /capabilities') return json({ gpus: [], auto: null, whisperCpp: [] });
     if (call === 'GET /chatgpt') return json(plan);
     if (call === 'POST /chatgpt/sign-in') return answers.signIn === 'refused' ? route.abort('connectionrefused') : json({ started: true });
