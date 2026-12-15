@@ -42,8 +42,7 @@ describe('data/gallery.json', () => {
     expect(bad({ course: 'CVS SYS I' })).toThrow('data/gallery.json: examples.0.course: a course is its seven-digit code and its name, such as 3000266 CVS SYS I');
   });
 
-  it('takes a shared entry with and without a PDF, and has none yet in the file', () => {
-    expect(GALLERY.shared).toEqual([]);
+  it('takes a shared entry with and without a PDF, and a file with no shared list', () => {
     const parsed = parseGallery({ collections: [], examples: [example], shared: [shared, { ...shared, id: 'with-pdf', pdf: 'https://example.org/a-deck.pdf' }] });
     expect(parsed.shared.map((s) => [s.id, s.by, s.added, s.pdf])).toEqual([['a-shared-deck', 'Mali Example', '2026-12-14', undefined], ['with-pdf', 'Mali Example', '2026-12-14', 'https://example.org/a-deck.pdf']]);
     expect(parseGallery({ collections: [], examples: [example] }).shared).toEqual([]);

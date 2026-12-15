@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { expect } from '@playwright/test';
+import { type Page, expect } from '@playwright/test';
 import { openMenu, test } from './fixtures.ts';
 
 const SHARE = 'https://github.com/kaopunnawit/knowsis/issues/new?template=share.yml';
 const HEAD =
   'Pages that students made with Knowsis and chose to share, each listed after the maintainer looked at its link; the student named says they reviewed its Flags, but Knowsis has not checked it fact by fact, so check any medical content yourself.';
-// Made-up students and pages. The Gallery is bundled, so a test that needs entries serves the data file with them added.
+// Made-up students and pages.
 const heart = { id: 'fx-heart', kind: 'handout', title: 'Heart handouts', line: 'Follow-along handouts for the heart block.', url: 'https://mali-example.github.io/heart/', term: 'Y1_1', course: '3000266 CVS SYS I', by: 'Mali Example', added: '2026-12-14', pdf: 'https://mali-example.github.io/heart/heart.pdf' };
 const SHARED = [
   { ...heart, id: 'fx-nerve', kind: 'game', title: 'Nerve quiz', term: 'Y1_2', course: '3000278 NEUROSCIENCE', by: 'Chai Example', pdf: undefined, url: 'https://chai-example.github.io/nerve/' },
@@ -15,6 +15,8 @@ const SHARED = [
 
 type Example = { id: string; kind: string; title: string; url: string; term: string; course: string };
 const DATA = JSON.parse(readFileSync(new URL('../../../data/gallery.json', import.meta.url), 'utf8')) as { examples: Example[] };
+// The Gallery is bundled, so each test serves the data file with the shared list it needs, and the real list may hold any number of entries.
+const serve = (page: Page, shared: unknown[]) => page.route('**/data/gallery.json?import*', (route) => route.fulfill({ contentType: 'text/javascript', body: `export default ${JSON.stringify({ ...DATA, shared })}` }));
 // What the screen holds, worked out here from the data file: cases, games and flashcards, by term, then by course.
 const MISC = DATA.examples.filter((e) => ['case', 'game', 'flashcard'].includes(e.kind));
 const terms = [...new Set(MISC.map((e) => e.term))].sort();
@@ -23,6 +25,7 @@ const label = (term: string) => `Year ${term[1]} · Semester ${term[3]}`;
 
 test('Examples lists the cases, games and flashcards under their year and semester, then their subject', async ({ page }) => {
   expect(terms.length).toBeGreaterThan(1);
+  await serve(page, []);
   await page.goto('#/misc');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Examples');
   await expect(page.getByRole('heading', { level: 2 })).toHaveText([...terms.map(label), 'Shared by students']);
@@ -46,7 +49,7 @@ test('Examples lists the cases, games and flashcards under their year and semest
 });
 
 test('Shared by students says what it holds and, with nothing listed yet, how to share one, in place of an empty box', async ({ page }) => {
-  expect(DATA).not.toHaveProperty('shared.0');
+  await serve(page, []);
   await page.goto('#/misc');
   const shared = page.getByRole('region', { name: 'Shared by students' });
   await expect(shared.getByRole('heading', { level: 2 })).toHaveText('Shared by students');
@@ -60,7 +63,7 @@ test('Shared by students says what it holds and, with nothing listed yet, how to
 });
 
 test('Shared by students lists what students shared by year, semester and subject, with who shared it and a PDF where there is one', async ({ page }) => {
-  await page.route('**/data/gallery.json?import*', (route) => route.fulfill({ contentType: 'text/javascript', body: `export default ${JSON.stringify({ ...DATA, shared: SHARED })}` }));
+  await serve(page, SHARED);
   await page.route('**/gallery/fx-*.jpg', (route) => route.fulfill({ contentType: 'image/jpeg', body: readFileSync(new URL('../public/gallery/cvs-peer-tutoring.jpg', import.meta.url)) }));
   await page.goto('#/misc');
   const shared = page.getByRole('region', { name: 'Shared by students' });
