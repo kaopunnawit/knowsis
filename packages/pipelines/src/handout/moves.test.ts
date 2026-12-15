@@ -1,4 +1,4 @@
-import { type Connections, type ProviderId, automaticRoles, createGateway } from '@knowsis/ai';
+import { type Connections, type ProviderId, type Roles, automaticRoles, createGateway } from '@knowsis/ai';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { jobNumbers } from '../spent.ts';
@@ -55,6 +55,9 @@ const routerSays = (text: string) => ({
   usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
 });
 
+/** OpenRouter's answer when its model declines the request. */
+const routerDeclines = { ...routerSays(''), choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'content_filter' }] };
+
 /** Claude's answer, as the Anthropic API sends it. */
 const claudeSays = (text: string) => ({ id: 'm1', type: 'message', role: 'assistant', model: 'm', content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 5, output_tokens: 1 } });
 /** The plan's answer when its model declines the request. */
@@ -65,23 +68,27 @@ const planDeclines = { id: 'resp_1', object: 'response', created_at: 1, status: 
  * in the wrong shape, and `declines` which it refuses; `heard` is the run's line, each request and each note it shows in
  * the order they happen.
  */
-function run(connections: Connections, options: { planModels?: string[]; fails: (model: string, body: string) => boolean; declines?: (model: string, body: string) => boolean }) {
+function run(connections: Connections, options: { planModels?: string[]; pick?: Partial<Roles>; fails: (model: string, body: string) => boolean; declines?: (model: string, body: string) => boolean }) {
   const connected = new Set(Object.keys(connections) as ProviderId[]);
   const automatic = automaticRoles(connected, { planModels: options.planModels ?? [] });
+  // A Role picked by hand has no next models, as `ai.ts` builds them.
+  const picked = options.pick ?? {};
+  const spares = Object.fromEntries(Object.entries(automatic.spares).filter(([role]) => !(role in picked)));
   const heard: string[] = [];
+  let saved = toWrite();
   const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     const body = String(init?.body);
     const model = (JSON.parse(body) as { model: string }).model;
     heard.push(`${new URL(url).host} ${model}`);
     const text = options.fails(model, body) ? '{"sections":' : JSON.stringify(reply(body));
-    const says = url.startsWith(PLAN) ? (options.declines?.(model, body) ? planDeclines : planSays(text)) : url.includes('anthropic') ? claudeSays(text) : routerSays(text);
+    const says = url.startsWith(PLAN) ? (options.declines?.(model, body) ? planDeclines : planSays(text)) : url.includes('anthropic') ? claudeSays(text) : options.declines?.(model, body) ? routerDeclines : routerSays(text);
     return new Response(JSON.stringify(says), { headers: { 'content-type': 'application/json' } });
   }) as typeof globalThis.fetch;
-  const gateway = createGateway({ connections, roles: automatic.roles, fallbacks: automatic.fallbacks, spares: automatic.spares, fetch });
+  const gateway = createGateway({ connections, roles: { ...automatic.roles, ...picked }, fallbacks: automatic.fallbacks, spares, fetch });
   const measure = async () => ({ overflow: [], diagramErrors: [] });
-  const done = runHandout(toWrite(), { gateway, pdf: async () => new Uint8Array(), image: async () => new Uint8Array([1]), save: async () => {}, measure, progress: (text) => heard.push(text) });
-  return { heard, done };
+  const done = runHandout(toWrite(), { gateway, pdf: async () => new Uint8Array(), image: async () => new Uint8Array([1]), save: async (job) => void (saved = job), measure, progress: (text) => heard.push(text) });
+  return { heard, done, saved: () => saved };
 }
 
 const PLAN_AND_CLAUDE: Connections = { chatgpt: { baseURL: PLAN }, anthropic: { apiKey: 'sk-ant-test' } };
@@ -157,6 +164,24 @@ describe('a Stage whose model fails in a way another model of its Connection may
     await expect(done).rejects.toMatchObject({ problem: 'bad-output', message: expect.stringContaining('GPT-6.2 Sol via OpenRouter') });
     expect(heard).toContain('openrouter.ai google/gemini-4-hydrogen');
     expect(checks).toEqual(['openai/gpt-6.2-sol', 'openai/gpt-6.2-sol']);
+  });
+
+  it('on OpenRouter with a writer picked by hand, stops the fact-check with the verifier’s refusal rather than have the refusal fallback, the writer’s own model, check its page, and passes no Claim', async () => {
+    const checks: string[] = [];
+    const { done, saved } = run({ openrouter: { apiKey: 'sk-or-test' } }, {
+      pick: { writer: { provider: 'openrouter', model: 'google/gemini-4-hydrogen' } },
+      fails: (model, body) => {
+        if (body.includes('You check')) checks.push(model);
+        return false;
+      },
+      declines: (model, body) => model === 'openai/gpt-6.2-sol' && body.includes('You check'),
+    });
+
+    await expect(done).rejects.toMatchObject({ problem: 'refused', message: 'GPT-6.2 Sol via OpenRouter declined this request.' });
+    expect(checks).toEqual(['openai/gpt-6.2-sol']);
+    // The Stage did not finish, and no Claim has a Verdict: a Continue asks the check again.
+    expect(saved().done).not.toContain('factcheck');
+    expect(saved().verdicts).toEqual([]);
   });
 
   it('keeps the move in the record when the model it moved to declines and the refusal fallback answers on another Connection', async () => {
