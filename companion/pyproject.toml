@@ -30,7 +30,8 @@ nvidia = ["nvidia-cublas-cu12"]
 dev = ["pytest>=8", "ruff>=0.6"]
 # Builds the Knowsis App's download (.github/workflows/app.yml).
 # Pillow lets PyInstaller make the program's icon from the Studio's home-screen picture.
-app = ["pyinstaller>=6.11", "pillow>=10"]
+# pywebview shows the Studio in the App's own window, on the system's web view (WKWebView, WebView2).
+app = ["pyinstaller>=6.11", "pillow>=10", "pywebview>=6.2"]
 
 [project.scripts]
 knowsis-companion = "knowsis_companion.cli:main"
