@@ -204,7 +204,8 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       // Only the Role's own model moves: to the next models of its Connection, two at most, never of a family the request avoids.
       const movable = sameModel(primary, own);
       // ADR 0004, with the Roles in use, hand picks included: a verifier never moves to the family of a writer or planner it
-      // does not share, and moves first to a model that wrote nothing in this run; a writer or planner, to the verifier's family last.
+      // does not share, and moves first to a model that wrote nothing in this run; a writer or planner takes its next models of
+      // the verifier's family after those of other families. A refusal fallback of the family a verifier must not move to is no answer.
       const theirs = role === 'verifier' ? [roles.writer, roles.planner].flatMap((c) => (c && familyOf(c) !== familyOf(own) ? [familyOf(c)] : [])) : [];
       const later = (c: ModelChoice) => (role === 'verifier' ? wrote.has(named(c)) : (role === 'planner' || role === 'writer') && !!roles.verifier && familyOf(c) === familyOf(roles.verifier));
       const next = (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c)) && !theirs.includes(familyOf(c))).sort((a, b) => Number(later(a)) - Number(later(b)));

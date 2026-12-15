@@ -130,7 +130,7 @@ describe('Lecture Job', () => {
       generate: async (request) => {
         const answer = await recorded.generate(request);
         if (request.task !== 'lecture.transcribe') return answer;
-        // The second window's model answers in the wrong shape, and the run stays on the model that took it over.
+        // The second window's own model answers in the wrong shape, so the next model answers it, and the format names both.
         return windows++ === 0 ? { ...answer, model: own } : { ...answer, model: spare, moved: { own, role: 'transcriber', left: [] } };
       },
     };
