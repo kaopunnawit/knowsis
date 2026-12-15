@@ -38,19 +38,19 @@ const answers = (...say: Array<(left: string, right: string) => string>) => {
   let n = 0;
   return model((text, read) => (read ? say[n++]!(...halves(read)) : 'ready'));
 };
-const at = (reads: ModelCheck['reads'], late?: true): ModelCheck => ({ reads, on: '2026-12-15T09:00:00.000Z', ...(late ? { late } : {}), v: CHECK_VERSION });
+const at = (reads: ModelCheck['reads'], late?: number): ModelCheck => ({ reads, on: '2026-12-15T09:00:00.000Z', ...(late ? { late } : {}), v: CHECK_VERSION });
 
 describe('the model check', () => {
-  it('a plan model that answers the word and names the colours of two pictures reads images; it went through the Knowsis App as a Job’s request does, three times', async () => {
+  it('a plan model that answers the word and names the colours of four pictures reads images; it went through the Knowsis App as a Job’s request does, five times', async () => {
     const { fetch, asked } = model(sees);
-    expect(await checkModel(nova, PLAN, { fetch, picture, random, now })).toEqual({ check: at('images'), asked: 3, drawn: true });
-    expect(asked.map((a) => a.url)).toEqual(Array(3).fill('http://127.0.0.1:8780/chatgpt/v1/responses'));
+    expect(await checkModel(nova, PLAN, { fetch, picture, random, now })).toEqual({ check: at('images'), asked: 5, drawn: true });
+    expect(asked.map((a) => a.url)).toEqual(Array(5).fill('http://127.0.0.1:8780/chatgpt/v1/responses'));
     // The plan's terms: nothing stored, the system text as instructions.
     for (const { body } of asked) expect(body).toMatchObject({ model: 'gpt-7-nova', store: false, instructions: expect.any(String) });
-    expect(asked.map((a) => a.raw.includes('input_image'))).toEqual([false, true, true]);
-    // The two pictures are of different pairs of colours, so the same answer twice is never right twice.
+    expect(asked.map((a) => a.raw.includes('input_image'))).toEqual([false, true, true, true, true]);
+    // Each picture's pair of colours differs from the one before, so the same answer twice is never right twice.
     const read = (a: Asked) => atob(/data:image\/png;base64,([A-Za-z0-9+/=]+)/.exec(a.raw)![1]!);
-    expect(read(asked[1]!)).not.toBe(read(asked[2]!));
+    for (let i = 2; i < 5; i++) expect(read(asked[i]!)).not.toBe(read(asked[i - 1]!));
   });
 
   it('one that answers the word but says it cannot see the picture, guesses, or names a side wrong, writes only; one that names each colour with its side, or in another plain word, reads', async () => {
@@ -62,7 +62,7 @@ describe('the model check', () => {
       expect((await checkModel(nova, PLAN, { fetch: guesser.fetch, picture, random, now })).check, guess).toEqual(at('text'));
     }
     // Right to left with no side named is read as left to right, so it is wrong.
-    const backwards = answers((l, r) => `${r}, ${l}`, (l, r) => `${r}, ${l}`);
+    const backwards = answers(...Array(4).fill((l: string, r: string) => `${r}, ${l}`));
     expect((await checkModel(nova, PLAN, { fetch: backwards.fetch, picture, random, now })).check).toEqual(at('text'));
     const plain = { green: 'lime', blue: 'navy', red: 'crimson' } as Record<string, string>;
     for (const say of [
@@ -70,20 +70,15 @@ describe('the model check', () => {
       (l: string, r: string) => `${r} on the right, ${l} on the left`,
       (l: string, r: string) => `From left to right: ${plain[l] ?? l}, ${plain[r] ?? r}.`,
     ]) {
-      const right = answers(say, say);
+      const right = answers(say, say, say, say);
       expect((await checkModel(nova, PLAN, { fetch: right.fetch, picture, random, now })).check, say('l', 'r')).toEqual(at('images'));
     }
   });
 
-  it('a model its last check did not see read a picture names four before it reads images, and one that did is downgraded when it misses one', async () => {
+  it('every check, the first included, needs all four pictures named: three right and one wrong writes only', async () => {
     const right = (l: string, r: string) => `${l}, ${r}`;
-    const wrong = () => 'black, white';
-    const lucky = answers(right, right, wrong);
-    expect(await checkModel(nova, PLAN, { fetch: lucky.fetch, picture, random, now, before: at('text') })).toMatchObject({ check: at('text'), asked: 4 });
-    const reads = answers(right, right, right, right);
-    expect(await checkModel(nova, PLAN, { fetch: reads.fetch, picture, random, now, before: at('text') })).toMatchObject({ check: at('images'), asked: 5 });
-    const misses = answers(right, wrong);
-    expect(await checkModel(nova, PLAN, { fetch: misses.fetch, picture, random, now, before: at('images') })).toMatchObject({ check: at('text'), asked: 3 });
+    const lucky = answers(right, right, right, () => 'black, white');
+    expect(await checkModel(nova, PLAN, { fetch: lucky.fetch, picture, random, now })).toEqual({ check: at('text'), asked: 5, drawn: true });
   });
 
   it('an embedding model Ollama will not chat with is asked once and used for nothing; nor is one whose answer is not the word', async () => {
@@ -102,8 +97,8 @@ describe('the model check', () => {
           ? model(sees).fetch(_, init)
           : new Promise<Response>((_, fail) => init?.signal?.addEventListener('abort', () => fail(init.signal!.reason)))) as typeof globalThis.fetch;
     const local = { provider: 'local', model: 'llava:13b' } as const;
-    expect(await checkModel(local, LOCAL, { fetch: slow(() => false), picture, random, now, wait: 20 })).toEqual({ check: at('nothing', true), asked: 1, drawn: true });
-    expect(await checkModel(local, LOCAL, { fetch: slow((body) => !body.includes('image')), picture, random, now, wait: 20 })).toEqual({ check: at('text', true), asked: 2, drawn: true });
+    expect(await checkModel(local, LOCAL, { fetch: slow(() => false), picture, random, now, wait: 20 })).toEqual({ check: at('nothing', 1), asked: 1, drawn: true });
+    expect(await checkModel(local, LOCAL, { fetch: slow((body) => !body.includes('image')), picture, random, now, wait: 20 })).toEqual({ check: at('text', 1), asked: 2, drawn: true });
   });
 
   it('a picture that cannot be drawn is not asked about, and the model writes only', async () => {

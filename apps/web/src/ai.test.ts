@@ -1,3 +1,4 @@
+import { CHECK_VERSION } from '@knowsis/ai/catalog';
 import { expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 
@@ -19,7 +20,7 @@ it('never keeps the ChatGPT plan’s Connection or its models, which are read fr
 
 it('keeps what each model check saw, so a model is asked once, and hands it to the gateway, which sends a picture only to a model it saw read one', async () => {
   const { gateway } = await import('./ai.ts');
-  const check = { reads: 'images' as const, on: '2026-12-15', v: 1 };
+  const check = { reads: 'images' as const, on: '2026-12-15T09:00:00.000Z', v: CHECK_VERSION };
   ai.choices.checks = { 'local:llava:13b': check };
   await nextTick();
   expect(JSON.parse(stored.get('synapse.ai')!)).toMatchObject({ checks: { 'local:llava:13b': check } });
@@ -57,7 +58,7 @@ it('can write once a connected model fills the writer Role, which a model server
   expect(only(LOCAL, { localModels: ['gpt-oss:20b'] })).toBe(true);
   expect(only(PLAN, { planModels: ['a-model-of-tomorrow'] })).toBe(false);
   // Its model check, kept in this browser, saw it write.
-  const wrote = { 'chatgpt:a-model-of-tomorrow': { reads: 'text' as const, on: '2026-12-15', v: 1 } };
+  const wrote = { 'chatgpt:a-model-of-tomorrow': { reads: 'text' as const, on: '2026-12-15T09:00:00.000Z', v: CHECK_VERSION } };
   expect(only(PLAN, { planModels: ['a-model-of-tomorrow'], checks: wrote })).toBe(true);
   expect(only(PLAN, { planModels: ['gpt-6-luna'] })).toBe(true);
   // A key is a Connection whatever its last test said, as Home's Ready and the sidebar read it.
@@ -166,12 +167,24 @@ it('runs Automatic on the main provider the person chose, falls back to the firs
   expect(roles.value).toEqual(budget);
 });
 
-it('drops a stored model check it cannot read, and keeps every other choice, hand picks included', async () => {
-  const picked = { writer: { provider: 'local', model: 'llava:13b' } };
-  const kept = { 'local:phi4:14b': { reads: 'text', on: '2026-12-15', v: 1 } };
-  stored.set('synapse.ai', JSON.stringify({ preset: 'automatic', main: 'local', localModels: ['llava:13b'], overrides: picked, checks: { ...kept, 'local:llava:13b': { reads: 'images', on: 'yesterday', v: 1 } } }));
+it('drops a stored model check it cannot read, such as one an earlier version kept by the day, and keeps every other choice, hand picks included', async () => {
+  const picked = { writer: { provider: 'local', model: 'phi4:14b' } };
+  const kept = { 'local:phi4:14b': { reads: 'text', on: '2026-12-15T09:00:00.000Z', v: CHECK_VERSION } };
+  stored.set('synapse.ai', JSON.stringify({ preset: 'automatic', main: 'local', localModels: ['llava:13b'], overrides: picked, checks: { ...kept, 'local:llava:13b': { reads: 'images', on: '2026-12-15', v: 1 } } }));
   vi.resetModules();
   const { ai: loaded } = await import('./ai.ts');
   expect(loaded.choices).toMatchObject({ main: 'local', localModels: ['llava:13b'], overrides: picked });
   expect(loaded.choices.checks).toEqual(kept);
+});
+
+it('counts a stored check of another version for nothing, even one that says it read images', async () => {
+  const llava = (v: number) => ({ 'local:llava:13b': { reads: 'images', on: '2026-12-15T09:00:00.000Z', v } });
+  stored.set('synapse.connections', JSON.stringify({ local: { baseURL: 'http://localhost:11434/v1' } }));
+  // Version 1 asked about fewer pictures, so what it saw is asked again.
+  for (const [v, vision] of [[1, undefined], [CHECK_VERSION, { provider: 'local', model: 'llava:13b' }]] as const) {
+    stored.set('synapse.ai', JSON.stringify({ preset: 'automatic', localModels: ['llava:13b'], checks: llava(v) }));
+    vi.resetModules();
+    const { automatic } = await import('./ai.ts');
+    expect(automatic.value.roles.vision, `v${v}`).toEqual(vision);
+  }
 });

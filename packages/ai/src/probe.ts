@@ -99,24 +99,24 @@ function namesBoth(answer: string, [left, right]: Pair): boolean {
 
 /** What one model check found: the check to keep, the requests it took, and whether the browser could draw its picture. */
 export type CheckFound = { check: ModelCheck; asked: number; drawn: boolean };
-type CheckOptions = { fetch?: typeof globalThis.fetch; signal?: AbortSignal; before?: ModelCheck | undefined; picture?: typeof twoHalves; random?: () => number; now?: Date; wait?: number };
+type CheckOptions = { fetch?: typeof globalThis.fetch; signal?: AbortSignal; picture?: typeof twoHalves; random?: () => number; now?: Date; wait?: number };
 
 /**
  * Asks a model the catalog does not know its model check (ADR 0004), the way a Job's request goes (the plan through the
- * Knowsis App): one word of text, then, while it answers right, the colours of two pictures, each of another pair than the
- * one before; four when its last check (`before`) did not see it read one, so a lucky check never undoes another. The same
- * answer each time never passes; a random one passes two in 900, four in 810,000. A question with no answer in time
- * (`late`), or an error, is not passed. A cancel throws.
+ * Knowsis App): one word of text, then, while it answers right, the colours of four pictures, each of another pair than
+ * the one before. The same answer each time never passes; a random one passes one time in 810,000, so even 30 models
+ * that guess, on one server, are trusted about once in 27,000 first checks. A question with no answer in time (`late`),
+ * or an error, is not passed. A cancel throws.
  */
 export async function checkModel(
   choice: ModelChoice,
   connections: Connections,
-  { fetch, signal, before, picture = twoHalves, random = Math.random, now = new Date(), wait = CHECK_WAIT }: CheckOptions = {},
+  { fetch, signal, picture = twoHalves, random = Math.random, now = new Date(), wait = CHECK_WAIT }: CheckOptions = {},
 ): Promise<CheckFound> {
   let asked = 0;
   let late = false;
   let drawn = true;
-  const saw = (reads: ModelCheck['reads']): CheckFound => ({ check: { reads, on: now.toISOString(), ...(late ? { late } : {}), v: CHECK_VERSION }, asked, drawn });
+  const saw = (reads: ModelCheck['reads']): CheckFound => ({ check: { reads, on: now.toISOString(), ...(late ? { late: 1 } : {}), v: CHECK_VERSION }, asked, drawn });
   const ask = async (content: UserContent): Promise<string> => {
     signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(wait);
@@ -140,7 +140,7 @@ export async function checkModel(
   };
   if (!/\bready\b/.test(await ask('Reply with the single word: ready'))) return saw('nothing');
   let pair: Pair | undefined;
-  for (let n = before?.v === CHECK_VERSION && before.reads !== 'images' ? 4 : 2; n > 0; n--) {
+  for (let n = 4; n > 0; n--) {
     const others = PAIRS.filter((p) => p !== pair);
     pair = others[Math.floor(random() * others.length)]!;
     const data = await picture(...pair).catch(() => undefined);
