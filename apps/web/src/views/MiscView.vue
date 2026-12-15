@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ExampleCard from '../components/ExampleCard.vue';
+import SharedExamples from '../components/SharedExamples.vue';
 import { GALLERY, byCourse } from '../gallery.ts';
 
 // What is neither a handout nor a deck: the cases, games and flashcards, found the way a student looks for them.
@@ -23,6 +24,8 @@ const terms = byCourse(GALLERY.examples.filter((e) => e.kind === 'case' || e.kin
       </ul>
     </div>
   </section>
+
+  <SharedExamples />
 </template>
 
 <style scoped>

@@ -26,15 +26,20 @@ export const local = reactive<{ checked: boolean; version?: string; capabilities
 const PLAN_MIN_VERSION = '0.1.3';
 const numbers = (version: string) => (/^(\d+)\.(\d+)\.(\d+)/.exec(version) ?? []).slice(1).map(Number);
 
-/** What to tell a person whose Knowsis App is too old for the plan; absent while it is new enough, and while none answers. */
-export const oldApp = computed(() => {
+/** Why the plan is set aside, in one sentence, while the Knowsis App is too old for it; absent while it is new enough, and while none answers. */
+export const oldAppCause = computed(() => {
   const [have, need] = [numbers(local.version ?? ''), numbers(PLAN_MIN_VERSION)];
   const at = have.findIndex((n, i) => n !== need[i]);
   if (at < 0 || have[at]! > need[at]!) return undefined;
-  return (
-    `The Knowsis App on this computer is version ${local.version}, and making material on a ChatGPT plan needs ${PLAN_MIN_VERSION} or newer. ` +
-    `${APP_DOWNLOAD.words}, then reload this page. If an older copy of the App is still on this computer, quit it and remove it, so the new one is the one that opens.`
-  );
+  return `The Knowsis App on this computer is version ${local.version}, and making material on a ChatGPT plan needs ${PLAN_MIN_VERSION} or newer.`;
+});
+
+/** What to tell a person whose Knowsis App is too old for the plan, in the order they do it: the cause, then the steps. */
+export const oldApp = computed(() => {
+  if (!oldAppCause.value) return undefined;
+  const { words, firstRun, steps } = APP_DOWNLOAD;
+  // A system with numbered steps has them listed under the message; one without has what it asks of a person in a sentence.
+  return `${oldAppCause.value} Quit the Knowsis App and remove any older copy of it from this computer, so the new one is the one that opens. ${words}.${steps.length ? '' : ` ${firstRun}`} Then reload this page.`;
 });
 
 /** What every screen says in place of how to get the Knowsis App while the browser stands in the way. */

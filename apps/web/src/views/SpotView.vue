@@ -6,10 +6,11 @@ import RunControls from '../components/RunControls.vue';
 import { gateway } from '../ai.ts';
 import RunProgress from '../components/RunProgress.vue';
 import { errorText } from '../errors.ts';
-import { printSpotTest } from '../files.ts';
+import { SPOT_NOTICE, download, printSpotTest } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listSpots, opened, putFile, saveSpot, showing, updateJob } from '../jobs.ts';
 import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
+import { slug } from '../job-zip.ts';
 import { numbersLine } from '../numbers.ts';
 import { renderPdf } from '../pdf.ts';
 import { followRun, haltRun, halting, newRun, readDone, runOnce } from '../runs.ts';
@@ -161,6 +162,21 @@ async function print() {
     printing.value = false;
   }
 }
+
+/** One web page file at a time: a second click while the first is being made would save it twice. */
+const saving = ref(false);
+async function downloadPage() {
+  if (!job.value || printLock.value || saving.value) return;
+  saving.value = true;
+  error.value = undefined;
+  try {
+    download(`${slug(job.value.title) || 'spot'}-spot-test.html`, await spotHtml(job.value, true), 'text/html');
+  } catch (e) {
+    error.value = errorText(e, 'Saving the web page');
+  } finally {
+    saving.value = false;
+  }
+}
 </script>
 
 <template>
@@ -169,10 +185,12 @@ async function print() {
       <p class="crumbs"><span>Spot test</span></p>
       <h1>{{ job?.title ?? 'Spot test' }}</h1>
       <p class="lede">Turn a spot-test answer key and your lecture handouts into a printable PDF that alternates each station's question page and its answer page.</p>
+      <p v-if="job" class="lede">{{ SPOT_NOTICE }}</p>
       <p v-if="numbers" class="lede">{{ numbers }}</p>
     </div>
     <div class="actions">
       <button v-if="job" class="btn btn-primary" type="button" :disabled="Boolean(printLock) || running || printing" :title="printLock" @click="print">{{ printing ? 'Preparing PDF…' : 'Print the PDF' }}</button>
+      <button v-if="job" class="btn" type="button" :disabled="Boolean(printLock) || running || saving" :title="printLock" @click="downloadPage">Download web page</button>
       <RouterLink v-if="job?.done.includes('factcheck') && job.flags.length" class="btn" :to="{ path: '/spot/review', query: { job: job.id } }">
         {{ openFlags ? `Review ${openFlags} flag${openFlags === 1 ? '' : 's'}` : 'See the Review' }}
       </RouterLink>

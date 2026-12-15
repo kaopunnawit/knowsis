@@ -19,16 +19,26 @@ describe('errorText', () => {
     expect(errorText(new DOMException('The transaction was aborted.', 'AbortError'), 'Starting the handout')).toBe('The transaction was aborted.');
   });
 
-  it('names an App too old for the plan as the likely cause when a plan request comes back in the wrong shape', () => {
-    const wrongShape = new GatewayError('bad-output', 'GPT-6.2 Sol returned an answer in the wrong shape twice. Try again, or pick another model for this Role.', 'chatgpt');
+  it('names an App too old for the plan when a Role that runs on the plan cannot start, though the person is signed in', () => {
+    const signIn = new GatewayError('missing-key', 'Sign in with ChatGPT in AI connections to use GPT-6 Luna.', 'chatgpt');
     local.version = '0.1.2';
-    expect(errorText(wrongShape, 'Running the handout')).toMatch(/^GPT-6\.2 Sol returned an answer in the wrong shape twice\..* Most likely the Knowsis App is too old\. The Knowsis App on this computer is version 0\.1\.2, /);
-    // Another provider's answer, or another kind of failure, is not the App's.
-    expect(errorText(new GatewayError('bad-output', 'Claude returned the wrong shape.', 'anthropic'), 'Running the handout')).toBe('Claude returned the wrong shape.');
-    expect(errorText(new GatewayError('offline', 'Could not reach ChatGPT.', 'chatgpt'), 'Running the handout')).toBe('Could not reach ChatGPT.');
+    expect(errorText(signIn, 'Running the handout')).toMatch(/^The Knowsis App on this computer is version 0\.1\.2, and making material on a ChatGPT plan needs 0\.1\.3 or newer\. /);
+    expect(errorText(signIn, 'Running the handout')).not.toContain('Sign in with ChatGPT');
+    // A key that is missing, or an error that is another's, is not the App's doing.
+    expect(errorText(new GatewayError('missing-key', 'Add your Anthropic key in AI connections.', 'anthropic'), 'Running the handout')).toBe('Add your Anthropic key in AI connections.');
+    expect(errorText(new GatewayError('bad-output', 'GPT-6 Luna returned the wrong shape.', 'chatgpt'), 'Running the handout')).toBe('GPT-6 Luna returned the wrong shape.');
     local.version = '0.1.3';
-    expect(errorText(wrongShape, 'Running the handout')).toBe(wrongShape.message);
+    expect(errorText(signIn, 'Running the handout')).toBe(signIn.message);
     delete local.version;
-    expect(errorText(wrongShape, 'Running the handout')).toBe(wrongShape.message);
+    expect(errorText(signIn, 'Running the handout')).toBe(signIn.message);
+  });
+
+  it('adds that App as a cause when nothing connected can fill a Role, and keeps what the person is told to do', () => {
+    const noRole = new GatewayError('no-role', 'Nothing you connected can read page images yet. In AI connections, add an AI key or a local model that reads images, or pick a vision model.');
+    local.version = '0.1.2';
+    expect(errorText(noRole, 'Starting the handout')).toMatch(/^Nothing you connected can read page images yet\. In AI connections, add .* a vision model\. The Knowsis App on this computer is version 0\.1\.2, /);
+    local.version = '0.1.3';
+    expect(errorText(noRole, 'Starting the handout')).toBe(noRole.message);
+    delete local.version;
   });
 });

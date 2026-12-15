@@ -5,7 +5,7 @@ import LocalReport from './LocalReport.vue';
 import { automaticRunsOn, canWrite, missing, roles, stuck, unlisted } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
-import { REACH, detectCompanion, local, oldApp } from '../companion.ts';
+import { REACH, detectCompanion, local, oldApp, oldAppCause } from '../companion.ts';
 import { KEY_ROWS, type KeyProvider, OLLAMA_ADDRESS, drafts, report, save, saveLocal, setup, tests } from '../connections.ts';
 
 // `warn`: closing the question with nothing connected warns first, as it does until the tab chooses to look around.
@@ -99,7 +99,7 @@ const doneLine = computed(() =>
       <h2 id="connect-h" tabindex="-1">How do you want to connect an AI?</h2>
       <template v-if="!way">
         <button v-for="(w, i) in WAYS" :key="w.id" class="way sheet" :class="{ recommended: i === 0 }" type="button" :data-way="w.id" :autofocus="i === 0" @click="step(w)">
-          <span><b>{{ w.name }}</b> <span v-if="i === 0" class="tag recommended">Recommended</span></span><span class="meta">{{ w.who }}</span>
+          <span><b>{{ w.name }}</b> <span v-if="i === 0" class="tag recommended">Recommended</span></span><span class="meta">{{ w.who }} {{ w.id === 'chatgpt' ? oldAppCause : '' }}</span>
         </button>
         <div class="actions"><button class="btn btn-quiet" type="button" @click="connectEl?.close()">Not now</button></div>
       </template>
