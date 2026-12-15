@@ -392,6 +392,33 @@ describe('a model that fails in a way another model of its Connection may get pa
     expect(seen.map(modelOf)).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna']);
   });
 
+  it('leaves the next models it was given as they were, so the next run asks the same ones', async () => {
+    const spares = { writer: [luna, astra] };
+    const { fetch, seen } = fakeFetch(() => ({ json: wrongShape }));
+    for (const _ of [1, 2]) await plan(spares, fetch).generate(request).catch(() => undefined);
+
+    const each = ['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.2-astra'];
+    expect(seen.map(modelOf)).toEqual([...each, ...each]);
+    expect(spares).toEqual({ writer: [luna, astra] });
+  });
+
+  describe('a failure another model of the Connection would meet too', () => {
+    afterEach(() => void vi.useRealTimers());
+    it.each([
+      [429, 'rate-limit', { error: { message: 'Rate limit reached for requests.', type: 'requests', code: 'rate_limit_exceeded' } }],
+      [503, 'provider-down', { error: { message: 'The server is overloaded.', type: 'server_error' } }],
+    ] as const)('such as HTTP %i, never moves (%s)', async (status, problem, body) => {
+      vi.useFakeTimers();
+      const own = { provider: 'openai', model: 'gpt-6.2-sol' } as const;
+      const { fetch, seen } = fakeFetch(() => ({ status, json: body }));
+      const outcome = createGateway({ connections, roles: { writer: own }, spares: { writer: [{ provider: 'openai', model: 'gpt-6-luna' }] }, fetch }).generate(request).catch((e: unknown) => e);
+      await vi.runAllTimersAsync();
+
+      expect(await outcome).toMatchObject({ problem });
+      expect(new Set(seen.map(modelOf))).toEqual(new Set(['gpt-6.2-sol']));
+    });
+  });
+
   it('asks the Role’s own model again, last, when the model the run moved to fails', async () => {
     let asks = 0;
     const { fetch, seen } = fakeFetch((s) => ({ json: modelOf(s) === 'gpt-6.2-sol' || asks++ > 0 ? wrongShape : openaiResponse(json(topic)) }));

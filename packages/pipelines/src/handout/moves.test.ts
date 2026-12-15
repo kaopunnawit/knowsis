@@ -55,11 +55,17 @@ const routerSays = (text: string) => ({
   usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
 });
 
+/** Claude's answer, as the Anthropic API sends it. */
+const claudeSays = (text: string) => ({ id: 'm1', type: 'message', role: 'assistant', model: 'm', content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_details: null, usage: { input_tokens: 5, output_tokens: 1 } });
+/** The plan's answer when its model declines the request. */
+const planDeclines = { id: 'resp_1', object: 'response', created_at: 1, status: 'incomplete', incomplete_details: { reason: 'content_filter' }, model: 'm', output: [], usage: { input_tokens: 5, output_tokens: 0, total_tokens: 5 } };
+
 /**
  * Runs the handout's last three Stages on Automatic for these Connections. `fails` says which requests a model answers
- * in the wrong shape; `heard` is the run's line, each request and each note it shows in the order they happen.
+ * in the wrong shape, and `declines` which it refuses; `heard` is the run's line, each request and each note it shows in
+ * the order they happen.
  */
-function run(connections: Connections, options: { planModels?: string[]; fails: (model: string, body: string) => boolean }) {
+function run(connections: Connections, options: { planModels?: string[]; fails: (model: string, body: string) => boolean; declines?: (model: string, body: string) => boolean }) {
   const connected = new Set(Object.keys(connections) as ProviderId[]);
   const automatic = automaticRoles(connected, { planModels: options.planModels ?? [] });
   const heard: string[] = [];
@@ -69,7 +75,8 @@ function run(connections: Connections, options: { planModels?: string[]; fails: 
     const model = (JSON.parse(body) as { model: string }).model;
     heard.push(`${new URL(url).host} ${model}`);
     const text = options.fails(model, body) ? '{"sections":' : JSON.stringify(reply(body));
-    return new Response(JSON.stringify(url.startsWith(PLAN) ? planSays(text) : routerSays(text)), { headers: { 'content-type': 'application/json' } });
+    const says = url.startsWith(PLAN) ? (options.declines?.(model, body) ? planDeclines : planSays(text)) : url.includes('anthropic') ? claudeSays(text) : routerSays(text);
+    return new Response(JSON.stringify(says), { headers: { 'content-type': 'application/json' } });
   }) as typeof globalThis.fetch;
   const gateway = createGateway({ connections, roles: automatic.roles, fallbacks: automatic.fallbacks, spares: automatic.spares, fetch });
   const measure = async () => ({ overflow: [], diagramErrors: [] });
@@ -135,6 +142,39 @@ describe('a Stage whose model fails in a way another model of its Connection may
     ]);
     expect(jobNumbers(job).stoodIn).toEqual([{ from: 'openrouter:anthropic/claude-sonnet-5.5', to: 'openrouter:openai/gpt-6.2-sol', times: 2 }]);
     expect(job.verdicts.filter((v) => v.claimId.startsWith('t1.')).map((v) => v.model)).not.toContain('openrouter:openai/gpt-6.2-sol');
+  });
+
+  it('on OpenRouter, never has a page checked by the family that wrote it, even when the verifier’s own model fails', async () => {
+    const checks: string[] = [];
+    const { heard, done } = run({ openrouter: { apiKey: 'sk-or-test' } }, {
+      fails: (model, body) => {
+        if (body.includes('You check')) checks.push(model);
+        return (model === 'anthropic/claude-sonnet-5.5' && writing(body)) || (model === 'openai/gpt-6.2-sol' && body.includes('You check'));
+      },
+    });
+
+    // Gemini wrote the page in Claude's place, so its Claims must not go to Gemini, the verifier's next model: the Stage stops instead.
+    await expect(done).rejects.toMatchObject({ problem: 'bad-output', message: expect.stringContaining('GPT-6.2 Sol via OpenRouter') });
+    expect(heard).toContain('openrouter.ai google/gemini-4-hydrogen');
+    expect(checks).toEqual(['openai/gpt-6.2-sol', 'openai/gpt-6.2-sol']);
+  });
+
+  it('keeps the move in the record when the model it moved to declines and the refusal fallback answers on another Connection', async () => {
+    const { heard, done } = run(PLAN_AND_CLAUDE, {
+      planModels: ['gpt-6.2-sol', 'gpt-6-luna'],
+      fails: (model, body) => model === 'gpt-6.2-sol' && writing(body),
+      declines: (model, body) => model === 'gpt-6-luna' && writing(body),
+    });
+    const job = await done;
+
+    expect(heard.slice(0, 5)).toEqual(['127.0.0.1:8780 gpt-6.2-sol', '127.0.0.1:8780 gpt-6.2-sol', MOVED, '127.0.0.1:8780 gpt-6-luna', 'api.anthropic.com claude-sonnet-5-5']);
+    expect(job.log.filter((e) => e.unit === 't1').map(({ kind, message, model }) => [kind, message, model])).toEqual([
+      ['fallback', MOVED, 'chatgpt:gpt-6.2-sol'],
+      ['fallback', 'GPT-6 Luna declined; Knowsis retried it on Claude Sonnet 5.5.', 'anthropic:claude-sonnet-5-5'],
+      ['call', 'Claude Sonnet 5.5 answered', 'anthropic:claude-sonnet-5-5'],
+    ]);
+    // Claude answered through the refusal fallback, not as a model of the plan, so the finished Job does not say it stood in for GPT-6.2 Sol.
+    expect(jobNumbers(job).stoodIn).toEqual([]);
   });
 
   it('on an OpenAI key, counts in the Job’s cost the asks of the model it left as well as the answer', async () => {
