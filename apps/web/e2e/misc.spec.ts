@@ -63,6 +63,7 @@ test('Shared by students says what it holds and, with nothing listed yet, how to
   const ask = shared.getByRole('link', { name: 'Share with other students' });
   await expect(ask).toHaveAttribute('href', SHARE);
   await expect(ask).toHaveAttribute('target', '_blank');
+  await expect(ask).toHaveAttribute('rel', /\bnoopener\b/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
 
@@ -83,10 +84,13 @@ test('Shared by students lists what students shared by year, semester and subjec
   const pdf = heartCard.getByRole('link', { name: /^PDF/ });
   await expect(pdf).toHaveAttribute('href', heart.pdf);
   await expect(pdf).toHaveAttribute('target', '_blank');
+  await expect(pdf).toHaveAttribute('rel', /\bnoopener\b/);
   await expect(card('Valves deck')).toContainText('Shared by Chai Example, 2026-12-15');
   await expect(card('Valves deck').getByRole('link', { name: /^PDF/ })).toHaveCount(0);
   await expect(shared.locator('a.shot')).toHaveCount(3);
-  await expect(shared.getByRole('link', { name: 'Share with other students' })).toHaveAttribute('href', SHARE);
+  const ask = shared.getByRole('link', { name: 'Share with other students' });
+  await expect(ask).toHaveAttribute('href', SHARE);
+  await expect(ask).toHaveAttribute('rel', /\bnoopener\b/);
   // The owner's own examples above are untouched, and the shared entries are not among them.
   await expect(page.locator('a.shot')).toHaveCount(MISC.length + 3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

@@ -74,6 +74,8 @@ test('publishes the reviewed study page to GitHub Pages with QR codes on its cov
   // A failed publish keeps the dialog open with the error.
   await publish.click();
   await expect(dialog.getByRole('alert')).toContainText('This token may not do that.');
+  // Nothing is up yet, so there is no page to offer to share.
+  await expect(page.getByRole('status').filter({ hasText: 'Want other students to find it?' })).toHaveCount(0);
   refuse = false;
   calls.length = 0;
   await publish.click();
@@ -102,6 +104,7 @@ test('publishes the reviewed study page to GitHub Pages with QR codes on its cov
   const share = offer.getByRole('link', { name: 'Share with other students' });
   await expect(share).toHaveAttribute('href', `https://github.com/kaopunnawit/knowsis/issues/new?template=share.yml&page-link=${encodeURIComponent(PAGE)}`);
   await expect(share).toHaveAttribute('target', '_blank');
+  await expect(share).toHaveAttribute('rel', /\bnoopener\b/);
   expect(toGitHub).toEqual([]);
   await offer.getByRole('button', { name: 'Not now' }).click();
   await expect(offer).toHaveCount(0);
