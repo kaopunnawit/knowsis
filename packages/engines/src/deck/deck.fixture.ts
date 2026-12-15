@@ -69,9 +69,9 @@ export const REPUBLISHED_FIXTURE: DeckDoc = {
   ],
 };
 
-/** FIXTURE republished with one edit, as a deck's builder makes them: R1's options reordered (same stem), the card's first line reworded (same blanks), the card's slide another picture, R3 dropped. */
+/** FIXTURE republished with one edit, as a deck's builder makes them: R1's first and last options traded (same stem, same key), the card's first line reworded (same blanks), the card's slide another picture, R3 dropped. */
 const edited = (change: (items: DeckItem[]) => DeckItem[]): DeckDoc => ({ ...FIXTURE, sections: [{ ...FIXTURE.sections[0]!, items: change(FIXTURE.sections[0]!.items) }] });
-export const OPTIONS_EDITED_FIXTURE = edited(([c, q, ...rest]) => [c!, { ...(q as DeckMcq), o: [...(q as DeckMcq).o].reverse(), a: 2 }, ...rest]);
+export const OPTIONS_EDITED_FIXTURE = edited(([c, q, ...rest]) => [c!, { ...(q as DeckMcq), o: [(q as DeckMcq).o[3]!, (q as DeckMcq).o[1]!, (q as DeckMcq).o[2]!, (q as DeckMcq).o[0]!] }, ...rest]);
 export const CARD_EDITED_FIXTURE = edited(([c, ...rest]) => [{ ...(c as DeckConcept), lines: ['> BP ↑ → wall stretch → carotid sinus ({{CN IX}}) + aortic arch (CN X) → {{NTS}} (reworded)', ...(c as DeckConcept).lines.slice(1)] }, ...rest]);
 export const FIGURE_EDITED_FIXTURE = edited(([c, ...rest]) => [{ ...(c as DeckConcept), figures: [{ ...(c as DeckConcept).figures[0]!, src: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNjAiIGhlaWdodD0iOTAiLz4=' }] }, ...rest]);
 export const DROPPED_FIXTURE = edited((items) => items.filter((it) => it.id !== 'R3'));

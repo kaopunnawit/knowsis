@@ -3,7 +3,7 @@
 // the AC-based learning PDF's page, ?view=tutor-pdf the Tutor PDF's, ?deck=long the larger deck and ?deck=label the one
 // whose recording plan has a 120-character label, ?deck=sub the one written with sub-points and ?deck=republished the
 // fixture deck again with one question added before R2, ?deck=flow-edited the flowchart deck with a box edited,
-// ?deck=options-edited, card-edited, figure-edited and dropped the fixture deck with R1's options reordered, the card's line reworded, its slide another picture and R3 gone,
+// ?deck=options-edited, card-edited, figure-edited and dropped the fixture deck with R1's first and last options traded (its key still the same option), the card's line reworded, its slide another picture and R3 gone,
 // ?deck=key-edited, tf-flipped and explanation-edited the fixture deck with R1's key corrected, R2's True or False flipped and both explanations reworded,
 // ?deck=twins R1 and R2 as two questions that differ only in their key and ?deck=twins-swapped the same two with their ids traded,
 // and ?deck=pictures&pics=ab (or ba) two questions with one stem and options, each with a picture (the Engine draws an item's `fig`,
