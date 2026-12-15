@@ -217,6 +217,8 @@ test('an item saved before items carried a fingerprint is kept, a state that is 
   expect(await saved(page)).toEqual({ 'R-C1': { cz: [0], fp: stamped!['R-C1']!.fp }, R1: { sel: 2, fp: stamped!['R1']!.fp } });
 
   // Saved state that is not what the page writes: the deck still opens and works, and Reset progress still works.
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
   for (const bad of ['5', '"text"', '[1,2]', 'true', '{"R-C1":{"cz":5}}', '{"R-C1":{"cz":{}},"R1":[]}', '{"R1":{"sel":1,"fp":7}}']) {
     await page.evaluate(([key, value]) => localStorage.setItem(key!, value!), [KEY, bad]);
     await page.goto('about:blank');
@@ -225,6 +227,7 @@ test('an item saved before items carried a fingerprint is kept, a state that is 
     await page.keyboard.press(' ');
     await expect(page.locator('#stage .cz.on'), bad).toHaveCount(1);
   }
+  expect(errors).toEqual([]);
   page.once('dialog', (dialog) => dialog.accept());
   await page.locator('#resetBtn').click();
   await expect(page.locator('#pos')).toContainText('Start');
@@ -284,4 +287,14 @@ test('Enter and Space on the focused Reset progress button ask to reset, and lea
   // Declined, so nothing changed: the blank is still open and no card moved.
   await expect(page.locator('#stage .cz.on')).toHaveCount(1);
   expect(Object.keys((await saved(page))!)).toEqual(['R-C1']);
+});
+
+test('the tutor deck links to the student deck of a published site, and hides the link where no such file sits beside it', async ({ page }) => {
+  await page.goto('e2e/deck/fixture.html?view=tutor');
+  await expect(page.locator('#studentLink')).toBeVisible();
+  await expect(page.locator('#studentLink')).toHaveAttribute('href', 'index.html');
+  // The Studio's preview, and a tutor file saved alone, are not a site: a page of an object URL or a file has no sibling.
+  const html = await page.evaluate(() => `<!doctype html>${document.documentElement.outerHTML}`);
+  await page.goto(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  await expect(page.locator('#studentLink')).toBeHidden();
 });
