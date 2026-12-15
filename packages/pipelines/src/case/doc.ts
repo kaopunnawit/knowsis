@@ -67,7 +67,8 @@ function builtSlides(job: CaseJob): [CaseSlide, CaseSlide] {
   const name = (source: string) => job.sources.find((s) => s.id === source)?.name ?? (job.opened.find((o) => o.url === source)?.title.trim() || source);
   const link = (s: string) => { const u = new URL(s); return u.protocol === 'https:' ? `<a>${u.href}</a>` : u.href; };
   const pages = (source: string) => cited.filter((r) => r.source === source).map((r) => r.page).sort((a, b) => a - b).join(', ');
-  const model = job.log.find((e) => e.stage === 'slides' && e.kind === 'call')?.model?.split(':')[1] ?? 'AI';
+  // One request per slide, so every model that answered for the slides, each once.
+  const model = [...new Set(job.log.flatMap((e) => (e.stage === 'slides' && e.kind === 'call' && e.model ? [e.model.split(':')[1]] : [])))].join(', ') || 'AI';
   return [
     {
       id: 'sources',

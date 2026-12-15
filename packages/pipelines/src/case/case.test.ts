@@ -1,4 +1,4 @@
-import { type GenerateRequest, recordedGateway } from '@knowsis/ai';
+import { type GenerateRequest, type ModelChoice, recordedGateway } from '@knowsis/ai';
 import { CaseDoc, type CaseSlide, checkPublishGate, type Review } from '@knowsis/core';
 import { renderCase } from '@knowsis/engines';
 import { factcheckReport } from '@knowsis/factcheck';
@@ -99,6 +99,16 @@ describe('case Pipeline', () => {
     const answer = { data: null, model: { provider: 'anthropic', model: 'claude-sonnet-5-5' } as const, moved: { own: opus, role: 'writer' as const, left: [{ from: opus, note }] }, usage: { input: 1, output: 1 } };
     const log = [...logAnswers('pages', [answer], new Date(), 'tap').map((e) => ({ ...e, stage: 'slides' })), ...job.log.filter((e) => e.stage !== 'slides')];
     expect(JSON.stringify(caseDoc({ ...job, log }).slides[0])).toContain('ใช้ AI (claude-sonnet-5-5)');
+  });
+
+  it('names in the Sources slide every model that wrote a slide, each once, when a later slide was written by another', async () => {
+    const job = await run(gatewayWith({}, [web]));
+    const opus = { provider: 'anthropic', model: 'claude-opus-5-5' } as const;
+    const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5' } as const;
+    const wrote = (model: ModelChoice, unit: string, moved?: object) => logAnswers('pages', [{ data: null, model, usage: { input: 1, output: 1 }, ...moved }], new Date(), unit).map((e) => ({ ...e, stage: 'slides' }));
+    const stoodIn = { moved: { own: opus, role: 'writer' as const, left: [] } };
+    const log = [...job.log.filter((e) => e.stage !== 'slides'), ...wrote(opus, 's1'), ...wrote(sonnet, 's2', stoodIn), ...wrote(sonnet, 's3', stoodIn)];
+    expect(JSON.stringify(caseDoc({ ...job, log }).slides[0])).toContain('ใช้ AI (claude-opus-5-5, claude-sonnet-5-5)');
   });
 
   it('tells the planner, the flow and the slide writers the one-fact rule', async () => {
