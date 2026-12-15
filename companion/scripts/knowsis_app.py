@@ -561,12 +561,29 @@ def forward() -> None:
 
 def mac_delegate() -> None:
     """The Mac window's delegate becomes a subclass of pywebview's, which keeps its methods. A web view whose page
-    process has ended (out of memory, say) draws nothing until it loads again, so it reloads the Studio at once."""
+    process has ended (out of memory, say) draws nothing until it loads again, so it reloads the Studio at once.
+    pywebview's file panel chooses only files, so the Studio's "Choose a folder" (an input with webkitdirectory) got
+    nothing: for such an input the panel chooses a folder, and WebKit hands the page every file in it with its path in
+    the folder, as Safari does. A subclass, so that method keeps the signature of its completion handler, which PyObjC
+    needs to call it."""
     from webview.platforms.cocoa import BrowserView
 
     class Delegate(BrowserView.BrowserDelegate):
         def webViewWebContentProcessDidTerminate_(self, webview):
             webview.reload()
+
+        def webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(self, webview, parameters, frame, handler):
+            import AppKit
+            import objc
+
+            if not parameters.allowsDirectories():
+                return objc.super(Delegate, self).webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(
+                    webview, parameters, frame, handler
+                )
+            panel = AppKit.NSOpenPanel.openPanel()
+            panel.setCanChooseDirectories_(True)
+            panel.setCanChooseFiles_(False)
+            handler(panel.URLs() if panel.runModal() == AppKit.NSModalResponseOK else None)
 
     BrowserView.BrowserDelegate = Delegate
 
