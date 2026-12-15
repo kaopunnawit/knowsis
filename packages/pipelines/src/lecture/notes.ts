@@ -1,4 +1,5 @@
 import type { LectureFormat } from '@knowsis/core';
+import { THAI_FACES } from '@knowsis/engines';
 import { youtubeId } from './link.ts';
 
 // The notes a student takes away from a lecture. One builder reads the Lecture Format and fixes what goes in, in what
@@ -70,7 +71,10 @@ export function notesMarkdown(lecture: LectureFormat): string {
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const PRINT_CSS = `@page { size: A4; margin: 16mm }
+// Thai is set in IBM Plex Sans Thai, held in the page as data like the handout's (#248). The system face the stack fell to,
+// Thonburi on a Mac, prints to a PDF whose Thai text a viewer cannot search or copy: WebKit writes its marks as other characters.
+// The face's range holds Thai letters only, so Latin text keeps the faces it had.
+const PRINT_CSS = `${THAI_FACES}@page { size: A4; margin: 16mm }
 * { box-sizing: border-box }
 body { margin: 0; color: #18202c; font: 11pt/1.55 "IBM Plex Sans", "IBM Plex Sans Thai", "Noto Sans Thai", Thonburi, system-ui, sans-serif; overflow-wrap: anywhere }
 main { max-width: 760px; margin: 0 auto; padding: 16px }
@@ -85,7 +89,7 @@ li ul { padding-left: 20px; margin-top: 2px; color: #4f5a6b }
 
 /**
  * The same notes as a printable page for the browser's Print to PDF. The text came from a model, so it is escaped and
- * the page's policy forbids scripts, as a second guard in the app's own origin.
+ * the page's policy forbids scripts, as a second guard in the app's own origin, and lets it read fonts held as data only.
  */
 export function notesHtml(lecture: LectureFormat): string {
   const { title, sections } = buildNotes(lecture);
@@ -97,7 +101,7 @@ export function notesHtml(lecture: LectureFormat): string {
   const body = sections.map((s) => `<h2>${s.heading}</h2>${s.paragraph ? `<p>${escape(s.paragraph.trim())}</p>` : ''}${s.lines.length ? `<ul>${s.lines.map(line).join('')}</ul>` : ''}`);
   return `<!doctype html>
 <html lang="${escape(lecture.source.language)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">
 <title>${escape(oneLine(title))}</title><style>${PRINT_CSS}</style></head>
 <body><main><h1>${escape(oneLine(title))}</h1>${body.join('')}</main></body></html>`;
 }
