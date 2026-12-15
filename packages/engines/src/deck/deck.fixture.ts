@@ -1,4 +1,4 @@
-import type { DeckConcept, DeckDoc, DeckFigure, DeckItem, DeckSection } from './render.ts';
+import type { DeckConcept, DeckDoc, DeckFigure, DeckItem, DeckMcq, DeckSection, DeckTrueFalse } from './render.ts';
 
 /** A one-section deck for the Engine's tests and the browser fixture page. */
 export const FIXTURE: DeckDoc = {
@@ -49,6 +49,43 @@ export const FIXTURE: DeckDoc = {
   links: [{ href: 'https://example.github.io/cvs1-deck/', caption: 'Scan to open the interactive deck', label: 'example.github.io/cvs1-deck' }],
   pdfs: { acBased: 'cvs1-regulation-ac-based-learning.pdf', tutor: 'cvs1-regulation-tutor.pdf' },
 };
+
+/** FIXTURE republished with one past-paper question added before R2, so the questions after it take the next numbers, as the deck builder numbers them. */
+const [CARD, R1, R2, R3, R4] = FIXTURE.sections[0]!.items as [DeckItem, DeckItem, DeckItem, DeckItem, DeckItem];
+export const REPUBLISHED_FIXTURE: DeckDoc = {
+  ...FIXTURE,
+  sections: [
+    {
+      ...FIXTURE.sections[0]!,
+      items: [
+        CARD,
+        R1,
+        { t: 'q', id: 'R2', src: 'AC76', core: true, q: 'Which receptor senses a fall in arterial oxygen?', o: ['Carotid body', 'Carotid sinus', 'Aortic arch', 'Atrial stretch'], a: 0, ex: 'The carotid body is a chemoreceptor.' },
+        { ...R2, id: 'R3' },
+        { ...R3, id: 'R4' },
+        { ...R4, id: 'R5' },
+      ],
+    },
+  ],
+};
+
+/** FIXTURE republished with one edit, as a deck's builder makes them: R1's first and last options traded (same stem, same key), the card's first line reworded (same blanks), the card's slide another picture, R3 dropped. */
+const edited = (change: (items: DeckItem[]) => DeckItem[]): DeckDoc => ({ ...FIXTURE, sections: [{ ...FIXTURE.sections[0]!, items: change(FIXTURE.sections[0]!.items) }] });
+export const OPTIONS_EDITED_FIXTURE = edited(([c, q, ...rest]) => [c!, { ...(q as DeckMcq), o: [(q as DeckMcq).o[3]!, (q as DeckMcq).o[1]!, (q as DeckMcq).o[2]!, (q as DeckMcq).o[0]!] }, ...rest]);
+export const CARD_EDITED_FIXTURE = edited(([c, ...rest]) => [{ ...(c as DeckConcept), lines: ['> BP ↑ → wall stretch → carotid sinus ({{CN IX}}) + aortic arch (CN X) → {{NTS}} (reworded)', ...(c as DeckConcept).lines.slice(1)] }, ...rest]);
+export const FIGURE_EDITED_FIXTURE = edited(([c, ...rest]) => [{ ...(c as DeckConcept), figures: [{ ...(c as DeckConcept).figures[0]!, src: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNjAiIGhlaWdodD0iOTAiLz4=' }] }, ...rest]);
+export const DROPPED_FIXTURE = edited((items) => items.filter((it) => it.id !== 'R3'));
+
+/** What a republished deck changes about a question's key: R1's key corrected (stem and options as they were), R2's True or False flipped, and both explanations reworded (key as it was). */
+export const KEY_EDITED_FIXTURE = edited(([c, q, ...rest]) => [c!, { ...(q as DeckMcq), a: 2 }, ...rest]);
+export const TRUE_FALSE_FLIPPED_FIXTURE = edited(([c, q, tf, ...rest]) => [c!, q!, { ...(tf as DeckTrueFalse), a: true }, ...rest]);
+export const EXPLANATION_EDITED_FIXTURE = edited(([c, q, tf, ...rest]) => [c!, { ...(q as DeckMcq), ex: 'It is the nerve of the carotid sinus, a branch of CN IX.' }, { ...(tf as DeckTrueFalse), ex: 'It senses oxygen, so it is a chemoreceptor.' }, ...rest]);
+
+/** R1 and R2 as two questions that differ only in their key, and the same deck with the two of them trading places (each keeps its key and takes the other's id). */
+const twin = (id: string, a: number): DeckMcq => ({ t: 'q', id, src: 'AC77', core: true, q: 'Which nerve carries the carotid sinus afferents?', o: ['Vagus nerve', 'Glossopharyngeal nerve', 'Facial nerve', 'Hypoglossal nerve'], a, ex: 'The carotid sinus nerve is a branch of CN IX.' });
+const twins = (first: number, second: number) => edited(([c, , , ...rest]) => [c!, twin('R1', first), twin('R2', second), ...rest]);
+export const TWINS_FIXTURE = twins(1, 2);
+export const TWINS_SWAPPED_FIXTURE = twins(2, 1);
 
 const THAI = 'แรงดันเลือดที่สูงขึ้นกระตุ้น baroreceptor ที่ carotid sinus แล้วส่งสัญญาณผ่าน CN IX ไปยัง NTS ทำให้ vagus ทำงานมากขึ้นและ sympathetic ลดลง';
 const SLIDE = FIXTURE.sections[0]!.items[0] as DeckConcept;
@@ -202,6 +239,12 @@ export const XSS_FLOW_FIXTURE: DeckDoc = {
       cases: [{ id: 'c1', label: `Case ${XSS}`, vignette: `Vignette ${XSS}`, path: ['q1', 'out'], expected: 'out', cite: `CaseCite ${XSS}` }],
     },
   ],
+};
+
+/** FLOW_FIXTURE republished with its flowchart edited: the same id, cases and boxes, but the second box now asks another question. */
+export const EDITED_FLOW_FIXTURE: DeckDoc = {
+  ...FLOW_FIXTURE,
+  flows: FLOW_FIXTURE.flows!.map((f) => ({ ...f, nodes: f.nodes.map((n) => (n.id === 'q2' ? { ...n, label: 'Air-bone gap of 10 dB or more?' } : n)) })),
 };
 
 /** A 6-branch wide flowchart with a long space-free Thai label to test dynamic viewBox width and grapheme wrapping. */

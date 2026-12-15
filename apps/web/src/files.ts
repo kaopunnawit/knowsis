@@ -1,6 +1,7 @@
 import { type HandoutJob, type JobFile, handoutHtml, stationId } from '@knowsis/pipelines';
 import studyCss from '../../../prompts/handout/study/study.css?raw';
 import studyJs from '../../../prompts/handout/study/study.js?raw';
+import { IN_APP } from './companion.ts';
 import { fileUrl } from './jobs.ts';
 import { pictures, slug } from './job-zip.ts';
 
@@ -22,6 +23,27 @@ export function download(name: string, content: Blob | string, type = 'text/plai
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/**
+ * Opens a page the Studio made, a deck or a case to try, in a new tab. The Knowsis App's window opens no tabs, so there
+ * it covers the Studio until its Close button. The page has the keyboard when it opens (a deck's Space and arrow keys
+ * work at once, and Space does not press Close). A dialog gives focus back to the button that opened it when it closes.
+ */
+export function openPage(url: string): void {
+  if (!IN_APP) {
+    window.open(url, '_blank');
+    return;
+  }
+  const over = document.createElement('dialog');
+  over.className = 'page-over';
+  over.innerHTML = '<form method="dialog"><button class="btn">Close</button></form><iframe title="The page"></iframe>';
+  const frame = over.querySelector('iframe')!;
+  frame.src = url;
+  over.addEventListener('close', () => over.remove());
+  document.body.append(over);
+  over.showModal();
+  frame.focus();
 }
 
 export const fileStem = (job: HandoutJob) => slug(job.plan?.lecture?.title ?? job.title) || 'handout';

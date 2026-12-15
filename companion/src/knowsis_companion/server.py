@@ -437,11 +437,29 @@ def create_app(
     return app
 
 
+CONSOLE_HANDLER = None
+
+
+def end_with_the_console() -> None:
+    """On Windows: closing the console window, signing out or shutting down end the transcriptions first. Once: the
+    App's window and the browser fallback after it both ask, and a second callback would free the first while Windows
+    still holds it."""
+    global CONSOLE_HANDLER  # kept for as long as the process lives, since Windows may call it until the end
+    if sys.platform == "win32" and CONSOLE_HANDLER is None:
+        import ctypes
+        from ctypes import wintypes
+
+        CONSOLE_HANDLER = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(console_closed)
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(CONSOLE_HANDLER, True)
+
+
 def server(port: int = PORT, studio: Path | None = None):
-    """What `serve` runs, as a uvicorn Server: the Knowsis App on macOS runs it on a thread beside its window, and
-    setting its `should_exit` stops it. uvicorn listens for signals only on the main thread, so it leaves them alone."""
+    """What `serve` runs, as a uvicorn Server: the Knowsis App runs it on a thread beside its window, and setting its
+    `should_exit` stops it. uvicorn listens for signals only on the main thread, so it leaves them alone. On Windows a
+    console the App started from, or one left open, still ends the transcriptions when it closes."""
     import uvicorn
 
+    end_with_the_console()
     return uvicorn.Server(uvicorn.Config(create_app(port=port, studio=studio), host="127.0.0.1", port=port, log_level="info"))
 
 
@@ -450,11 +468,5 @@ def serve(host: str = "127.0.0.1", port: int = PORT, studio: Path | None = None)
 
     if host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit("The Companion only listens on this computer (127.0.0.1).")
-    if sys.platform == "win32":
-        import ctypes
-        from ctypes import wintypes
-
-        global CONSOLE_HANDLER  # kept for as long as the process lives, since Windows may call it until the end
-        CONSOLE_HANDLER = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(console_closed)
-        ctypes.windll.kernel32.SetConsoleCtrlHandler(CONSOLE_HANDLER, True)
+    end_with_the_console()
     uvicorn.run(create_app(port=port, studio=studio), host=host, port=port, log_level="info")

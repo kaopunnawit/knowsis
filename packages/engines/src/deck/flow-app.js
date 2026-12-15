@@ -10,6 +10,34 @@
   let nextMk = 0;
   for (const f of window.DECK_FLOWS || []) if (f && typeof f.id === 'string' && SAFE_ID.test(f.id)) MAP[f.id] = f;
 
+  /* A learner's walks stay in the browser under the deck's own key, as the cards do; the tutor deck and the PDF keep none.
+     A walk is saved with a short hash of its flowchart's own data and applies only to the flowchart it was made on, so a rebuilt
+     deck never shows a walk the learner did not take. A walk of that flowchart that still names a case or box the deck lost is cut back. */
+  const KEY = window.DECK && !window.PRINT && !window.TUTOR_NOTES ? `${window.DECK.key}:deck:flows` : '';
+  const fpOf = (flow) => {
+    const s = JSON.stringify(flow);
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
+  };
+  const keep = (id) => {
+    if (!KEY) return;
+    let out = {};
+    try { out = JSON.parse(localStorage.getItem(KEY)); } catch {}
+    if (!out || typeof out !== 'object' || Array.isArray(out)) out = {};
+    out[id] = { ...ST[id], fp: fpOf(MAP[id]) };
+    try { localStorage.setItem(KEY, JSON.stringify(out)); } catch {}
+  };
+  if (KEY) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(KEY)) || {};
+      for (const id in MAP) {
+        const s = saved[id], flow = MAP[id], c = s && s.fp === fpOf(flow) && flow.cases.find((x) => x.id === s.caseId);
+        if (c) ST[id] = { caseId: c.id, step: Math.max(1, Math.min(c.path.length, s.step | 0)), sel: flow.nodes.some((n) => n.id === s.sel) ? s.sel : null };
+      }
+    } catch {}
+  }
+
   function wrapLines(text, maxChars) {
     const out = [];
     let curLen = 0;
@@ -162,6 +190,7 @@
       st.sel = null;
     } else if (action === 'back') { st.step = Math.max(1, st.step - 1); st.sel = null; }
     else if (action === 'reset') { st.caseId = null; st.step = 0; st.sel = null; }
+    keep(id);
     renderWidget(el);
     const btn = el.querySelector(action === 'case' ? `[data-a="case"][data-k="${st.caseId}"]` : `[data-a="${action}"]`);
     if (btn && !btn.disabled) try { btn.focus({ preventScroll: true }); } catch {}
@@ -171,6 +200,7 @@
     if (!nodeId || !SAFE_ID.test(nodeId)) return;
     const st = getState(el.getAttribute('data-flow'));
     st.sel = st.sel === nodeId ? null : nodeId;
+    keep(el.getAttribute('data-flow'));
     renderWidget(el);
     const g = el.querySelector(`.fx-node[data-n="${nodeId}"]`);
     if (g) try { g.focus({ preventScroll: true }); } catch {}
