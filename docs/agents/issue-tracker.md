@@ -71,7 +71,7 @@ A student asks to be listed on the Examples screen with the "Share study materia
 
    Then add an `id` (lower-case letters, digits and hyphens) and `added`, today's date as `2026-12-14`.
 3. Run `pnpm build:gallery <id>` (it needs the network and Playwright's Chromium) and commit the new `apps/web/public/gallery/<id>.jpg`.
-4. Run `pnpm check` before you push. The Studio reads `data/gallery.json` as it starts, so a wrong entry (a missing or too long field, a link that is not https, an id used twice, a missing thumbnail) stops the Studio from opening for everyone. `pnpm build` does not notice; `pnpm check` does.
+4. Run `pnpm check` before you push. The Studio reads `data/gallery.json` as it starts, so a wrong entry (a missing or too long field, a link that is not https, an id used twice) stops the Studio from opening for everyone, and a missing thumbnail leaves a broken picture. `pnpm build` notices none of these; `pnpm check` notices all of them.
 5. Open a PR that says `Closes #<request>`, and merge it only when CI is green.
 
 To take an entry down, delete it from `shared` and delete its thumbnail. A listed page is the student's own and can change after it was approved.
