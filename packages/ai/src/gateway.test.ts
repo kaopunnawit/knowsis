@@ -392,6 +392,30 @@ describe('a model that fails in a way another model of its Connection may get pa
     expect(seen.map((s) => new URL(s.url).host)).toEqual(['api.openai.com', 'api.openai.com']);
   });
 
+  it('asks the next model of the server on the computer when the server will not run the Role’s model, and not when the server is down', async () => {
+    const own = { provider: 'local', model: 'nomic-embed-text:latest' } as const;
+    const next = { provider: 'local', model: 'phi4:14b' } as const;
+    const ollama = (down: boolean) =>
+      fakeFetch((s) => {
+        if (down) return 'network-error';
+        // Ollama's own endpoints: no model loaded, so no context to measure a prompt against.
+        if (new URL(s.url).pathname.startsWith('/api/')) return { json: { models: [] } };
+        return modelOf(s) === own.model ? { status: 400, json: { error: { message: '"nomic-embed-text:latest" does not support chat', type: 'api_error' } } } : { json: chatCompletion(json(topic), next.model) };
+      });
+    const up = ollama(false);
+    const answer = await createGateway({ connections, roles: { writer: own }, spares: { writer: [next] }, fetch: up.fetch }).generate(request);
+    expect(answer).toMatchObject({ model: next, moved: [{ from: own, note: 'nomic-embed-text:latest could not do this step, so Knowsis asked phi4:14b.' }] });
+
+    // The library asks a server that does not answer again after a wait, run here at once.
+    vi.useFakeTimers();
+    const down = ollama(true);
+    const failed = createGateway({ connections, roles: { writer: own }, spares: { writer: [next] }, fetch: down.fetch }).generate(request).catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    vi.useRealTimers();
+    expect(await failed).toMatchObject({ problem: 'not-running', provider: 'local' });
+    expect(down.seen.map(modelOf)).not.toContain(next.model);
+  });
+
   it('does not move on a failure that is the person’s to fix, such as a key the provider refuses', async () => {
     const { fetch, seen } = fakeFetch(() => ({ status: 401, json: { error: { message: 'Incorrect API key provided.', type: 'invalid_request_error' } } }));
     const own = { provider: 'openai', model: 'gpt-6.2-astra' } as const;

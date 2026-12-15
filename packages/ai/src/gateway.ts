@@ -36,13 +36,22 @@ export interface GatewayOptions {
   /** A Role absent here is one nothing connected could fill. A request for it throws `no-role`; the other Roles run. */
   roles: Partial<Roles>;
   fallbacks?: Partial<Roles>;
-  /** The models a Role's own model moves to, in order, after a failure another model may get past (MOVES). */
+  /** The models a Role's own model moves to, in order, after a failure another model may get past (`failedBy`). */
   spares?: Spares;
   fetch?: typeof globalThis.fetch;
 }
 
-/** Failures another model of the same Connection may get past: an answer in the wrong shape or cut short, and a model the Connection does not have. */
-const MOVES: ReadonlySet<Problem> = new Set(['bad-output', 'no-model']);
+/**
+ * What a failure says of the model, when another model of the same Connection may get past it, in the words of the note
+ * that moves on: an answer in the wrong shape or cut short, a model the Connection does not have, or a model the server on
+ * the computer would not run, such as one that cannot chat or does not fit in memory. Undefined for any other failure.
+ */
+function failedBy({ problem, provider }: GatewayError): string | undefined {
+  if (problem === 'bad-output') return 'did not give a usable answer';
+  if (problem === 'no-model') return 'was not found';
+  if (provider === 'local' && (problem === 'unknown' || problem === 'provider-down')) return 'could not do this step';
+  return undefined;
+}
 
 export function createGateway({ connections, roles, fallbacks = {}, spares = {}, fetch }: GatewayOptions): Gateway {
   const sight = new Map<string, Promise<boolean | undefined>>();
@@ -186,9 +195,10 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
           answer = await call(choice, request);
         } catch (error) {
           if (!(error instanceof GatewayError)) throw error;
-          const to = MOVES.has(error.problem) ? next.shift() : undefined;
+          const failed = failedBy(error);
+          const to = failed ? next.shift() : undefined;
           if (to) {
-            const note = `${describeChoice(choice)} ${error.problem === 'no-model' ? 'was not found' : 'did not give a usable answer'}, so Knowsis asked ${describeChoice(to)}.`;
+            const note = `${describeChoice(choice)} ${failed}, so Knowsis asked ${describeChoice(to)}.`;
             request.moving?.(note);
             moved.push({ from: choice, note });
             choice = to;
