@@ -86,7 +86,8 @@ describe('a Stage whose model fails in a way another model of its Connection may
 
     expect(job.done).toEqual(['inventory', 'plan', 'papers', 'pages', 'build', 'factcheck']);
     // The run's line says so before GPT-6 Luna is asked, and the Claude key beside the plan is never asked.
-    expect(heard.slice(0, 4)).toEqual(['127.0.0.1:8780 gpt-6.2-sol', '127.0.0.1:8780 gpt-6.2-sol', MOVED, '127.0.0.1:8780 gpt-6-luna']);
+    // Once GPT-6 Luna has answered, the line is the Stage's own again.
+    expect(heard.slice(0, 5)).toEqual(['127.0.0.1:8780 gpt-6.2-sol', '127.0.0.1:8780 gpt-6.2-sol', MOVED, '127.0.0.1:8780 gpt-6-luna', '']);
     expect(heard.filter((h) => h.startsWith('api.anthropic.com'))).toEqual([]);
     // The log names the move and the model that wrote the page.
     expect(job.log.filter((e) => e.unit === 't1').map((e) => [e.kind, e.message])).toEqual([

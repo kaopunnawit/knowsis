@@ -17,12 +17,25 @@ export const stoppedField = z.iso.datetime().optional().catch(undefined);
  * the provider call's own signal, an answer that arrives after it is dropped, and nothing more is saved. The run
  * rejects at once, whatever the call is still waiting on. What finished Stages and a Stage's own progress saved before
  * it stays, so the next turn continues from there. A move to another model of a Role's Connection is said on the run's
- * line (`progress`) as it happens.
+ * line (`progress`) while that model answers; then the line is the Stage's own again (''), until the run is halted.
  */
 export function halting<D extends Halt & { gateway: Gateway; save: (job: never) => Promise<void>; progress?: (text: string, fraction?: number) => void }>(deps: D): D {
   const { signal, gateway, progress } = deps;
-  const told = <T>(request: GenerateRequest<T>): GenerateRequest<T> => (progress ? { moving: (note) => progress(note), ...request } : request);
-  if (!signal) return progress ? { ...deps, gateway: { ...gateway, generate: (request) => gateway.generate(told(request)) } satisfies Gateway } : deps;
+  const generate = async <T>(request: GenerateRequest<T>) => {
+    if (!progress) return gateway.generate(request);
+    let moved = false;
+    const moving = (note: string) => {
+      if (signal?.aborted) return;
+      moved = true;
+      progress(note);
+    };
+    try {
+      return await gateway.generate({ moving, ...request });
+    } finally {
+      if (moved && !signal?.aborted) progress('');
+    }
+  };
+  if (!signal) return progress ? { ...deps, gateway: { ...gateway, generate } satisfies Gateway } : deps;
   const ask = async <A>(own: AbortSignal | undefined, send: (signal: AbortSignal) => Promise<A>): Promise<A> => {
     signal.throwIfAborted();
     let halt!: () => void;
@@ -44,7 +57,7 @@ export function halting<D extends Halt & { gateway: Gateway; save: (job: never) 
   return {
     ...deps,
     gateway: {
-      generate: (request) => ask(request.signal, (s) => gateway.generate({ ...told(request), signal: s })),
+      generate: (request) => ask(request.signal, (s) => generate({ ...request, signal: s })),
       ...(browse ? { browse: (request) => ask(request.signal, (s) => browse({ ...request, signal: s })) } : {}),
     } satisfies Gateway,
     save: (async (job: never) => {

@@ -143,8 +143,9 @@ export async function runOnce<J extends { id: string; kind: string; done: readon
     };
     try {
       if (job.stopped) await save((job = unstopped(job)));
-      // A note with no fraction, such as a move to another model, keeps the bar where it is.
-      runs[id].job = await run(job, { save, progress: (step, fraction = runs[id]!.fraction) => Object.assign(runs[id]!, { step, fraction }), signal: halt.signal });
+      // A note with no fraction, such as a move to another model, keeps the bar where it is; no words are the Stage's own name.
+      const progress = (step: string, fraction = runs[id]!.fraction) => Object.assign(runs[id]!, { step: step || (stage(runs[id]!.job as J) ?? runs[id]!.step), fraction });
+      runs[id].job = await run(job, { save, progress, signal: halt.signal });
       // A run that finished in spite of a press was not halted.
       delete runs[id].why;
     } catch (e) {

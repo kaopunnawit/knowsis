@@ -41,6 +41,19 @@ describe('a handout paused while a model call is in flight', () => {
     expect(job.done).toEqual(['inventory', 'plan']);
   });
 
+  it('says a move to another model on the run’s line until that request ends, and nothing once the person pressed Pause', async () => {
+    const pause = new AbortController();
+    const heard: string[] = [];
+    const gateway = recordedGateway({
+      'handout.numbers': (req) => (req.moving?.('Moved before the press.'), numbers(req)),
+      'handout.plan': (req) => (pause.abort(), req.moving?.('Moved after the press.'), plan),
+    });
+    const run = runHandout(newHandoutJob('h-3', source), { gateway, pdf: bytes, image: bytes, save: store<HandoutJob>().save, signal: pause.signal, progress: (text) => heard.push(text) });
+    await expect(run).rejects.toMatchObject(halted);
+    // The empty line hands the run's line back to the Stage's own words.
+    expect(heard).toEqual(['Moved before the press.', '']);
+  });
+
   it('keeps the topic pages written before it, and Continue writes only the rest', async () => {
     const topics = { ...plan, topics: [{ title: 'Heme synthesis', from: 2, to: 3 }, { title: 'The porphyrias', from: 4, to: 5 }], skipped: [{ page: 1, reason: 'Title page' }, { page: 6, reason: 'References' }] };
     const quiz = (stem: string, cited: number) => ({ stem, options: null, answer: 'Vitamin B6', explanation: 'It is the cofactor.', pages: [cited] });
