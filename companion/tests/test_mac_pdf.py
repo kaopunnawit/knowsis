@@ -341,9 +341,9 @@ def test_every_large_picture_is_in_the_pdf_every_time(mac, each):
     assert [[colored_dots(pdf, n) > 1000 for n in range(3)] for pdf in pdfs] == [[True] * 3] * 3
 
 
-def test_a_picture_s_transparency_is_not_a_picture_of_its_own(mac):
+def test_a_page_box_s_pictures_are_those_it_shows_and_a_transparent_one_is_one(mac):
     """The maker makes a page box's shot again until it holds the box's pictures: counting a transparent picture's mask as
-    a picture would let a shot that lost another picture pass."""
+    a picture would let a shot that lost another pass, and counting a hidden picture would refuse the PDF."""
     import AppKit
 
     from knowsis_companion.mac_pdf import make_pdf, pictures_in
@@ -353,7 +353,7 @@ def test_a_picture_s_transparency_is_not_a_picture_of_its_own(mac):
     )
     clear.bitmapData()[:] = bytes([40, 40, 220, 128]) * (600 * 400)
     png = f"data:image/png;base64,{base64.b64encode(bytes(clear.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, {}))).decode()}"
-    page = f'<style>@page {{ size: A4; margin: 0 }}</style><div class="page"><img src="{png}"><img src="{jpeg((220, 40, 40), 600, 400)}"></div>'
+    page = f'<style>@page {{ size: A4; margin: 0 }}</style><div class="page"><img src="{png}"><img src="{jpeg((220, 40, 40), 600, 400)}"><img src="{jpeg((20, 220, 230), 600, 400)}" style="visibility: hidden"></div>'
     assert pictures_in(on_the_main_loop(lambda: make_pdf(page, "http://127.0.0.1:9/"))) == 2
 
 
