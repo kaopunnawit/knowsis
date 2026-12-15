@@ -1,5 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
-import { reactive, watch } from 'vue';
+import { reactive, shallowRef, watch } from 'vue';
 import { base64 } from './files.ts';
 
 // A fine-grained GitHub token, saved in this browser only and sent only to api.github.com.
@@ -60,6 +60,9 @@ export async function githubLogin(token: string): Promise<string> {
 /** The address GitHub Pages serves a file of a repository at. */
 export const pagesUrl = (owner: string, repo: string, path: string) => `https://${owner.toLowerCase()}.github.io/${repo}/${path}`;
 
+/** The page a publish just put up, a new object each time, so the publish dialog can offer to share it. */
+export const justPublished = shallowRef<{ page: string }>();
+
 
 /**
  * Makes the public repository when it is missing, saves each file (replacing an earlier version), turns on GitHub Pages
@@ -72,6 +75,12 @@ export async function publishToPages(
 ): Promise<'built' | 'building'> {
   const { owner, repo, description, files } = site;
   const at = `/repos/${owner}/${repo}`;
+  // A site with an index.html opens at its root; a lone handout page opens at its own file.
+  const finish = (status: 'built' | 'building') => {
+    const start = files.some((f) => f.path === 'index.html') ? '' : (files.find((f) => f.path.endsWith('.html'))?.path ?? '');
+    justPublished.value = { page: pagesUrl(owner, repo, start) };
+    return status;
+  };
   onStep('Checking the repository…');
   let found = await github(token, 'GET', at);
   if (found.status === 404) {
@@ -103,11 +112,11 @@ export async function publishToPages(
   for (let i = 0; i < 60; i++) {
     const build = await github(token, 'GET', `${at}/pages/builds/latest`);
     const status = build.ok ? ((await build.json()) as { status: string }).status : 'building';
-    if (status === 'built') return 'built';
+    if (status === 'built') return finish('built');
     if (status === 'errored') throw new Error('GitHub Pages could not build the site. The repository’s Actions tab says why.');
     await new Promise((done) => setTimeout(done, 3000));
   }
-  return 'building';
+  return finish('building');
 }
 
 const NOTES = {

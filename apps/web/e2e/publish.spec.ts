@@ -39,8 +39,10 @@ test('publishes the reviewed study page to GitHub Pages with QR codes on its cov
     return reply(500, { message: 'unexpected call' });
   });
   const leaks: string[] = [];
+  const toGitHub: string[] = [];
   page.on('request', (r) => {
     if (!r.url().startsWith('https://api.github.com/') && JSON.stringify(r.headers()).includes(TOKEN)) leaks.push(r.url());
+    if (new URL(r.url()).hostname === 'github.com') toGitHub.push(r.url());
   });
 
   // The token goes in once, on the Connections screen.
@@ -95,6 +97,14 @@ test('publishes the reviewed study page to GitHub Pages with QR codes on its cov
   expect(saved.get('heme-metabolism-fact-check.md')).toContain('Publish gate: open.');
 
   await expect(dialog).toBeHidden();
+  // The page is up, so the Studio offers to share it: GitHub's new-issue form for this repository, with the page link filled and nothing sent from here.
+  const offer = page.getByRole('status').filter({ hasText: 'Want other students to find it?' });
+  const share = offer.getByRole('link', { name: 'Share with other students' });
+  await expect(share).toHaveAttribute('href', `https://github.com/kaopunnawit/knowsis/issues/new?template=share.yml&page-link=${encodeURIComponent(PAGE)}`);
+  await expect(share).toHaveAttribute('target', '_blank');
+  expect(toGitHub).toEqual([]);
+  await offer.getByRole('button', { name: 'Not now' }).click();
+  await expect(offer).toHaveCount(0);
   // The printed handout keeps the codes: the preview's cover now has both.
   await expect(page.frameLocator('iframe.preview').locator('.cover .qr a')).toHaveCount(2);
   expect(leaks).toEqual([]);
