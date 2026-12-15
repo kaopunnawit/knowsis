@@ -3,9 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const { readPlan } = vi.hoisted(() => ({ readPlan: vi.fn(async () => true) }));
 vi.mock('./chatgpt.ts', () => ({ readPlan }));
 
-import { detectCompanion, local, oldApp, splitBrowsers } from './companion.ts';
+import { detectCompanion, local, oldApp, oldAppCause, splitBrowsers } from './companion.ts';
 
-afterEach(() => void vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.doUnmock('./app-download.ts');
+});
 
 it('reads the ChatGPT plan once a Companion answers, again once it is gone, and asks nothing more when none ever answered', async () => {
   const asked: string[] = [];
@@ -200,4 +203,56 @@ it('calls a Knowsis App older than 0.1.3 too old for a ChatGPT plan, comparing e
   // A version that does not read as numbers is not called old.
   for (const odd of ['dev', '']) expect(says(odd)).toBeUndefined();
   expect(says(undefined)).toBeUndefined();
+});
+
+const CAUSE = 'The Knowsis App on this computer is version 0.1.2, and making material on a ChatGPT plan needs 0.1.3 or newer.';
+
+it('says the cause of an App too old for the plan in one sentence, which the longer message starts with', () => {
+  local.version = '0.1.2';
+  expect(oldAppCause.value).toBe(CAUSE);
+  expect(oldApp.value).toMatch(new RegExp(`^${CAUSE.replaceAll('.', '\\.')} `));
+  local.version = '0.1.3';
+  expect(oldAppCause.value).toBeUndefined();
+  delete local.version;
+  expect(oldAppCause.value).toBeUndefined();
+});
+
+describe('what a person with an App too old for the plan does, in the order they do it', () => {
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+  const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+  const LINUX = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+  /** The message a visitor on `userAgent` reads. */
+  async function messageOn(userAgent: string) {
+    vi.resetModules();
+    vi.doMock('./app-download.ts', async (original) => {
+      const real = await original<typeof import('./app-download.ts')>();
+      return { ...real, APP_DOWNLOAD: real.appDownload({ userAgent }) };
+    });
+    const { local: seen, oldApp: message } = await import('./companion.ts');
+    seen.version = '0.1.2';
+    return message.value!;
+  }
+  /** Whether the phrases come in this order, each once. */
+  const inOrder = (text: string, ...phrases: string[]) => {
+    const at = phrases.map((phrase) => text.indexOf(phrase));
+    return at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1]!));
+  };
+
+  it('quits the old App and removes old copies, then opens the new one, then reloads', async () => {
+    expect(inOrder(await messageOn(MAC), 'Quit the Knowsis App', 'Download it for Mac and open it', 'reload this page')).toBe(true);
+  });
+
+  it('tells a Windows person what Windows asks before the new App runs, before the reload', async () => {
+    const message = await messageOn(WINDOWS);
+    expect(inOrder(message, 'Quit the Knowsis App', 'Download it for Windows and open it', 'choose More info, then Run anyway', 'reload this page')).toBe(true);
+  });
+
+  it('tells a Linux person there is no download for their computer, before the reload', async () => {
+    const message = await messageOn(LINUX);
+    expect(inOrder(message, 'Quit the Knowsis App', 'Run the Companion from source', 'There is no download for this computer', 'reload this page')).toBe(true);
+  });
+
+  it('leaves the first run of a Mac to the steps the screen lists under the message', async () => {
+    expect(await messageOn(MAC)).not.toContain('not notarized');
+  });
 });
