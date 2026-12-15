@@ -132,3 +132,19 @@ test('downloads the handout as one web page file beside Print to PDF, locked and
   expect(await picturesLoaded(opened)).toBe(true);
   await opened.close();
 });
+
+test('says which slide is missing from this browser and saves no web page rather than one with empty slide boxes', async ({ page, browser }) => {
+  await openHandouts(page);
+  await makeHandout(page, browser, 'Heme alpha');
+  const saved: string[] = [];
+  page.on('download', (download) => saved.push(download.suggestedFilename()));
+  await page.evaluate(async () => {
+    const jobs = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
+    await jobs.discardFiles((await jobs.listJobs())[0]!.id);
+  });
+  const web = page.getByRole('button', { name: 'Download web page' });
+  await web.click();
+  await expect(page.getByRole('alert')).toHaveText('Page 2 of Heme alpha.pdf is missing from this browser, so no web page was saved. Start the handout again.');
+  await expect(web).toBeEnabled();
+  expect(saved).toEqual([]);
+});
