@@ -1,5 +1,6 @@
 import { type Browser, type Page, expect } from '@playwright/test';
 import { DECK, anthropicRouter, connect, deckPdf, geminiRouter, test } from './fixtures.ts';
+import { openWebPage, picturesLoaded } from './web-page.ts';
 
 test.setTimeout(90_000);
 
@@ -97,4 +98,53 @@ test('a second click on Print while the first is preparing prints once', async (
   expect(await printed()).toHaveLength(1);
   // Once the first is handed to the browser, Print is there again.
   await expect(page.getByRole('button', { name: 'Print to PDF' })).toBeEnabled();
+});
+
+test('downloads the handout as one web page file beside Print to PDF, locked and unlocked with it', async ({ page, browser }) => {
+  await connect(page);
+  await page.route('https://generativelanguage.googleapis.com/**', geminiRouter(DECK));
+  await page.route('https://api.anthropic.com/**', anthropicRouter({ 2: 'Lead inhibits [[⟨ALA synthase⟩]] (contradict).' }));
+  await page.goto('#/handout');
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles({ name: 'heme_metabolism_2026.pdf', mimeType: 'application/pdf', buffer: await deckPdf(browser) });
+  await page.getByRole('button', { name: 'Start the handout' }).click();
+  const web = page.getByRole('button', { name: 'Download web page' });
+  await expect(page.getByRole('button', { name: 'Preview pages' })).toBeVisible({ timeout: 60_000 });
+  await expect(web).toBeDisabled();
+  await expect(web).toHaveAttribute('title', 'Review the high-severity flags first');
+  await expect(page.getByText('holds the lecturers’ slides')).toBeVisible();
+
+  await page.getByRole('link', { name: 'Review 1 flag' }).click();
+  await expect(page.locator('.flag').first()).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('a');
+  await expect(page.locator('.flag').first()).toContainText('Approved');
+  await page.goBack();
+  await expect(web).toBeEnabled();
+
+  const [download] = await Promise.all([page.waitForEvent('download'), web.click()]);
+  expect(download.suggestedFilename()).toBe('heme-metabolism-handout.html');
+  const { page: opened } = await openWebPage(download, browser);
+  // The cover, three topic pages and the Summary, with the slides drawn inside the file.
+  await expect(opened.locator('section.page')).toHaveCount(5);
+  await expect(opened.locator('body')).toContainText('Heme metabolism');
+  // It is the study page of the published site: tape targets hidden until tapped.
+  await expect(opened.locator('.cz').first()).toBeAttached();
+  expect(await picturesLoaded(opened)).toBe(true);
+  await opened.close();
+});
+
+test('says which slide is missing from this browser and saves no web page rather than one with empty slide boxes', async ({ page, browser }) => {
+  await openHandouts(page);
+  await makeHandout(page, browser, 'Heme alpha');
+  const saved: string[] = [];
+  page.on('download', (download) => saved.push(download.suggestedFilename()));
+  await page.evaluate(async () => {
+    const jobs = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
+    await jobs.discardFiles((await jobs.listJobs())[0]!.id);
+  });
+  const web = page.getByRole('button', { name: 'Download web page' });
+  await web.click();
+  await expect(page.getByRole('alert')).toHaveText('Page 2 of Heme alpha.pdf is missing from this browser, so no web page was saved. Start the handout again.');
+  await expect(web).toBeEnabled();
+  expect(saved).toEqual([]);
 });
