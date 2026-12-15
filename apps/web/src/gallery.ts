@@ -44,8 +44,14 @@ const Example = z.object({
   term: z.string().regex(/^Y[1-6]_[12]$/, 'a term is a year and a semester, such as Y1_2'),
   course: z.string().regex(/^\d{7} \S.*$/, 'a course is its seven-digit code and its name, such as 3000266 CVS SYS I'),
 });
-const Gallery = z.object({ collections: z.array(Collection), examples: z.array(Example).min(1, 'the Gallery needs an example') }).superRefine((g, ctx) => {
-  const ids = [...g.collections, ...g.examples].map((x) => x.id);
+/** What a student offered: an example and who made it, when the owner listed it and, optionally, the same material as a PDF. */
+const Shared = Example.extend({
+  by: Text,
+  added: z.iso.date('the day it was listed, such as 2026-12-14'),
+  pdf: z.string().refine(isHttps, 'a PDF opens an https address').optional(),
+});
+const Gallery = z.object({ collections: z.array(Collection), examples: z.array(Example).min(1, 'the Gallery needs an example'), shared: z.array(Shared).default([]) }).superRefine((g, ctx) => {
+  const ids = [...g.collections, ...g.examples, ...g.shared].map((x) => x.id);
   for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) ctx.addIssue({ code: 'custom', message: `the id "${id}" is used twice` });
 });
 export type Gallery = z.infer<typeof Gallery>;
@@ -59,9 +65,8 @@ export function parseGallery(data: unknown): Gallery {
 
 export const GALLERY = parseGallery(raw);
 
-type Example = Gallery['examples'][number];
-/** Examples under their year and semester, then under their course: terms in order, courses by code, and no empty group. */
-export function byCourse(examples: Example[]): Array<{ term: string; label: string; courses: Array<{ course: string; examples: Example[] }> }> {
+/** Examples, or shared entries, under their year and semester, then under their course: terms in order, courses by code, and no empty group. */
+export function byCourse<T extends { term: string; course: string }>(examples: T[]): Array<{ term: string; label: string; courses: Array<{ course: string; examples: T[] }> }> {
   const sorted = <T extends string>(all: T[]) => [...new Set(all)].sort();
   return sorted(examples.map((e) => e.term)).map((term) => {
     const here = examples.filter((e) => e.term === term);
@@ -72,3 +77,6 @@ export function byCourse(examples: Example[]): Array<{ term: string; label: stri
     };
   });
 }
+
+/** GitHub's new-issue address for the "Share study material" form. GitHub fills a form field from the query key that is the field's `id`. */
+export const shareUrl = (page?: string) => `https://github.com/kaopunnawit/knowsis/issues/new?${new URLSearchParams({ template: 'share.yml', ...(page ? { 'page-link': page } : {}) })}`;
