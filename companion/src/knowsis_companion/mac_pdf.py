@@ -16,8 +16,10 @@ PT = {"mm": 72 / 25.4, "cm": 72 / 2.54, "in": 72.0, "px": 0.75, "pt": 1.0}
 A4 = (210 * PT["mm"], 297 * PT["mm"])
 WAIT = 120  # seconds a page has to load and print
 # A picture that did not load: Chrome prints its alt text, or nothing, where WebKit draws a "?" icon. The picture stays
-# in the page, hidden, so that a rule such as the handout's `.slide:not(:has(img))` still sees it.
-BROKEN = "for (const p of [...document.images]) if (!p.naturalWidth) { p.after(p.alt); p.style.display = 'none'; } true"
+# in the page, hidden, so that a rule such as the handout's `.slide:not(:has(img))` still sees it. Only decoding tells
+# a broken picture from one still being read: both can say they are complete and have no width yet.
+BROKEN = """await Promise.all([...document.images].map(p => p.decode().catch(() => { p.after(p.alt); p.style.display = 'none'; })));
+  return true"""
 # Where each page box of a page cut into pages (the deck's .pg, the handout's and the spot test's .page) is, in CSS
 # pixels, and the links in it, from the box's corner.
 BOXES = """JSON.stringify([...document.querySelectorAll('.pg, .page')].map(e => { const r = e.getBoundingClientRect();
@@ -148,8 +150,10 @@ def make_pdf(html: str, base: str) -> bytes:
         config = WebKit.WKWebViewConfiguration.alloc().init()
         config.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
         config.defaultWebpagePreferences().setAllowsContentJavaScript_(False)
-        # As wide as the paper inside its margins, in print media: as Chrome lays out a page to print it.
-        frame = Foundation.NSMakeRect(0, 0, (width - left - right) / PT["px"], height / PT["px"])
+        # As wide as the paper inside its margins, in print media: as Chrome lays out a page to print it. One pixel
+        # tall, as the Studio's frame that fitted the page: WebKit decodes a large picture on the side for what shows
+        # in the view, and a page box taken meanwhile went without it.
+        frame = Foundation.NSMakeRect(0, 0, (width - left - right) / PT["px"], 1)
         holder = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             Foundation.NSOffsetRect(frame, -20000, -20000), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False
         )
@@ -171,6 +175,12 @@ def make_pdf(html: str, base: str) -> bytes:
     def ask(script: str):
         return answer(lambda web, done: web.evaluateJavaScript_completionHandler_(script, done))
 
+    def wait_for(body: str):
+        """What the body of an async function answers, run in the page (WebKit's callAsyncJavaScript)."""
+        world = WebKit.WKContentWorld.pageWorld()
+        return answer(lambda web, done: web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(body, {}, None, world, done), 30)
+
+
     def shot(x: float, y: float, w: float, h: float):
         def call(web, done):
             config = WebKit.WKPDFConfiguration.alloc().init()
@@ -189,7 +199,7 @@ def make_pdf(html: str, base: str) -> bytes:
     try:
         end = time.monotonic() + WAIT
         until_loaded()
-        ask(BROKEN)
+        wait_for(BROKEN)
         boxes = json.loads(ask(BOXES) or "[]")
         if boxes:
             feet = footer(html, len(boxes))

@@ -1,5 +1,6 @@
 """The PDFs the Knowsis App makes on a Mac (mac_pdf.py) hold what the page holds, on the paper its @page rule names."""
 
+import base64
 import json
 import re
 import shutil
@@ -167,13 +168,13 @@ def test_a_long_deck_s_pdf_holds_every_question_and_answer_on_the_page_the_studi
     assert paper == (595.3, 841.9)  # A4 exactly, as Chrome's: AppKit's print rounds it to 595 x 842 and cuts the right edge
 
 
-def colored_dots(pdf: bytes) -> int:
-    """How many dots of the PDF's first page, drawn small, have a colour (not black, grey or white)."""
+def colored_dots(pdf: bytes, page: int = 0) -> int:
+    """How many dots of a page of the PDF, drawn small, have a colour (not black, grey or white)."""
     import AppKit
     import Foundation
     import Quartz
 
-    page = Quartz.PDFDocument.alloc().initWithData_(Foundation.NSData.dataWithBytes_length_(pdf, len(pdf))).pageAtIndex_(0)
+    page = Quartz.PDFDocument.alloc().initWithData_(Foundation.NSData.dataWithBytes_length_(pdf, len(pdf))).pageAtIndex_(page)
     image = page.thumbnailOfSize_forBox_(Foundation.NSMakeSize(298, 421), Quartz.kPDFDisplayBoxMediaBox)
     picture = AppKit.NSBitmapImageRep.imageRepWithData_(image.TIFFRepresentation())
     dots, step = bytes(picture.bitmapData()), picture.samplesPerPixel()
@@ -239,3 +240,21 @@ def test_a_pdf_is_made_while_a_save_panel_holds_the_app_in_a_modal_session(mac):
 
     pdfs, seconds = on_the_main_loop(work)
     assert all(pdf.startswith(b"%PDF") for pdf in pdfs) and seconds < 10
+
+
+def test_every_page_box_s_large_picture_is_in_the_pdf(mac):
+    """WebKit decodes a large picture on the side for the part of the page it shows: a page box taken meanwhile lost it."""
+    import AppKit
+
+    from knowsis_companion.mac_pdf import make_pdf
+
+    def red(width: int, height: int) -> str:
+        picture = AppKit.NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+            None, width, height, 8, 3, False, False, AppKit.NSDeviceRGBColorSpace, 0, 0
+        )
+        picture.bitmapData()[:] = bytes([220, 40, 40]) * (len(picture.bitmapData()) // 3)
+        return f"data:image/jpeg;base64,{base64.b64encode(bytes(picture.representationUsingType_properties_(AppKit.NSBitmapImageFileTypeJPEG, {}))).decode()}"
+
+    pages = "".join(f'<div class="page"><img src="{red(2400, 1600)}" style="width: 100%"></div>' for _ in range(3))
+    pdf = on_the_main_loop(lambda: make_pdf(f"<style>@page {{ size: A4; margin: 0 }} .page {{ height: 297mm }}</style>{pages}", "http://127.0.0.1:9/"))
+    assert [colored_dots(pdf, page) > 1000 for page in range(3)] == [True, True, True]
