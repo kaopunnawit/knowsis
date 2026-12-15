@@ -28,23 +28,30 @@ const NOTES = {
   noModels: 'Signed in, but the Knowsis App listed no models for this plan, so no Role can use it yet. Update the Knowsis App.',
   unlisted: 'Signed in, but the plan’s list of models could not be read just now. Open AI connections again in a moment to read it.',
   unconfirmed: 'Signed out on this computer. OpenAI did not confirm that it ended the sign-in on its side.',
-  unchecked: 'Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. Choose Check models to ask each of them a few tiny questions.',
-  unplaced: 'None of this plan’s models answered Knowsis’s check, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.',
 };
+/** Check models is on the plan's card; the question of how to connect sits over it, so there the person closes it first. */
+const choose = (closing: boolean) => (closing ? 'Close this and choose Check models' : 'Choose Check models');
 
 /**
  * What to do when the plan is usable and a Role names one of its models that no check has asked, or Automatic fills no Role
- * with the models it listed and no Role names one.
+ * with the models it listed and no Role names one. `closing`: said in the question, over the card.
  */
-export function unplacedNote(roles: Partial<Roles>): string | undefined {
+export function unplacedNote(roles: Partial<Roles>, closing = false): string | undefined {
   const models = ai.choices.planModels;
   if (!plan.usable || !models.length) return undefined;
   const unchecked = (model: string) => !findModel({ provider: 'chatgpt', model }) && ai.choices.checks[`chatgpt:${model}`]?.v !== CHECK_VERSION;
   const named = Object.values(roles).flatMap((c) => (c?.provider === 'chatgpt' ? [c.model] : []));
-  if (named.length) return named.some(unchecked) ? NOTES.unchecked : undefined;
+  if (named.length) {
+    const picked = [...new Set(named.filter(unchecked))];
+    if (!picked.length) return undefined;
+    const [are, them] = picked.length > 1 ? ['they are', 'them'] : ['it is', 'it'];
+    return `Knowsis has not checked ${new Intl.ListFormat('en-GB').format(picked)} yet, so ${are} sent no picture. ${choose(closing)} to ask ${them} a few tiny questions.`;
+  }
   const filled = Object.keys(automaticRoles(new Set(['chatgpt']), { planModels: models, checks: ai.choices.checks }).roles).length;
   if (filled) return undefined;
-  return models.some(unchecked) ? NOTES.unchecked : NOTES.unplaced;
+  return models.some(unchecked)
+    ? `Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. ${choose(closing)} to ask each of them a few tiny questions.`
+    : `None of this plan’s models answered Knowsis’s check, so Automatic gives them no Role. ${choose(closing)} to ask them again, or connect another AI.`;
 }
 
 /** One call to the Companion; a refusal carries the Companion's own sentence. */

@@ -1,4 +1,4 @@
-import type { CheckFound, ModelCheck } from '@knowsis/ai';
+import { CHECK_VERSION, type CheckFound, type ModelCheck } from '@knowsis/ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ai.ts keeps the Connections and choices in localStorage, which Node does not have. Set outright, since the tests unstub their globals.
@@ -6,7 +6,7 @@ vi.hoisted(() => Object.assign(globalThis, { localStorage: { getItem: () => null
 
 const { checkModel } = vi.hoisted(() => ({ checkModel: vi.fn<(choice: { model: string }) => Promise<CheckFound>>() }));
 /** What a check of a model that read `reads` returns. */
-const checked = (reads: ModelCheck['reads']): CheckFound => ({ check: { reads, on: '2026-12-15T09:00:00.000Z', v: 1 }, asked: { nothing: 1, text: 2, images: 3 }[reads], drawn: true });
+const checked = (reads: ModelCheck['reads']): CheckFound => ({ check: { reads, on: '2026-12-15T09:00:00.000Z', v: CHECK_VERSION }, asked: { nothing: 1, text: 2, images: 5 }[reads], drawn: true });
 vi.mock('@knowsis/ai', async (actual) => ({ ...(await actual<typeof import('@knowsis/ai')>()), checkModel }));
 
 import { ai, automatic, canWrite, roles, stuck } from './ai.ts';
@@ -304,21 +304,23 @@ describe('a plan that fills no Role', () => {
   const tomorrow = { provider: 'chatgpt' as const, model: 'a-model-of-tomorrow' };
   const claude = { provider: 'anthropic' as const, model: 'claude-sonnet-5-5' };
 
-  it('says to check the plan’s models, or to pick one for each Role, when Automatic fills none with the plan and no Role names one', () => {
+  it('says to check the plan’s models when Automatic fills none with the plan and no Role names one, and in the question over the card, to close it first', () => {
     Object.assign(plan, { state: 'in', usable: true });
     ai.choices.planModels = ['a-model-of-tomorrow'];
     expect(unplacedNote({})).toBe('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. Choose Check models to ask each of them a few tiny questions.');
     ai.choices.checks = { 'chatgpt:a-model-of-tomorrow': checked('nothing').check };
-    expect(unplacedNote({})).toBe('None of this plan’s models answered Knowsis’s check, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.');
+    expect(unplacedNote({})).toBe('None of this plan’s models answered Knowsis’s check, so Automatic gives them no Role. Choose Check models to ask them again, or connect another AI.');
+    expect(unplacedNote({}, true)).toBe('None of this plan’s models answered Knowsis’s check, so Automatic gives them no Role. Close this and choose Check models to ask them again, or connect another AI.');
     ai.choices.checks = {};
     // Another Connection filling the Roles does not make the plan used.
     expect(unplacedNote({ writer: claude })).toBe(unplacedNote({}));
   });
 
-  it('still says to check the plan’s models while a Role picked by hand names one no check has asked, and nothing once its check has', () => {
+  it('still says to check a plan model a Role picked by hand while no check has asked it, of that model only, and nothing once its check has', () => {
     Object.assign(plan, { state: 'in', usable: true });
-    ai.choices.planModels = ['a-model-of-tomorrow'];
-    expect(unplacedNote({ writer: claude, verifier: tomorrow })).toBe('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. Choose Check models to ask each of them a few tiny questions.');
+    // A model the catalog knows gets Roles and pictures from Automatic, so the note speaks of the hand pick alone.
+    ai.choices.planModels = ['gpt-6-luna', 'a-model-of-tomorrow'];
+    expect(unplacedNote({ writer: claude, verifier: tomorrow })).toBe('Knowsis has not checked a-model-of-tomorrow yet, so it is sent no picture. Choose Check models to ask it a few tiny questions.');
     ai.choices.checks = { 'chatgpt:a-model-of-tomorrow': checked('text').check };
     expect(unplacedNote({ writer: claude, verifier: tomorrow })).toBeUndefined();
   });

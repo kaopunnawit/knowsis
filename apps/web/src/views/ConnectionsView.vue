@@ -20,7 +20,7 @@ import { AUTOMATIC, ai, asking, automatic, automaticRunsOn, choosePreset, preset
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, readPlan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
 import { REACH, local, oldApp } from '../companion.ts';
-import { KEY_ROWS, type KeyProvider, checkModels, connected, drafts, editing, found, remove, report, save, saveLocal, setup, status, test, tests } from '../connections.ts';
+import { CAVEAT, KEY_ROWS, type KeyProvider, checkModels, connected, drafts, editing, found, remove, report, save, saveLocal, setup, status, test, tests } from '../connections.ts';
 import { judge, judging, signIn, signOut } from '../judge.ts';
 import { PROFILES, profileId } from '../profiles.ts';
 import { TOKEN_URL, githubLogin, publishing } from '../publish.ts';
@@ -118,12 +118,15 @@ function checkedOn(choice: ModelChoice | undefined): string | undefined {
   return `Checked by Knowsis on ${new Date(check.on).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}${check.reads === 'text' ? ': text only' : ''}`;
 }
 /** A model picked by hand on a plan or server that the catalog does not know and no check has seen write: its Role offers to check it. */
-const unchecked = (choice: ModelChoice | undefined) =>
-  choice && (choice.provider === 'chatgpt' || choice.provider === 'local') && !findModel(choice) && !inputsOf(choice, ai.choices.checks) ? { ...choice, provider: choice.provider } : undefined;
+function unchecked(role: Role) {
+  const choice = roles.value[role];
+  // A check never makes a model a transcriber, so that Role is not offered one.
+  return role !== 'transcriber' && choice && (choice.provider === 'chatgpt' || choice.provider === 'local') && !findModel(choice) && !inputsOf(choice, ai.choices.checks) ? { ...choice, provider: choice.provider } : undefined;
+}
 /** The plan or server whose model a Role's Check this model asked, so the table says what it found. */
 const checkedHere = ref<'chatgpt' | 'local'>();
 function checkPick(role: Role) {
-  const choice = unchecked(roles.value[role]);
+  const choice = unchecked(role);
   if (!choice) return;
   checkedHere.value = choice.provider;
   void checkModels(choice.provider, true, [choice.model]);
@@ -302,7 +305,7 @@ const ask = () => (asking.value = true);
                   </optgroup>
                 </select>
                 <span v-if="checkedOn(roles[row.role])" class="tag">{{ checkedOn(roles[row.role]) }}</span>
-                <button v-else-if="unchecked(roles[row.role])" class="btn" type="button" :disabled="found.chatgpt?.busy || found.local?.busy" @click="checkPick(row.role)">Check this model</button>
+                <button v-else-if="unchecked(row.role)" class="btn" type="button" :disabled="found.chatgpt?.busy || found.local?.busy" @click="checkPick(row.role)">Check this model</button>
                 <template v-if="row.role === 'verifier'">
                   <span v-if="family === 'same'" class="v v-warn">Same family as the writer</span>
                   <span v-else-if="family === 'other'" class="v v-ok">Other family</span>
@@ -316,8 +319,8 @@ const ask = () => (asking.value = true);
       </table>
     </div>
     <p v-if="checkedHere && found[checkedHere]" class="meta" role="status">{{ found[checkedHere]?.said }}</p>
-    <p v-else-if="ROLE_ROWS.some((r) => unchecked(roles[r.role]))" class="meta">Knowsis has not checked a model picked here, so it is sent no picture. Check this model asks it a few tiny questions to see whether it reads images.</p>
-    <p v-if="ROLE_ROWS.some((r) => checkedOn(roles[r.role]))" class="meta">Knowsis has not evaluated a model it checked on medical material; the fact-check and your Review still apply.</p>
+    <p v-else-if="ROLE_ROWS.some((r) => unchecked(r.role))" class="meta">Knowsis has not checked a model picked here, so it is sent no picture. Check this model asks it a few tiny questions to see whether it reads images.</p>
+    <p v-if="ROLE_ROWS.some((r) => checkedOn(roles[r.role])) && !(checkedHere && found[checkedHere]?.said.includes(CAVEAT))" class="meta">{{ CAVEAT }}</p>
     <p v-if="familyWarning" class="inset" role="status">{{ familyWarning }}</p>
   </section>
 
