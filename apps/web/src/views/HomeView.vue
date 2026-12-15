@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { PROVIDERS } from '@knowsis/ai/catalog';
+import { PROVIDERS, canRead, findModel } from '@knowsis/ai/catalog';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import ExampleCard from '../components/ExampleCard.vue';
 import PillarArt from '../components/PillarArt.vue';
-import { CONNECT, anyConnection, appTranscribes, doing, missing, stuck, unfilled, unlisted } from '../ai.ts';
+import { CONNECT, ai, anyConnection, appTranscribes, doing, missing, stuck, unfilled, unlisted } from '../ai.ts';
 import { DIGESTED, KNOWSIS, PROMAX } from '../brand.ts';
+import { plan } from '../chatgpt.ts';
 import { IN_APP, oldAppCause } from '../companion.ts';
 import { GALLERY, type Kind } from '../gallery.ts';
 import type { AnyJob } from '../job-zip.ts';
@@ -19,6 +20,9 @@ const noTranscriber = computed(() => unfilled.value.includes('transcriber'));
 const stop = computed(() =>
   !anyConnection.value ? 'connect' : missing.value.length ? 'missing' : unlisted.value.length ? 'unlisted' : stuck.value.length ? 'stuck' : undefined,
 );
+
+// The plan lists a model the catalog does not know and no check has seen read a picture, so checking may fill what is stuck.
+const planToCheck = computed(() => plan.usable && ai.choices.planModels.some((model) => !findModel({ provider: 'chatgpt', model }) && !canRead({ provider: 'chatgpt', model }, 'image', ai.choices.checks)));
 
 // A Role pinned to the plan is "not connected" while the Knowsis App is too old for it (companion.ts), and that is why.
 const oldPlan = computed(() => (missing.value.includes(PROVIDERS.chatgpt) ? oldAppCause.value : undefined));
@@ -78,7 +82,7 @@ watch(
       <template v-else-if="stop === 'connect'"><span class="v v-warn">First step</span><span>No AI is connected yet. {{ oldAppCause }} <RouterLink :to="CONNECT">Connect an AI</RouterLink> with your ChatGPT plan, a key or a local model.</span></template>
       <template v-else-if="stop === 'missing'"><span class="v v-warn">One more step</span><span>Your models run on {{ missing.join(' and ') }}, which {{ missing.length > 1 ? 'are' : 'is' }} not connected. {{ oldPlan }} <RouterLink to="/connections">Connect {{ missing.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
       <template v-else-if="stop === 'unlisted'"><span class="v v-warn">One more step</span><span>Your Roles use {{ new Intl.ListFormat('en-GB').format(unlisted) }}, which your local model server did not list at its last test. <RouterLink to="/connections">Test it again, download {{ unlisted.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
-      <template v-else-if="stop === 'stuck'"><span class="v v-warn">One more step</span><span>Nothing you connected can fill the {{ stuck.length > 1 ? `${stuck.slice(0, -1).join(', ')} and ${stuck.at(-1)}` : stuck[0] }}. <RouterLink to="/connections">Connect another AI or test your local model</RouterLink>.</span></template>
+      <template v-else-if="stop === 'stuck'"><span class="v v-warn">One more step</span><span>Nothing you connected can fill the {{ stuck.length > 1 ? `${stuck.slice(0, -1).join(', ')} and ${stuck.at(-1)}` : stuck[0] }}. <RouterLink to="/connections">{{ planToCheck ? 'Check your plan’s models, connect another AI' : 'Connect another AI' }} or test your local model</RouterLink>.</span></template>
       <template v-else><span class="v v-ok">Ready</span><span>{{ doing('writer') }}, {{ doing('verifier') }}.<template v-if="noTranscriber"> No transcriber yet: a Lecture link needs a Google Gemini key, or the Knowsis App, which transcribes on this computer.</template><template v-else-if="appTranscribes"> The Knowsis App transcribes a lecture on this computer.</template></span></template>
     </p>
     <p class="meta"><RouterLink to="/guide">New here? See how Knowsis works</RouterLink></p>

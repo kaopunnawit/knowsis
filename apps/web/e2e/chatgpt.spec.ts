@@ -81,16 +81,10 @@ test('a sign-in that does not allow plan usage is shown as one no Role can use',
   expect(await saved(page)).not.toHaveProperty('chatgpt');
 });
 
-test('a plan read on opening, whose models Knowsis has not checked, asks nothing by itself: it says to check them or pick one for each Role, until a Role names one', async ({ page }) => {
-  const calls = await companion(page, { ...IN }, { models: [{ slug: 'a-model-of-tomorrow', display_name: 'A model of tomorrow', visibility: 'list' }] });
-  await page.goto('#/connections');
-  await expect(card(page).getByText('Connected', { exact: true })).toBeVisible();
-  await expect(card(page).getByRole('status')).toHaveText('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role. Choose Check models to ask each of them two tiny questions, or pick one of its models for each Role in the Roles table below.');
-  await expect(card(page).getByRole('button', { name: 'Check models' })).toBeEnabled();
-  expect(calls).not.toContain('POST /chatgpt/v1/responses');
-  await expect(page.getByLabel('Writer model')).toHaveValue('');
-  await page.getByLabel('Writer model').selectOption('chatgpt|a-model-of-tomorrow');
-  await expect(card(page).getByRole('status')).toHaveCount(0);
+test('Home, for a person whose only AI is a plan of models Knowsis has not checked, says to check them', async ({ page }) => {
+  await companion(page, { ...IN }, { models: [{ slug: 'a-model-of-tomorrow', visibility: 'list' }] });
+  await page.goto('#/');
+  await expect(page.locator('p.status')).toContainText('Nothing you connected can fill the planner, writer, verifier and vision. Check your plan’s models, connect another AI or test your local model.');
 });
 
 /** A plan model behind the Knowsis App: it says "ready" when asked, and names the colours of the picture it is sent. */
@@ -103,6 +97,27 @@ async function answersTheCheck(page: Page, asked: string[]) {
   });
 }
 
+test('a plan read on opening, whose models Knowsis has not checked, asks nothing by itself: it says to check them, and still does once a Role names one, until that Role’s own Check this model checks it', async ({ page }) => {
+  const calls = await companion(page, { ...IN }, { models: [{ slug: 'a-model-of-tomorrow', display_name: 'A model of tomorrow', visibility: 'list' }] });
+  await page.goto('#/connections');
+  await expect(card(page).getByText('Connected', { exact: true })).toBeVisible();
+  await expect(card(page).getByRole('status')).toHaveText('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. Choose Check models to ask each of them a few tiny questions.');
+  await expect(card(page).getByRole('button', { name: 'Check models' })).toBeEnabled();
+  expect(calls).not.toContain('POST /chatgpt/v1/responses');
+  await expect(page.getByLabel('Writer model')).toHaveValue('');
+  await page.getByLabel('Writer model').selectOption('chatgpt|a-model-of-tomorrow');
+  await expect(card(page).getByRole('status')).toHaveText('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. Choose Check models to ask each of them a few tiny questions.');
+  const writer = page.locator('tr').filter({ has: page.getByText('Writer', { exact: true }) });
+  const asked: string[] = [];
+  await answersTheCheck(page, asked);
+  await writer.getByRole('button', { name: 'Check this model' }).click();
+  await expect(page.getByText('a-model-of-tomorrow answered a test question and named the colours of two test pictures, so Knowsis will send it pages and pictures. That used 3 very small requests on your plan.').first()).toBeVisible();
+  expect(asked).toEqual(['a-model-of-tomorrow word store=false', 'a-model-of-tomorrow picture store=false', 'a-model-of-tomorrow picture store=false']);
+  await expect(writer.getByText(/^Checked by Knowsis on /)).toBeVisible();
+  await expect(page.getByText('Knowsis has not evaluated a model it checked on medical material; the fact-check and your Review still apply.')).toBeVisible();
+  await expect(card(page).getByText('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. Choose Check models to ask each of them a few tiny questions.')).toHaveCount(0);
+});
+
 test('signing in checks a plan model Knowsis does not know: it names the colours of a picture the browser drew, so it writes and checks, and the Roles table says Knowsis checked it', async ({ page }) => {
   const plan = { ...OUT };
   await companion(page, plan, { models: [{ slug: 'gpt-7-nova', visibility: 'list' }] });
@@ -111,23 +126,23 @@ test('signing in checks a plan model Knowsis does not know: it names the colours
   await page.goto('#/connections');
   await card(page).getByRole('button', { name: 'Continue with ChatGPT' }).click();
   Object.assign(plan, IN);
-  await expect(card(page).getByText('Checking 1 new model…').or(card(page).getByText('gpt-7-nova can write'))).toBeVisible();
-  await expect(card(page).getByText('gpt-7-nova can write and read images. That used 2 very small requests on your plan.')).toBeVisible();
-  expect(asked).toEqual(['gpt-7-nova word store=false', 'gpt-7-nova picture store=false']);
+  await expect(card(page).getByText('Checking 1 model…').or(card(page).getByText('gpt-7-nova answered'))).toBeVisible();
+  await expect(card(page).getByText('gpt-7-nova answered a test question and named the colours of two test pictures, so Knowsis will send it pages and pictures. That used 3 very small requests on your plan.')).toBeVisible();
+  expect(asked).toEqual(['gpt-7-nova word store=false', 'gpt-7-nova picture store=false', 'gpt-7-nova picture store=false']);
   await openAdvanced(page);
   await expect(page.getByLabel('Writer model')).toHaveValue('chatgpt|gpt-7-nova');
   await expect(page.getByLabel('Verifier model')).toHaveValue('chatgpt|gpt-7-nova');
-  const day = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const day = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
   await expect(page.locator('tr').filter({ has: page.getByText('Writer', { exact: true }) }).getByText(`Checked by Knowsis on ${day}`)).toBeVisible();
   // Kept, so a reload asks nothing again; Check models asks again.
   await page.reload();
   await expect(card(page).getByText('Connected', { exact: true })).toBeVisible();
   await openAdvanced(page);
   await expect(page.getByLabel('Writer model')).toHaveValue('chatgpt|gpt-7-nova');
-  expect(asked).toHaveLength(2);
+  expect(asked).toHaveLength(3);
   await card(page).getByRole('button', { name: 'Check models' }).click();
-  await expect(card(page).getByText('gpt-7-nova can write and read images.')).toBeVisible();
-  expect(asked).toHaveLength(4);
+  await expect(card(page).getByText(/^gpt-7-nova answered a test question/)).toBeVisible();
+  expect(asked).toHaveLength(6);
 });
 
 test('a plan model that answers the word but not the picture writes and is sent no picture; the card says why, and the verifier and vision stay empty', async ({ page }) => {

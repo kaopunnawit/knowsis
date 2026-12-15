@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  CHECK_VERSION,
   MODELS,
   type ModelChoice,
   PRESETS,
@@ -9,6 +10,7 @@ import {
   UNKNOWN_FAMILY_WARNING,
   describeChoice,
   findModel,
+  inputsOf,
   verifierFamily,
 } from '@knowsis/ai';
 import type { Role } from '@knowsis/core';
@@ -109,10 +111,22 @@ watch(() => local.version, (version) => version && void readPlan().catch(() => u
 const planNote = computed(() => plan.note ?? (found.chatgpt ? undefined : unplacedNote(roles.value)));
 /** The plan lists a model Knowsis does not know, so the card offers to check its models (again). */
 const planUnknown = computed(() => plan.usable && ai.choices.planModels.some((model) => !findModel({ provider: 'chatgpt', model })));
-/** "Checked by Knowsis on 15 Dec" for a model only its check vouches for: the catalog's own are not checked. */
+/** "Checked by Knowsis on 15 Dec", on the person's own day, for a model only its check vouches for: the catalog's are not checked. */
 function checkedOn(choice: ModelChoice | undefined): string | undefined {
-  const on = choice && !findModel(choice) ? ai.choices.checks[`${choice.provider}:${choice.model}`]?.on : undefined;
-  return on && `Checked by Knowsis on ${new Date(on).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}`;
+  const check = choice && !findModel(choice) ? ai.choices.checks[`${choice.provider}:${choice.model}`] : undefined;
+  if (check?.v !== CHECK_VERSION || check.reads === 'nothing') return undefined;
+  return `Checked by Knowsis on ${new Date(check.on).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}${check.reads === 'text' ? ': text only' : ''}`;
+}
+/** A model picked by hand on a plan or server that the catalog does not know and no check has seen write: its Role offers to check it. */
+const unchecked = (choice: ModelChoice | undefined) =>
+  choice && (choice.provider === 'chatgpt' || choice.provider === 'local') && !findModel(choice) && !inputsOf(choice, ai.choices.checks) ? { ...choice, provider: choice.provider } : undefined;
+/** The plan or server whose model a Role's Check this model asked, so the table says what it found. */
+const checkedHere = ref<'chatgpt' | 'local'>();
+function checkPick(role: Role) {
+  const choice = unchecked(roles.value[role]);
+  if (!choice) return;
+  checkedHere.value = choice.provider;
+  void checkModels(choice.provider, true, [choice.model]);
 }
 const planStatus = computed(() =>
   !local.version
@@ -288,6 +302,7 @@ const ask = () => (asking.value = true);
                   </optgroup>
                 </select>
                 <span v-if="checkedOn(roles[row.role])" class="tag">{{ checkedOn(roles[row.role]) }}</span>
+                <button v-else-if="unchecked(roles[row.role])" class="btn" type="button" :disabled="found.chatgpt?.busy || found.local?.busy" @click="checkPick(row.role)">Check this model</button>
                 <template v-if="row.role === 'verifier'">
                   <span v-if="family === 'same'" class="v v-warn">Same family as the writer</span>
                   <span v-else-if="family === 'other'" class="v v-ok">Other family</span>
@@ -300,6 +315,9 @@ const ask = () => (asking.value = true);
         </tbody>
       </table>
     </div>
+    <p v-if="checkedHere && found[checkedHere]" class="meta" role="status">{{ found[checkedHere]?.said }}</p>
+    <p v-else-if="ROLE_ROWS.some((r) => unchecked(roles[r.role]))" class="meta">Knowsis has not checked a model picked here, so it is sent no picture. Check this model asks it a few tiny questions to see whether it reads images.</p>
+    <p v-if="ROLE_ROWS.some((r) => checkedOn(roles[r.role]))" class="meta">Knowsis has not evaluated a model it checked on medical material; the fact-check and your Review still apply.</p>
     <p v-if="familyWarning" class="inset" role="status">{{ familyWarning }}</p>
   </section>
 

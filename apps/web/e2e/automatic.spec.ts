@@ -316,7 +316,7 @@ async function planWithOne(page: Page, model: string | string[], pictures: Array
     return writer({ request: () => route.request(), fulfill: ({ json }: { json: { content: Array<{ text: string }> } }) => say(JSON.parse(json.content[0]!.text)) } as never);
   });
 }
-const checked = (model: string, reads: 'text' | 'images') => ({ checks: { [`chatgpt:${model}`]: { reads, on: '2026-12-15', v: 1 } } });
+const checked = (model: string, reads: 'text' | 'images') => ({ checks: { [`chatgpt:${model}`]: { reads, on: '2026-12-15T09:00:00.000Z', v: 1 } } });
 
 test('a plan that lists only a model the catalog does not know, whose model check saw it name a picture’s colours: that model makes the whole handout, pictures included, and the handout names it', async ({ page, browser }) => {
   await startWith(page, { ai: checked('gpt-7-nova', 'images') });

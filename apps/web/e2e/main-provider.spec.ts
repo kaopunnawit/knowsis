@@ -133,9 +133,11 @@ test('a person with a Gemini key who connects a model server of models Knowsis d
   await expect(page.getByLabel('Writer model')).toHaveValue('google|gemini-4-neon');
   await page.getByRole('button', { name: 'Save and test' }).click();
   const row = page.locator('.row', { hasText: 'Models on your computer' });
-  await expect(row.getByText('llava:13b can write and read images. nomic-embed-text:latest did not answer a one-word question, so Knowsis will not use it. That used 3 very small requests on your model server.')).toBeVisible();
-  // The connection test, then the check: two questions to llava, one to the embedding model.
-  expect(asked).toEqual(['llava:13b text', 'llava:13b text', 'llava:13b picture', 'nomic-embed-text:latest']);
+  await expect(
+    row.getByText('llava:13b answered a test question and named the colours of two test pictures, so Knowsis will send it pages and pictures. nomic-embed-text:latest did not answer a one-word question, so Automatic gives it no Role. That used 4 very small requests on your model server.'),
+  ).toBeVisible();
+  // The connection test, then the check: three questions to llava, one to the embedding model.
+  expect(asked).toEqual(['llava:13b text', 'llava:13b text', 'llava:13b picture', 'llava:13b picture', 'nomic-embed-text:latest']);
   await expect(picker(page)).toHaveValue('local');
   for (const role of ['Writer', 'Verifier', 'Vision'] as const) await expect(page.getByLabel(`${role} model`)).toHaveValue('local|llava:13b');
   await page.reload();
