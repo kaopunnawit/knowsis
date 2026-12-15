@@ -151,8 +151,8 @@ def make_pdf(html: str, base: str) -> bytes:
         config.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
         config.defaultWebpagePreferences().setAllowsContentJavaScript_(False)
         # As wide as the paper inside its margins, in print media: as Chrome lays out a page to print it. One pixel
-        # tall, as the Studio's frame that fitted the page: WebKit decodes a large picture on the side for what shows
-        # in the view, and a page box taken meanwhile went without it.
+        # tall, as the Studio's frame that fitted the page. (A process's very first web view lost large pictures at
+        # any height; in the App the window's web view has started WebKit before any PDF.)
         frame = Foundation.NSMakeRect(0, 0, (width - left - right) / PT["px"], 1)
         holder = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             Foundation.NSOffsetRect(frame, -20000, -20000), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False
