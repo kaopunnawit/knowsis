@@ -46,9 +46,13 @@ const MOVES: ReadonlySet<Problem> = new Set(['bad-output', 'no-model']);
 /** The most models of the Role's Connection a request is moved to after its own: three models in all. */
 const SPARES = 2;
 
-/** A gateway serves one run: once a Role has moved to a model that answered, its later requests in that run start there. */
+/**
+ * A gateway serves one run: once a Role has moved to a model that answered, its later requests in that run start there,
+ * and it knows which models wrote.
+ */
 export function createGateway({ connections, roles, fallbacks = {}, spares = {}, fetch }: GatewayOptions): Gateway {
   const settled = new Map<Role, ModelChoice>();
+  const wrote = new Set<string>();
   const sight = new Map<string, Promise<boolean | undefined>>();
   /** Whether a model reads images: the catalogue says, or for a local model it does not know, Ollama; undefined when neither does. */
   function sees(choice: ModelChoice, parts: Part[], signal?: AbortSignal): Promise<boolean | undefined> | boolean | undefined {
@@ -199,7 +203,10 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       if (!primary) throw new GatewayError('same-family', `No model in this Preset comes from a family other than ${avoid?.join(' or ')}.`, own.provider);
       // Only the Role's own model moves: to the next models of its Connection, two at most, never of a family the request avoids.
       const movable = sameModel(primary, own);
-      const walk = movable ? [own, ...(spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c))).slice(0, SPARES)] : [primary];
+      const next = (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c)));
+      // A verifier moves first to the models that wrote nothing in this run, so that it does not check what it wrote.
+      if (role === 'verifier') next.sort((a, b) => Number(wrote.has(named(a))) - Number(wrote.has(named(b))));
+      const walk = movable ? [own, ...next.slice(0, SPARES)] : [primary];
       // A request starts at the model the run last moved to that answered, then asks the others in order.
       const at = Math.max(0, walk.findIndex((c) => sameModel(c, settled.get(role) ?? own)));
       const order = [...walk.slice(at), ...walk.slice(0, at)];
@@ -222,6 +229,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
           if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice)) throw left.length ? tried(order.slice(0, i + 1), error) : error;
           answer = { ...(await call(fallback, request)), fellBack: { from: choice, by: 'knowsis' } };
         }
+        if (role === 'writer') wrote.add(named(answer.model));
         return movable && (left.length || !sameModel(choice, own)) ? { ...answer, moved: { own, role, left } } : answer;
       }
     },
@@ -229,6 +237,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
 }
 
 const sameModel = (a: ModelChoice, b: ModelChoice) => a.provider === b.provider && a.model === b.model;
+const named = (c: ModelChoice) => `${c.provider}:${c.model}`;
 
 /** The last model's failure, after the names of every model asked for the step. */
 function tried(models: ModelChoice[], error: GatewayError): GatewayError {

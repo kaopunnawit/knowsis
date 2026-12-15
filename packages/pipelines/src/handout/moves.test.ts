@@ -177,6 +177,17 @@ describe('a Stage whose model fails in a way another model of its Connection may
     expect(jobNumbers(job).stoodIn).toEqual([]);
   });
 
+  it('on a plan of three models, has the pages a next model wrote checked by the third when the verifier’s own model fails, not by the model that wrote them', async () => {
+    const { done } = run(PLAN_AND_CLAUDE, {
+      planModels: ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna'],
+      fails: (model, body) => model === 'gpt-6.2-sol' && (writing(body) || body.includes('You check')),
+    });
+    const job = await done;
+
+    expect(new Set(job.log.filter((e) => e.kind === 'call' && e.unit?.startsWith('t')).map((e) => e.model))).toEqual(new Set(['chatgpt:gpt-6.2-astra']));
+    expect(new Set(job.verdicts.map((v) => v.model))).toEqual(new Set(['chatgpt:gpt-6-luna']));
+  });
+
   it('on an OpenAI key, counts in the Job’s cost the asks of the model it left as well as the answer', async () => {
     const automatic = automaticRoles(new Set(['openai']));
     const billed = { input_tokens: 20_000, output_tokens: 32_000, total_tokens: 52_000 };
