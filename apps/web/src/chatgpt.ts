@@ -1,5 +1,5 @@
 import { automaticRoles } from '@knowsis/ai/automatic';
-import type { Roles } from '@knowsis/ai/catalog';
+import { CHECK_VERSION, type Roles, findModel } from '@knowsis/ai/catalog';
 import { COMPANION } from '@knowsis/pipelines/companion';
 import { reactive } from 'vue';
 import { ai, takeMain } from './ai.ts';
@@ -28,7 +28,8 @@ const NOTES = {
   noModels: 'Signed in, but the Knowsis App listed no models for this plan, so no Role can use it yet. Update the Knowsis App.',
   unlisted: 'Signed in, but the plan’s list of models could not be read just now. Open AI connections again in a moment to read it.',
   unconfirmed: 'Signed out on this computer. OpenAI did not confirm that it ended the sign-in on its side.',
-  unplaced: 'Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.',
+  unchecked: 'Knowsis has not checked this plan’s models yet, so Automatic gives them no Role. Choose Check models to ask each of them two tiny questions, or pick one of its models for each Role in the Roles table below.',
+  unplaced: 'None of this plan’s models answered Knowsis’s check, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.',
 };
 
 /** What to do when the plan is usable, Automatic fills no Role with the models it listed, and no Role names one. */
@@ -36,7 +37,9 @@ export function unplacedNote(roles: Partial<Roles>): string | undefined {
   const models = ai.choices.planModels;
   if (!plan.usable || !models.length || Object.values(roles).some((c) => c?.provider === 'chatgpt')) return undefined;
   const filled = Object.keys(automaticRoles(new Set(['chatgpt']), { planModels: models, checks: ai.choices.checks }).roles).length;
-  return filled ? undefined : NOTES.unplaced;
+  if (filled) return undefined;
+  const unchecked = models.some((model) => !findModel({ provider: 'chatgpt', model }) && ai.choices.checks[`chatgpt:${model}`]?.v !== CHECK_VERSION);
+  return unchecked ? NOTES.unchecked : NOTES.unplaced;
 }
 
 /** One call to the Companion; a refusal carries the Companion's own sentence. */
@@ -98,7 +101,9 @@ export async function signInPlan(): Promise<void> {
       // The Companion may miss an answer or two, as while it finishes the sign-in; the third in a row ends the wait.
       try {
         if (await readPlan()) {
-          // Signed in with the plan just now, so it is the one Automatic runs on (ai.ts), as a key that passes its test is.
+          // Signed in with the plan just now, so its models Knowsis does not know are checked (ADR 0004), and it is the one
+          // Automatic runs on (ai.ts) if it then has a model that writes, as a key that passes its test is.
+          await (await import('./connections.ts')).checkModels('chatgpt');
           takeMain('chatgpt');
           return;
         }

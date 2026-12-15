@@ -1,11 +1,12 @@
-import type { ConnectionTest } from '@knowsis/ai';
+import type { ConnectionTest, ModelCheck } from '@knowsis/ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { testConnection, pullModel } = vi.hoisted(() => ({
+const { testConnection, pullModel, checkModel } = vi.hoisted(() => ({
   testConnection: vi.fn<(...args: unknown[]) => Promise<ConnectionTest>>(),
   pullModel: vi.fn<(...args: unknown[]) => Promise<void>>(),
+  checkModel: vi.fn<(choice: { provider: string; model: string }, ...rest: unknown[]) => Promise<ModelCheck>>(),
 }));
-vi.mock('@knowsis/ai', async (actual) => ({ ...(await actual<typeof import('@knowsis/ai')>()), testConnection }));
+vi.mock('@knowsis/ai', async (actual) => ({ ...(await actual<typeof import('@knowsis/ai')>()), testConnection, checkModel }));
 vi.mock('@knowsis/ai/pull', () => ({ pullModel }));
 // ai.ts reads localStorage, which Node does not have. Its Connections, choices and Automatic are the real ones; only the Roles are set by the tests.
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
@@ -16,15 +17,20 @@ vi.mock('./ai.ts', async (original) => {
 vi.stubGlobal('location', { origin: 'http://localhost:5173' });
 
 const { ai, roles } = (await import('./ai.ts')) as unknown as {
-  ai: { connections: Record<string, unknown>; choices: { localModels: string[]; main?: string } };
+  ai: { connections: Record<string, unknown>; choices: { localModels: string[]; main?: string; checks: Record<string, ModelCheck> } };
   roles: { value: Record<string, { provider: string; model: string }> };
 };
 const { automatic } = await import('./ai.ts');
-const { connected, drafts, editing, remove, report, save, saveLocal, setup, status, test, tests } = await import('./connections.ts');
+const { checkModels, connected, drafts, editing, found, remove, report, save, saveLocal, setup, status, test, tests } = await import('./connections.ts');
 const { pullAll, pulls } = await import('./pulls.ts');
 
 beforeEach(() => {
   testConnection.mockReset();
+  checkModel.mockReset();
+  // A model no fake answers: what a check of one sees.
+  checkModel.mockResolvedValue({ reads: 'nothing', on: '2026-12-15', v: 1 });
+  ai.choices.checks = {};
+  for (const key of Object.keys(found)) delete found[key as keyof typeof found];
   for (const key of Object.keys(ai.connections)) delete ai.connections[key];
   for (const key of Object.keys(tests)) delete tests[key as keyof typeof tests];
   ai.choices.localModels = [];
@@ -245,6 +251,85 @@ describe('the main provider, which Automatic runs on', () => {
     expect(status('local')).toMatchObject({ text: 'Connected' });
     expect(ai.choices.main).toBe('google');
     expect(automatic.value.roles.writer?.provider).toBe('google');
+  });
+
+  it('is not taken by a model server that lists only an embedding model, which its check saw answer nothing: a Gemini key keeps every Role', async () => {
+    Object.assign(ai.connections, { google: { apiKey: 'AIza-unit' } });
+    ai.choices.main = 'google';
+    const before = JSON.stringify(automatic.value.roles);
+    testConnection.mockResolvedValueOnce({ ...ok, models: ['nomic-embed-text:latest'] });
+    checkModel.mockResolvedValueOnce({ reads: 'nothing', on: '2026-12-15', v: 1 });
+    drafts.local = 'http://localhost:11434/v1';
+    await saveLocal();
+    expect(checkModel).toHaveBeenCalledTimes(1);
+    expect(ai.choices.main).toBe('google');
+    expect(JSON.stringify(automatic.value.roles)).toBe(before);
+    expect(found.local?.said).toBe('nomic-embed-text:latest did not answer a one-word question, so Knowsis will not use it. That used 1 very small request on your model server.');
+  });
+
+  it('is taken by a model server whose models Knowsis does not know once a check saw one write, and its Roles follow what each check saw', async () => {
+    Object.assign(ai.connections, { google: { apiKey: 'AIza-unit' } });
+    ai.choices.main = 'google';
+    testConnection.mockResolvedValueOnce({ ...ok, models: ['nomic-embed-text:latest', 'llama3.2:3b', 'llava:13b'] });
+    const reads = { 'nomic-embed-text:latest': 'nothing', 'llama3.2:3b': 'text', 'llava:13b': 'images' } as const;
+    let first = () => {};
+    const held = new Promise<void>((go) => (first = go));
+    checkModel.mockImplementation(async ({ model }) => (model === 'nomic-embed-text:latest' && (await held), { reads: reads[model as keyof typeof reads], on: '2026-12-15', v: 1 }));
+    drafts.local = 'http://localhost:11434/v1';
+    const saving = saveLocal();
+    await vi.waitFor(() => expect(found.local?.said).toBe('Checking 3 new models…'));
+    // Connected while the check runs; Automatic does not run on it yet.
+    expect(status('local')).toMatchObject({ text: 'Connected' });
+    expect(ai.choices.main).toBe('google');
+    first();
+    await saving;
+    expect(checkModel.mock.calls.map(([c]) => c.model)).toEqual(['nomic-embed-text:latest', 'llama3.2:3b', 'llava:13b']);
+    expect(found.local?.said).toBe(
+      'nomic-embed-text:latest did not answer a one-word question, so Knowsis will not use it. llama3.2:3b can write, but did not name the colours of a test picture, so Knowsis sends it no images. llava:13b can write and read images. That used 5 very small requests on your model server.',
+    );
+    expect(ai.choices.checks['local:llava:13b']).toEqual({ reads: 'images', on: '2026-12-15', v: 1 });
+    expect(ai.choices.main).toBe('local');
+    expect(automatic.value.roles).toMatchObject({ writer: { provider: 'local', model: 'llama3.2:3b' }, verifier: { provider: 'local', model: 'llava:13b' }, vision: { provider: 'local', model: 'llava:13b' } });
+  });
+
+  it('asks a server’s models once: a test that follows a download asks only models with no check, and Save and test asks again', async () => {
+    testConnection.mockResolvedValue({ ...ok, models: ['llama3.2:3b'] });
+    checkModel.mockResolvedValue({ reads: 'text', on: '2026-12-15', v: 1 });
+    drafts.local = 'http://localhost:11434/v1';
+    await saveLocal();
+    await test('local');
+    expect(checkModel).toHaveBeenCalledTimes(1);
+    testConnection.mockResolvedValue({ ...ok, models: ['llama3.2:3b', 'phi4:14b', 'gpt-oss:20b'] });
+    await test('local');
+    // The new model only; gpt-oss is the catalog's, so it needs no check.
+    expect(checkModel.mock.calls.map(([c]) => c.model)).toEqual(['llama3.2:3b', 'phi4:14b']);
+    await saveLocal();
+    expect(checkModel.mock.calls.map(([c]) => c.model)).toEqual(['llama3.2:3b', 'phi4:14b', 'llama3.2:3b', 'phi4:14b']);
+  });
+
+  it('asks six models at most in a round, those never asked first, and says how many were left', async () => {
+    const models = Array.from({ length: 12 }, (_, i) => `model-${i}:7b`);
+    testConnection.mockResolvedValue({ ...ok, models });
+    checkModel.mockResolvedValue({ reads: 'text', on: '2026-12-15', v: 1 });
+    drafts.local = 'http://localhost:11434/v1';
+    await saveLocal();
+    expect(checkModel.mock.calls.map(([c]) => c.model)).toEqual(models.slice(0, 6));
+    expect(found.local?.said).toMatch(/That used 12 very small requests on your model server\. 6 more were not asked this time\. Choose Save and test to ask them\.$/);
+    await saveLocal();
+    expect(checkModel.mock.calls.map(([c]) => c.model)).toEqual([...models.slice(0, 6), ...models.slice(6)]);
+  });
+
+  it('joins a round already running, and asks nothing more once the server is forgotten', async () => {
+    ai.choices.localModels = ['a:1b', 'b:1b'];
+    ai.connections.local = { baseURL: 'http://localhost:11434/v1' };
+    let answer = (_: ModelCheck) => {};
+    checkModel.mockReturnValueOnce(new Promise((go) => (answer = go)));
+    const first = checkModels('local');
+    expect(checkModels('local')).toBe(first);
+    remove('local');
+    answer({ reads: 'text', on: '2026-12-15', v: 1 });
+    await first;
+    expect(checkModel).toHaveBeenCalledTimes(1);
   });
 
   it('is taken by a key that failed its test and passes a later one, and by a model server that does so once it has the models', async () => {

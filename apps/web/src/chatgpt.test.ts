@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // ai.ts keeps the Connections and choices in localStorage, which Node does not have. Set outright, since the tests unstub their globals.
 vi.hoisted(() => Object.assign(globalThis, { localStorage: { getItem: () => null, setItem: () => {} } }));
 
-import { ai, canWrite, roles, stuck } from './ai.ts';
+const { checkModel } = vi.hoisted(() => ({ checkModel: vi.fn<(choice: { model: string }) => Promise<{ reads: 'nothing' | 'text' | 'images'; on: string; v: number }>>() }));
+vi.mock('@knowsis/ai', async (actual) => ({ ...(await actual<typeof import('@knowsis/ai')>()), checkModel }));
+
+import { ai, automatic, canWrite, roles, stuck } from './ai.ts';
 import { plan, readPlan, signInPlan, signOutPlan, unplacedNote } from './chatgpt.ts';
 import { local } from './companion.ts';
 
@@ -20,7 +23,10 @@ beforeEach(() => {
   Object.assign(plan, { state: 'out', email: null, usable: false, note: undefined });
   for (const provider of Object.keys(ai.connections)) delete ai.connections[provider as keyof typeof ai.connections];
   ai.choices.planModels = [];
+  ai.choices.checks = {};
   delete ai.choices.main;
+  checkModel.mockReset();
+  checkModel.mockResolvedValue({ reads: 'nothing', on: '2026-12-15', v: 1 });
   delete local.version;
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const call = `${init?.method ?? 'GET'} ${url.replace('http://127.0.0.1:8780', '')}`;
@@ -72,7 +78,7 @@ describe('the ChatGPT sign-in', () => {
     expect(ai.choices.main).toBe('chatgpt');
   });
 
-  it('leaves the main provider alone when the signed-in plan lists no model Knowsis knows, since Automatic cannot run on it', async () => {
+  it('checks a signed-in plan’s models Knowsis does not know, and leaves the main provider alone when no check saw one write', async () => {
     Object.assign(ai.connections, { anthropic: { apiKey: 'sk-ant-test' }, google: { apiKey: 'AIza-test' } });
     ai.choices.main = 'google';
     companion['GET /chatgpt'] = { json: IN };
@@ -82,7 +88,31 @@ describe('the ChatGPT sign-in', () => {
     await done;
     expect(plan).toMatchObject({ state: 'in', usable: true });
     expect(ai.choices.planModels).toEqual(['a-model-of-tomorrow']);
+    expect(checkModel.mock.calls.map(([c]) => c.model)).toEqual(['a-model-of-tomorrow']);
     expect(ai.choices.main).toBe('google');
+  });
+
+  it('makes the plan the main provider once a check saw a model Knowsis does not know write, and gives it the Roles its check showed', async () => {
+    Object.assign(ai.connections, { anthropic: { apiKey: 'sk-ant-test' } });
+    ai.choices.main = 'anthropic';
+    checkModel.mockResolvedValue({ reads: 'images', on: '2026-12-15', v: 1 });
+    companion['GET /chatgpt'] = { json: IN };
+    companion['GET /chatgpt/v1/models'] = { json: { models: [{ slug: 'gpt-7-nova' }, { slug: 'gpt-6-luna' }] } };
+    const done = signInPlan();
+    await vi.advanceTimersByTimeAsync(2000);
+    await done;
+    // GPT-6 Luna is the catalog's, so only the other is asked.
+    expect(checkModel.mock.calls.map(([c]) => c.model)).toEqual(['gpt-7-nova']);
+    expect(ai.choices.checks).toEqual({ 'chatgpt:gpt-7-nova': { reads: 'images', on: '2026-12-15', v: 1 } });
+    expect(ai.choices.main).toBe('chatgpt');
+    expect(automatic.value.spares.verifier).toEqual([{ provider: 'chatgpt', model: 'gpt-7-nova' }]);
+  });
+
+  it('asks no model anything when the plan is only read, as the screen does each time it opens', async () => {
+    companion['GET /chatgpt'] = { json: IN };
+    companion['GET /chatgpt/v1/models'] = { json: { models: [{ slug: 'gpt-7-nova' }] } };
+    await readPlan();
+    expect(checkModel).not.toHaveBeenCalled();
   });
 
   it('leaves the main provider alone when the plan is only read, as the screen does each time it opens', async () => {
@@ -258,10 +288,13 @@ describe('a plan that fills no Role', () => {
   const tomorrow = { provider: 'chatgpt' as const, model: 'a-model-of-tomorrow' };
   const claude = { provider: 'anthropic' as const, model: 'claude-sonnet-5-5' };
 
-  it('says to pick a plan model for each Role when Automatic fills none with the plan and no Role names one', () => {
+  it('says to check the plan’s models, or to pick one for each Role, when Automatic fills none with the plan and no Role names one', () => {
     Object.assign(plan, { state: 'in', usable: true });
     ai.choices.planModels = ['a-model-of-tomorrow'];
-    expect(unplacedNote({})).toBe('Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.');
+    expect(unplacedNote({})).toBe('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role. Choose Check models to ask each of them two tiny questions, or pick one of its models for each Role in the Roles table below.');
+    ai.choices.checks = { 'chatgpt:a-model-of-tomorrow': { reads: 'nothing', on: '2026-12-15', v: 1 } };
+    expect(unplacedNote({})).toBe('None of this plan’s models answered Knowsis’s check, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.');
+    ai.choices.checks = {};
     // Another Connection filling the Roles does not make the plan used.
     expect(unplacedNote({ writer: claude })).toBe(unplacedNote({}));
   });

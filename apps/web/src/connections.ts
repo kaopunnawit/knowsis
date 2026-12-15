@@ -1,4 +1,4 @@
-import { type ConnectionTest, type TestableProvider, localSetup, testConnection } from '@knowsis/ai';
+import { CHECK_MAX, CHECK_VERSION, type ConnectionTest, type ModelCheck, type TestableProvider, checkModel, findModel, localSetup, testConnection } from '@knowsis/ai';
 import { computed, reactive, ref, watch } from 'vue';
 import { ai, roles, takeMain } from './ai.ts';
 import { systemOf } from './app-download.ts';
@@ -73,8 +73,58 @@ export async function test(provider: TestableProvider, saved = false) {
   tests[provider] = result;
   // A server whose context is too small still lists its models, so they can be picked once it is widened.
   if (provider === 'local' && result.models) ai.choices.localModels = result.models;
-  if (result.ok && (saved || failed)) takeMain(provider);
+  // The models it lists that the catalog does not know are checked before it can become the main one (ADR 0004).
+  if (provider === 'local' && result.ok) await checkModels('local', saved);
+  if (result.ok && (saved || failed) && ai.connections[provider] === tested) takeMain(provider);
 }
+
+type Listing = 'chatgpt' | 'local';
+/** What the model checks of a plan or server, in this tab, are asking (`busy`) or found, in the words its card and the question show. */
+export const found = reactive<Partial<Record<Listing, { busy: boolean; said: string }>>>({});
+const SAW: Record<ModelCheck['reads'], (model: string) => string> = {
+  images: (model) => `${model} can write and read images.`,
+  text: (model) => `${model} can write, but did not name the colours of a test picture, so Knowsis sends it no images.`,
+  nothing: (model) => `${model} did not answer a one-word question, so Knowsis will not use it.`,
+};
+const WHERE: Record<Listing, [string, string]> = { chatgpt: ['on your plan', 'Check models'], local: ['on your model server', 'Save and test'] };
+const checking = new Map<Listing, Promise<void>>();
+
+/**
+ * The model check (ADR 0004) of each model a plan or server lists that the catalog does not know, one model at a time: those
+ * with no check of this version first, in the order it lists them, then, `again`, those checked before; CHECK_MAX at most.
+ * Each answer is kept (ai.ts), so a model is asked once until the person asks again. A round already running is joined.
+ */
+export function checkModels(provider: Listing, again = false): Promise<void> {
+  const running = checking.get(provider);
+  if (running) return running;
+  const listed = (provider === 'local' ? ai.choices.localModels : ai.choices.planModels).filter((model) => !findModel({ provider, model }));
+  const fresh = (model: string) => ai.choices.checks[`${provider}:${model}`]?.v === CHECK_VERSION;
+  const queue = [...listed.filter((m) => !fresh(m)), ...(again ? listed.filter(fresh) : [])];
+  const asking = queue.slice(0, CHECK_MAX);
+  if (!asking.length) return Promise.resolve();
+  const round = (async () => {
+    found[provider] = { busy: true, said: `Checking ${asking.length} new model${asking.length > 1 ? 's' : ''}…` };
+    const connections = JSON.parse(JSON.stringify(ai.connections)) as typeof ai.connections;
+    const said: string[] = [];
+    let requests = 0;
+    for (const model of asking) {
+      // A Connection removed meanwhile is asked nothing more.
+      if (!ai.connections[provider]) break;
+      const check = await checkModel({ provider, model }, connections);
+      ai.choices.checks = { ...ai.choices.checks, [`${provider}:${model}`]: check };
+      requests += check.reads === 'nothing' ? 1 : 2;
+      said.push(SAW[check.reads](model));
+    }
+    const left = queue.length - asking.length;
+    const [where, again] = WHERE[provider];
+    said.push(`That used ${requests} very small request${requests > 1 ? 's' : ''} ${where}.`);
+    if (left) said.push(`${left} more ${left > 1 ? 'were' : 'was'} not asked this time. Choose ${again} to ask them.`);
+    found[provider] = { busy: false, said: said.join(' ') };
+  })().finally(() => checking.delete(provider));
+  checking.set(provider, round);
+  return round;
+}
+
 
 /** The last test's outcome in one plain sentence. */
 export function report(provider: TestableProvider): string | undefined {
