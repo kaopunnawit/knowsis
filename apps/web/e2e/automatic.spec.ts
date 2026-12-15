@@ -251,7 +251,7 @@ test('a ChatGPT plan whose models Knowsis does not know: Playground does not tel
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
-    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
     if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
     if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: 'a-model-of-tomorrow' }] });
     return json({ gpus: [], auto: null, whisperCpp: [] });
@@ -267,7 +267,7 @@ test('the ChatGPT plan and a Claude key: the plan writes and checks, with the wa
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
-    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
     if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
     if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: 'gpt-6-luna', display_name: 'GPT-6 Luna', visibility: 'list' }] });
     return json({ gpus: [], auto: null, whisperCpp: [] });
