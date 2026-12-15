@@ -40,6 +40,8 @@ export type Usage = { input: number; output: number };
 
 /** A model of the Role's own Connection that Knowsis left for the next one, the sentence that says so, and what its asks cost. */
 export type Move = { from: ModelChoice; note: string; usage?: Usage };
+/** The models a request for `role` left, in order, and the Role's `own` model. */
+export type Moved = { own: ModelChoice; role: Role; left: Move[] };
 
 export interface Answer<T> {
   data: T;
@@ -49,9 +51,9 @@ export interface Answer<T> {
   fellBack?: { from: ModelChoice; by: 'provider' | 'knowsis' };
   /**
    * Set when the request for `role` went to another model of the Role's own Connection than its `own` (gateway.ts): the
-   * models it `left`, in order, or none when it started at the model an earlier request of the run moved to. The Job log records each.
+   * models it `left`, in order, or none when it started past a model the run had left. The Job log records each.
    */
-  moved?: { own: ModelChoice; role: Role; left: Move[] };
+  moved?: Moved;
   /** Every ask of `model` for this answer, a second ask after an answer in the wrong shape included. */
   usage: Usage;
 }
@@ -98,6 +100,8 @@ export type Problem =
 export class GatewayError extends Error {
   /** What the failed model's asks cost, when it answered at all, such as in the wrong shape. */
   usage?: Usage;
+  /** On the error of a request that got no answer: every model it asked, the last with its own error, and what each cost. */
+  asked?: Moved;
   constructor(
     readonly problem: Problem,
     message: string,

@@ -47,11 +47,11 @@ const MOVES: ReadonlySet<Problem> = new Set(['bad-output', 'no-model']);
 const SPARES = 2;
 
 /**
- * A gateway serves one run: once a Role has moved to a model that answered, its later requests in that run start there,
- * and it knows which models wrote.
+ * A gateway serves one run: it counts, for each Role, the requests in which a model failed in a way that moves on, and
+ * knows which models wrote.
  */
 export function createGateway({ connections, roles, fallbacks = {}, spares = {}, fetch }: GatewayOptions): Gateway {
-  const settled = new Map<Role, ModelChoice>();
+  const failed = new Map<string, number>();
   const wrote = new Set<string>();
   const sight = new Map<string, Promise<boolean | undefined>>();
   /** Whether a model reads images: the catalogue says, or for a local model it does not know, Ollama; undefined when neither does. */
@@ -203,31 +203,47 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       if (!primary) throw new GatewayError('same-family', `No model in this Preset comes from a family other than ${avoid?.join(' or ')}.`, own.provider);
       // Only the Role's own model moves: to the next models of its Connection, two at most, never of a family the request avoids.
       const movable = sameModel(primary, own);
-      const next = (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c)));
-      // A verifier moves first to the models that wrote nothing in this run, so that it does not check what it wrote.
-      if (role === 'verifier') next.sort((a, b) => Number(wrote.has(named(a))) - Number(wrote.has(named(b))));
-      const walk = movable ? [own, ...next.slice(0, SPARES)] : [primary];
-      // A request starts at the model the run last moved to that answered, then asks the others in order.
-      const at = Math.max(0, walk.findIndex((c) => sameModel(c, settled.get(role) ?? own)));
-      const order = [...walk.slice(at), ...walk.slice(0, at)];
+      // ADR 0004, with the Roles in use, hand picks included: a verifier never moves to the family of a writer or planner it
+      // does not share, and moves first to a model that wrote nothing in this run; a writer or planner, to the verifier's family last.
+      const theirs = role === 'verifier' ? [roles.writer, roles.planner].flatMap((c) => (c && familyOf(c) !== familyOf(own) ? [familyOf(c)] : [])) : [];
+      const later = (c: ModelChoice) => (role === 'verifier' ? wrote.has(named(c)) : (role === 'planner' || role === 'writer') && !!roles.verifier && familyOf(c) === familyOf(roles.verifier));
+      const next = (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c)) && !theirs.includes(familyOf(c))).sort((a, b) => Number(later(a)) - Number(later(b)));
+      // A request starts at the Role's own model. A model the run has left, not found or failed in two of its requests, is asked last.
+      const strikes = (c: ModelChoice) => failed.get(`${role} ${named(c)}`) ?? 0;
+      const order = (movable ? [own, ...next.slice(0, SPARES)] : [primary]).sort((a, b) => Number(strikes(a) > 1) - Number(strikes(b) > 1));
       const left: Move[] = [];
+      let found = false;
+      /** The error of a request that got no answer: it names every model asked, and carries what each cost for the Job. */
+      const fail = (asked: ModelChoice[], ...last: Array<[ModelChoice, GatewayError]>) => {
+        const [, error] = last.at(-1)!;
+        const thrown = asked.length > 1 ? tried(asked, error, found || error.problem !== 'no-model') : error;
+        thrown.asked = { own, role, left: [...left, ...last.map(([from, e]) => ({ from, note: e.message, ...(e.usage ? { usage: e.usage } : {}) }))] };
+        return thrown;
+      };
       for (let i = 0; ; i++) {
         const choice = order[i]!;
         let answer: Answer<T>;
         try {
           answer = await call(choice, request);
-          if (left.length) settled.set(role, choice);
         } catch (error) {
           if (!(error instanceof GatewayError)) throw error;
-          const to = MOVES.has(error.problem) ? order[i + 1] : undefined;
+          const strike = MOVES.has(error.problem) ? (error.problem === 'no-model' ? 2 : strikes(choice) + 1) : 0;
+          if (strike) failed.set(`${role} ${named(choice)}`, strike);
+          found ||= error.problem !== 'no-model';
+          const to = strike ? order[i + 1] : undefined;
           if (to) {
-            const note = `${describeChoice(choice)} ${error.problem === 'no-model' ? 'was not found' : 'did not give a usable answer'}, so Knowsis asked ${describeChoice(to)}.`;
+            const why = error.problem === 'no-model' ? 'was not found' : `did not give a usable answer${strike > 1 ? ' again' : ''}`;
+            const note = `${describeChoice(choice)} ${why}, so Knowsis asked ${describeChoice(to)}.`;
             request.moving?.(note);
             left.push({ from: choice, note, ...(error.usage ? { usage: error.usage } : {}) });
             continue;
           }
-          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice)) throw left.length ? tried(order.slice(0, i + 1), error) : error;
-          answer = { ...(await call(fallback, request)), fellBack: { from: choice, by: 'knowsis' } };
+          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice)) throw fail(order.slice(0, i + 1), [choice, error]);
+          try {
+            answer = { ...(await call(fallback, request)), fellBack: { from: choice, by: 'knowsis' } };
+          } catch (other) {
+            throw other instanceof GatewayError ? fail([...order.slice(0, i + 1), fallback], [choice, error], [fallback, other]) : other;
+          }
         }
         if (role === 'writer') wrote.add(named(answer.model));
         return movable && (left.length || !sameModel(choice, own)) ? { ...answer, moved: { own, role, left } } : answer;
@@ -241,12 +257,16 @@ const named = (c: ModelChoice) => `${c.provider}:${c.model}`;
 
 /**
  * The names of every model asked for the step, then the last one's failure; when that failure would have moved to a next
- * model, there was none left, so what a person can do instead.
+ * model, there was none left, so what a person can do instead: try again when any of them was `found`, else pick another.
  */
-function tried(models: ModelChoice[], error: GatewayError): GatewayError {
+function tried(models: ModelChoice[], error: GatewayError, found: boolean): GatewayError {
   const names = models.map(describeChoice);
   const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-  const said = MOVES.has(error.problem) ? 'None of them gave a usable answer. Try again later, or connect another AI in AI connections.' : error.message;
+  const said = !MOVES.has(error.problem)
+    ? error.message
+    : found
+      ? 'None of them gave a usable answer. Try again later, or connect another AI in AI connections.'
+      : 'None of them was found. In AI connections, pick another model for this Role, or connect another AI.';
   return new GatewayError(error.problem, `Knowsis tried ${list} for this step. ${said}`, error.provider);
 }
 

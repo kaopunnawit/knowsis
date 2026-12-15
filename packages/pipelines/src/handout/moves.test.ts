@@ -102,10 +102,10 @@ describe('a Stage whose model fails in a way another model of its Connection may
       ['fallback', MOVED],
       ['call', 'GPT-6 Luna answered'],
     ]);
-    // The summary, the writer's next request in this run, starts at GPT-6 Luna, and the run says nothing more.
+    // One wrong shape is no reason to leave GPT-6.2 Sol: the summary, the writer's next request in this run, starts there again, and it answers.
     expect(heard.filter((h) => h === MOVED)).toHaveLength(1);
-    expect(job.log.filter((e) => e.unit === 'sum').map((e) => [e.kind, e.model, e.from])).toEqual([['call', 'chatgpt:gpt-6-luna', 'chatgpt:gpt-6.2-sol']]);
-    expect(jobNumbers(job).stoodIn).toEqual([{ from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:gpt-6-luna', times: { writer: 2 } }]);
+    expect(job.log.filter((e) => e.unit === 'sum').map((e) => [e.kind, e.model, e.from])).toEqual([['call', 'chatgpt:gpt-6.2-sol', undefined]]);
+    expect(jobNumbers(job).stoodIn).toEqual([{ from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:gpt-6-luna', times: { writer: 1 } }]);
     // The move kept the writer's family, so the plan's verifier checks every Claim as it would have.
     expect(job.verdicts.length).toBeGreaterThan(0);
     expect(job.verdicts.every((v) => v.model === 'chatgpt:gpt-6.2-sol')).toBe(true);
@@ -140,7 +140,7 @@ describe('a Stage whose model fails in a way another model of its Connection may
       { message: 'Claude Sonnet 5.5 via OpenRouter did not give a usable answer, so Knowsis asked Gemini 4 Hydrogen via OpenRouter.', model: 'openrouter:anthropic/claude-sonnet-5.5', from: 'openrouter:anthropic/claude-sonnet-5.5', tokens: { input: 10, output: 2 } },
       { message: 'Gemini 4 Hydrogen via OpenRouter did not give a usable answer, so Knowsis asked GPT-6.2 Sol via OpenRouter.', model: 'openrouter:google/gemini-4-hydrogen', from: 'openrouter:anthropic/claude-sonnet-5.5', tokens: { input: 10, output: 2 } },
     ]);
-    expect(jobNumbers(job).stoodIn).toEqual([{ from: 'openrouter:anthropic/claude-sonnet-5.5', to: 'openrouter:openai/gpt-6.2-sol', times: { writer: 2 } }]);
+    expect(jobNumbers(job).stoodIn).toEqual([{ from: 'openrouter:anthropic/claude-sonnet-5.5', to: 'openrouter:openai/gpt-6.2-sol', times: { writer: 1 } }]);
     expect(job.verdicts.filter((v) => v.claimId.startsWith('t1.')).map((v) => v.model)).not.toContain('openrouter:openai/gpt-6.2-sol');
   });
 
@@ -186,9 +186,9 @@ describe('a Stage whose model fails in a way another model of its Connection may
 
     expect(new Set(job.log.filter((e) => e.kind === 'call' && e.unit?.startsWith('t')).map((e) => e.model))).toEqual(new Set(['chatgpt:gpt-6.2-astra']));
     expect(new Set(job.verdicts.map((v) => v.model))).toEqual(new Set(['chatgpt:gpt-6-luna']));
-    // Two writer requests (the page and the summary) and two checks (the page's Claims and the summary's).
+    // One writer request (the page; GPT-6.2 Sol writes the summary) and two checks (the page's Claims and the summary's).
     expect(jobNumbers(job).stoodIn).toEqual([
-      { from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:gpt-6.2-astra', times: { writer: 2 } },
+      { from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:gpt-6.2-astra', times: { writer: 1 } },
       { from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:gpt-6-luna', times: { verifier: 2 } },
     ]);
   });

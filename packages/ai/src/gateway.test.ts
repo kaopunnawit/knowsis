@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { type Connections, type ModelChoice, PRESETS, type Roles, familyOf, listCost, verifierFamily } from './catalog.ts';
-import { GatewayError, OpenedPage, createGateway, explain, openedPages, widenContext } from './gateway.ts';
+import { automaticRoles } from './automatic.ts';
+import { type Connections, type ModelChoice, PRESETS, type Roles, type Spares, familyOf, listCost, verifierFamily } from './catalog.ts';
+import { type Answer, GatewayError, OpenedPage, createGateway, explain, openedPages, widenContext } from './gateway.ts';
 import { type ConnectionTest, localSetup, testConnection } from './probe.ts';
 import { pullModel } from './pull.ts';
 import { recordedGateway } from './recorded.ts';
@@ -375,21 +376,57 @@ describe('a model that fails in a way another model of its Connection may get pa
     expect(seen.every((s) => s.url.startsWith(PLAN))).toBe(true);
   });
 
-  it('starts the Role’s later requests of the run at the model it moved to, says so once, and starts a new run at the Role’s own model', async () => {
+  /** Sends `n` writer requests through one gateway, one run, and names the models each request asked, in order. */
+  async function requests(n: number, spares: Spares, fails: (model: string, request: number) => boolean) {
+    let at = 0;
+    const asked: string[][] = [];
     const heard: string[] = [];
-    const { fetch, seen } = fakeFetch((s) => ({ json: modelOf(s) === 'gpt-6.2-sol' ? wrongShape : openaiResponse(json(topic)) }));
-    const run = plan({ writer: [luna, astra] }, fetch);
-    const answers = [];
-    for (let n = 0; n < 3; n++) answers.push(await run.generate({ ...request, moving: (note) => heard.push(note) }));
+    const answers: Array<Answer<unknown> | undefined> = [];
+    const { fetch } = fakeFetch((s) => {
+      asked[at]!.push(modelOf(s));
+      return { json: fails(modelOf(s), at) ? wrongShape : openaiResponse(json(topic)) };
+    });
+    const run = plan(spares, fetch);
+    for (at = 0; at < n; at++) {
+      asked.push([]);
+      answers.push(await run.generate({ ...request, moving: (note) => heard.push(note) }).catch(() => undefined));
+    }
+    return { asked, heard, answers };
+  }
+  const SOL = 'gpt-6.2-sol';
+  const LUNA = 'gpt-6-luna';
 
-    expect(seen.map(modelOf)).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-6-luna', 'gpt-6-luna']);
-    expect(heard).toEqual(['GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.']);
+  it('starts the next request at the Role’s own model again after it failed once, since a wrong shape is usually a one-off', async () => {
+    const { asked } = await requests(3, { writer: [luna, astra] }, (model, at) => model === SOL && at === 0);
+
+    expect(asked).toEqual([[SOL, SOL, LUNA], [SOL], [SOL]]);
+  });
+
+  it('starts the run’s later requests at the next model once the Role’s own failed in two of them, says each move once, and starts a new run at the Role’s own model', async () => {
+    const { asked, heard, answers } = await requests(4, { writer: [luna, astra] }, (model) => model === SOL);
+
+    expect(asked).toEqual([[SOL, SOL, LUNA], [SOL, SOL, LUNA], [LUNA], [LUNA]]);
+    expect(heard).toEqual([
+      'GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.',
+      'GPT-6.2 Sol · high effort did not give a usable answer again, so Knowsis asked GPT-6 Luna.',
+    ]);
     // Each answer names the model that wrote it in place of the Role's own.
-    expect(answers.map((a) => [a.model, a.moved?.own, a.moved?.left.length])).toEqual([[luna, sol, 1], [luna, sol, 0], [luna, sol, 0]]);
+    expect(answers.map((a) => [a?.model, a?.moved?.own, a?.moved?.left.length])).toEqual([[luna, sol, 1], [luna, sol, 1], [luna, sol, 0], [luna, sol, 0]]);
+    expect((await requests(1, { writer: [luna, astra] }, (model) => model === SOL)).asked).toEqual([[SOL, SOL, LUNA]]);
+  });
 
-    seen.length = 0;
-    await plan({ writer: [luna, astra] }, fetch).generate(request);
-    expect(seen.map(modelOf)).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna']);
+  it('asks the model the run moved to first again after it failed once', async () => {
+    // GPT-6 Luna fails the third request only, where GPT-6.2 Astra answers.
+    const { asked } = await requests(4, { writer: [luna, astra] }, (model, at) => model === SOL || (model === LUNA && at === 2));
+
+    expect(asked.slice(2)).toEqual([[LUNA, LUNA, 'gpt-6.2-astra'], [LUNA]]);
+  });
+
+  it('asks the Role’s own model first again once the model the run moved to has failed in two requests too', async () => {
+    // GPT-6.2 Sol fails the first two requests; GPT-6 Luna fails the next two, where GPT-6.2 Sol, asked last, answers.
+    const { asked } = await requests(5, { writer: [luna] }, (model, at) => (model === SOL) === at < 2);
+
+    expect(asked).toEqual([[SOL, SOL, LUNA], [SOL, SOL, LUNA], [LUNA, LUNA, SOL], [LUNA, LUNA, SOL], [SOL]]);
   });
 
   it('leaves the next models it was given as they were, so the next run asks the same ones', async () => {
@@ -417,18 +454,6 @@ describe('a model that fails in a way another model of its Connection may get pa
       expect(await outcome).toMatchObject({ problem });
       expect(new Set(seen.map(modelOf))).toEqual(new Set(['gpt-6.2-sol']));
     });
-  });
-
-  it('asks the Role’s own model again, last, when the model the run moved to fails', async () => {
-    let asks = 0;
-    const { fetch, seen } = fakeFetch((s) => ({ json: modelOf(s) === 'gpt-6.2-sol' || asks++ > 0 ? wrongShape : openaiResponse(json(topic)) }));
-    const run = plan({ writer: [luna, astra] }, fetch);
-    await run.generate(request);
-    seen.length = 0;
-    const error = await run.generate(request).catch((e: unknown) => e);
-
-    expect(seen.map(modelOf)).toEqual(['gpt-6-luna', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.2-sol']);
-    expect(error).toMatchObject({ problem: 'bad-output', message: expect.stringMatching(/^Knowsis tried GPT-6 Luna, GPT-6.2 Astra and GPT-6.2 Sol · high effort for this step/) });
   });
 
   it('asks at most two models after the Role’s own, so a step that fails on every model is at most six asks', async () => {
@@ -462,11 +487,64 @@ describe('a model that fails in a way another model of its Connection may get pa
     const { fetch, seen } = fakeFetch((s) =>
       modelOf(s) === own.model ? { status: 404, json: { error: { message: 'The model does not exist.', type: 'invalid_request_error', code: 'model_not_found' } } } : { json: openaiResponse(json(topic)) },
     );
-    const answer = await createGateway({ connections, roles: { writer: own }, spares: { writer: [next] }, fetch }).generate(request);
+    const run = createGateway({ connections, roles: { writer: own }, spares: { writer: [next] }, fetch });
+    const answer = await run.generate(request);
 
     expect(answer).toMatchObject({ model: next, moved: { own, left: [{ from: own, note: 'GPT-6.2 Astra was not found, so Knowsis asked GPT-6 Luna.' }] } });
     expect(answer.moved!.left[0]!.usage).toBeUndefined();
     expect(seen.map((s) => new URL(s.url).host)).toEqual(['api.openai.com', 'api.openai.com']);
+    // A model the key does not have is left for the rest of the run at once.
+    seen.length = 0;
+    expect(await run.generate(request)).toMatchObject({ model: next, moved: { own, left: [] } });
+    expect(seen.map(modelOf)).toEqual(['gpt-6-luna']);
+  });
+
+  it('says to pick another model or connect another AI, not to try again later, when no model of the step was found', async () => {
+    const { fetch } = fakeFetch(() => ({ status: 404, json: { error: { message: 'The model does not exist.', type: 'invalid_request_error', code: 'model_not_found' } } }));
+    const error = await createGateway({ connections, roles: { writer: { provider: 'openai', model: 'gpt-6.2-astra' } }, spares: { writer: [{ provider: 'openai', model: 'gpt-6-luna' }] }, fetch }).generate(request).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ problem: 'no-model', message: 'Knowsis tried GPT-6.2 Astra and GPT-6 Luna for this step. None of them was found. In AI connections, pick another model for this Role, or connect another AI.' });
+  });
+
+  it('names every model it tried, and carries what each cost, when the last one declines and its fallback fails too', async () => {
+    const { fetch } = fakeFetch((s) => (s.url.includes('anthropic') ? { json: claude('{"title":') } : modelOf(s) === 'gpt-6-luna' ? { json: { ...openaiResponse(''), status: 'incomplete', incomplete_details: { reason: 'content_filter' }, output: [], usage: { input_tokens: 5, output_tokens: 0, total_tokens: 5 } } } : { json: wrongShape }));
+    const error = await plan({ writer: [luna] }, fetch).generate(request).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({
+      problem: 'bad-output',
+      message: 'Knowsis tried GPT-6.2 Sol · high effort, GPT-6 Luna and Claude Opus 5.5 · high effort for this step. None of them gave a usable answer. Try again later, or connect another AI in AI connections.',
+    });
+    expect((error as GatewayError).asked).toMatchObject({ own: sol, role: 'writer', left: [{ from: sol, usage: { input: 10, output: 2 } }, { from: luna, usage: { input: 5, output: 0 } }, { from: best.roles.writer, usage: { input: 20, output: 10 } }] });
+  });
+
+  describe('ADR 0004 with the Roles in use: on OpenRouter, where Automatic checks GPT the writing of Claude', () => {
+    const automatic = automaticRoles(new Set(['openrouter']));
+    const router = (model: string) => ({ provider: 'openrouter', model }) as const;
+    /** The Roles and next models a person's run gets after picking `picked` by hand, as `ai.ts` builds them, with `failing` answering in the wrong shape. */
+    function run(picked: Partial<Roles>, failing: string) {
+      const { fetch, seen } = fakeFetch((s) => ({ json: chatCompletion(modelOf(s) === failing ? '{"title":' : json(topic), modelOf(s)) }));
+      const spares = Object.fromEntries(Object.entries(automatic.spares).filter(([role]) => !(role in picked)));
+      return { gateway: createGateway({ connections, roles: { ...automatic.roles, ...picked }, spares, fetch }), seen };
+    }
+
+    it.each([
+      ['writer', { writer: router('google/gemini-4-hydrogen') }],
+      ['planner', { planner: router('google/gemini-4-hydrogen') }],
+    ] as const)('never moves a check to the family of a %s picked by hand, and stops with its own model’s error', async (_, picked) => {
+      const { gateway, seen } = run(picked, 'openai/gpt-6.2-sol');
+      const error = await gateway.generate({ ...request, role: 'verifier' }).catch((e: unknown) => e);
+
+      expect(error).toMatchObject({ problem: 'bad-output', message: 'GPT-6.2 Sol via OpenRouter returned an answer in the wrong shape twice. Try again, or pick another model for this Role.' });
+      expect(seen.map(modelOf)).toEqual(['openai/gpt-6.2-sol', 'openai/gpt-6.2-sol']);
+    });
+
+    it('moves the writing to the family of the check in use last, a check picked by hand included', async () => {
+      const own = run({}, 'anthropic/claude-sonnet-5.5');
+      expect((await own.gateway.generate(request)).model).toEqual(router('google/gemini-4-hydrogen'));
+
+      const picked = run({ verifier: router('google/gemini-4-hydrogen') }, 'anthropic/claude-sonnet-5.5');
+      expect((await picked.gateway.generate(request)).model).toEqual(router('openai/gpt-6.2-sol'));
+    });
   });
 
   it('does not move on a failure that is the person’s to fix, such as a key the provider refuses', async () => {
