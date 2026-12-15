@@ -236,13 +236,13 @@ test('the ChatGPT way signs in through the Companion and ends connected, storing
   expect(kept).not.toMatch(/gpt-6-luna|student@example\.com|chatgpt\/v1/);
 });
 
-test('a plan whose models Knowsis does not know ends connected, and says to pick its models in the Roles table', async ({ page }) => {
+test('a plan whose models Knowsis has not checked ends connected, and says to check them or pick its models in the Roles table', async ({ page }) => {
   await companion(page, { signedIn: true, email: 'student@example.com', planUsage: true }, [{ slug: 'a-model-of-tomorrow' }]);
   await page.goto('#/connections');
   await page.getByRole('button', { name: 'Choose how to connect' }).click();
   await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
   await expect(dialog(page).locator('.done')).toHaveText(/^Connected, but nothing you connected can fill the planner, writer, .*vision yet\. Close this and pick a model in the Roles table, or connect another AI\.$/);
-  await expect(dialog(page).getByRole('status').first()).toHaveText('Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, close this and pick one of its models for each Role in the Roles table.');
+  await expect(dialog(page).getByRole('status').first()).toHaveText('Knowsis has not seen this plan’s models write yet, so Automatic gives them no Role. To use the plan, close this and choose Check models, or pick one of its models for each Role in the Roles table.');
 });
 
 test('a ChatGPT sign-in without plan usage says so in the dialog, and offers to sign out', async ({ page }) => {

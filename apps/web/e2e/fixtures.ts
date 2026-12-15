@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { type Browser, type BrowserContext, type Fixtures, type Page, type PlaywrightTestArgs, type PlaywrightTestOptions, test as base } from '@playwright/test';
@@ -337,3 +338,38 @@ export const storedKeys = (page: Page) =>
 
 /** How many files this browser holds for Jobs. */
 export const storedFiles = async (page: Page) => (await storedKeys(page)).length;
+
+/**
+ * What a model that reads the model check's picture would name: the colours of its left and right halves, read from the
+ * PNG the browser drew (a data URL), so a screen test proves the picture shows what the check asks about.
+ */
+export function pictureHalves(dataUrl: string): [string, string] {
+  const png = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+  const width = png.readUInt32BE(16);
+  const bytes = { 2: 3, 6: 4 }[png[25] as 2 | 6];
+  let at = 8;
+  const idat: Buffer[] = [];
+  while (at < png.length) {
+    const length = png.readUInt32BE(at);
+    if (png.toString('latin1', at + 4, at + 8) === 'IDAT') idat.push(png.subarray(at + 8, at + 8 + length));
+    at += 12 + length;
+  }
+  // The first row, unfiltered: with no row above it, Up is None and Paeth is Sub.
+  const raw = inflateSync(Buffer.concat(idat));
+  const filter = raw[0]!;
+  const row = Array.from(raw.subarray(1, 1 + width * bytes));
+  for (let i = bytes; i < row.length; i++) row[i] = (row[i]! + (filter === 1 || filter === 4 ? row[i - bytes]! : filter === 3 ? row[i - bytes]! >> 1 : 0)) & 255;
+  const COLOURS: Record<string, number[]> = { red: [255, 0, 0], green: [0, 128, 0], blue: [0, 0, 255], yellow: [255, 255, 0], black: [0, 0, 0], white: [255, 255, 255] };
+  const named = (x: number) => {
+    const rgb = row.slice(x * bytes, x * bytes + 3);
+    return Object.entries(COLOURS).sort(([, a], [, b]) => a.reduce((d, v, i) => d + (v - rgb[i]!) ** 2, 0) - b.reduce((d, v, i) => d + (v - rgb[i]!) ** 2, 0))[0]![0];
+  };
+  return [named(Math.floor(width / 4)), named(Math.floor((3 * width) / 4))];
+}
+
+/** OpenAI's reply to a plan request, as the Companion passes it on. */
+export const planSays = (data: unknown) => ({
+  id: 'resp_1', object: 'response', created_at: 1, status: 'completed', model: 'm',
+  output: [{ type: 'message', id: 'm1', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: typeof data === 'string' ? data : JSON.stringify(data), annotations: [] }] }],
+  usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
+});
