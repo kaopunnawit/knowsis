@@ -239,6 +239,54 @@ test('two keys: a plan Claude declines goes to Gemini, Automatic’s fallback, t
   expect(log).toContain('Claude Sonnet 5.5 declined; Knowsis retried it on Gemini 4 Neon.');
 });
 
+/** OpenAI's reply to a plan request, as the Companion passes it on. */
+const planSays = (data: unknown) => ({
+  id: 'resp_1', object: 'response', created_at: 1, status: 'completed', model: 'm',
+  output: [{ type: 'message', id: 'm1', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: typeof data === 'string' ? data : JSON.stringify(data), annotations: [] }] }],
+  usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
+});
+
+test('the ChatGPT plan: pages GPT-6.2 Sol answers in the wrong shape twice are written by GPT-6 Luna, the run says so, the handout finishes and names it, and the Claude key is never asked', async ({ page, browser }) => {
+  await startWith(page, { connections: ANTHROPIC });
+  const claudeAsked: string[] = [];
+  await page.route('https://api.anthropic.com/**', (route) => (claudeAsked.push(route.request().url()), route.abort()));
+  await page.route('http://127.0.0.1:8780/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
+    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
+    if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: 'gpt-6.2-sol', visibility: 'list' }, { slug: 'gpt-6-luna', visibility: 'list' }] });
+    return json({ gpus: [], auto: null, whisperCpp: [] });
+  });
+  // The plan's models answer as the Claude router does for these slides, but GPT-6.2 Sol's pages stop short of their shape,
+  // and GPT-6 Luna's first page waits until the screen has said it moved.
+  const writer = anthropicRouter();
+  let release!: () => void;
+  const said = new Promise<void>((resolve) => (release = resolve));
+  await page.route('http://127.0.0.1:8780/chatgpt/v1/responses', async (route) => {
+    const body = route.request().postDataJSON() as { model: string; instructions: string; input: Array<{ content: Array<{ text?: string }> }> };
+    const texts = body.input.flatMap((i) => i.content.flatMap((c) => (c.text ? [c.text] : [])));
+    const all = [body.instructions, ...texts].join('\n');
+    const say = (data: unknown) => route.fulfill({ json: planSays(data), headers: CORS });
+    if (all.includes('You read printed slide numbers')) return say({ pages: [...all.matchAll(/^PDF page (\d+):$/gm)].map(([, n]) => ({ page: Number(n), printed: DECK[Number(n) - 1]!.printed })) });
+    if (all.includes('Return one verdict for every claim')) return say({ verdicts: [...all.matchAll(/^- claim ([\w.-]+)/gm)].map(([, claim]) => ({ claim, verdict: 'supported', rationale: 'The cited page states it.', quote: null, fix: null })) });
+    if (all.includes('Write the page for topic') && body.model === 'gpt-6.2-sol') return say('{"sections":');
+    if (all.includes('Write the page for topic')) await said;
+    return writer({ request: () => route.request(), fulfill: ({ json }: { json: { content: Array<{ text: string }> } }) => say(JSON.parse(json.content[0]!.text)) } as never);
+  });
+
+  await page.goto('#/handout');
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles({ name: 'heme_metabolism_2026.pdf', mimeType: 'application/pdf', buffer: await deckPdf(browser) });
+  await page.getByRole('button', { name: 'Start the handout' }).click();
+  await expect(page.getByRole('heading', { name: 'GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.' })).toBeVisible({ timeout: 60_000 });
+  release();
+  await expect(page.locator('.step.done')).toHaveCount(6, { timeout: 60_000 });
+  await expect(page.locator('.lede').filter({ hasText: 'claims checked' })).toContainText('GPT-6 Luna stood in for GPT-6.2 Sol 3 times');
+  const log = await page.evaluate(async () => (await (await import(/* @vite-ignore */ '/knowsis/src/jobs.ts')).listJobs())[0].log as Array<{ kind: string; unit?: string; model?: string }>);
+  expect(log.filter((e) => e.kind === 'call' && e.unit?.startsWith('t')).map((e) => e.model)).toEqual(['chatgpt:gpt-6-luna', 'chatgpt:gpt-6-luna', 'chatgpt:gpt-6-luna']);
+  expect(claudeAsked).toEqual([]);
+});
+
 test('a local server with no known model: Playground says the coder needs a model, and Send stays off', async ({ page }) => {
   await startWith(page, { connections: { local: { baseURL: 'http://localhost:11434/v1' } } });
   await page.goto('#/playground');
