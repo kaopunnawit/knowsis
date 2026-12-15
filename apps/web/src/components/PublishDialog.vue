@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue';
-import { publishing } from '../publish.ts';
+import { ref, watch } from 'vue';
+import { shareUrl } from '../gallery.ts';
+import { justPublished, publishing } from '../publish.ts';
 
 // The dialog for putting a site on GitHub Pages or in a ZIP. The caller does the publishing; this holds the form, the token prompt and the confirmation.
 defineProps<{
@@ -19,10 +20,14 @@ const emit = defineEmits<{ publish: []; zip: []; close: [] }>();
 
 const el = ref<HTMLDialogElement>();
 const allowed = ref(false);
+// A page that is up can be offered to other students. The dialog has closed by then, so the offer is a line at the bottom of the screen.
+const offered = ref(false);
+watch(justPublished, () => (offered.value = true));
 
 defineExpose({
   open() {
     allowed.value = false;
+    offered.value = false;
     el.value?.showModal();
   },
   close: () => el.value?.close(),
@@ -56,9 +61,21 @@ defineExpose({
       </div>
     </div>
   </dialog>
+  <Teleport defer to="#lines">
+    <p v-if="offered && justPublished" class="toast" role="status">
+      Want other students to find it?
+      <span class="acts">
+        <a class="btn" :href="shareUrl(justPublished.page)" target="_blank" rel="noopener">Share with other students<span class="sr"> (opens in a new tab)</span></a>
+        <button class="btn" type="button" @click="offered = false">Not now</button>
+      </span>
+    </p>
+  </Teleport>
 </template>
 
 <style scoped>
+.toast { flex-wrap: wrap; padding-block: 8px; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.toast .acts .btn { margin: 0; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
 .small { font-size: 12.5px; }
 .lock { color: var(--warn); }

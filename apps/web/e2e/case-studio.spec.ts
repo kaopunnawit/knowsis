@@ -307,6 +307,7 @@ test('prints hand-in PDF with open answers and PDF-only personal cover, checks P
   await expect(page.getByRole('button', { name: 'New case' })).toBeEnabled();
   await expect(page.getByRole('status').filter({ hasText: 'Published at' })).toContainText(SITE);
   await expect(page.getByRole('link', { name: 'tutor view' })).toHaveAttribute('href', `${SITE}tutor.html`);
+  await expect(page.getByRole('link', { name: 'Share with other students' })).toHaveAttribute('href', `https://github.com/kaopunnawit/knowsis/issues/new?template=share.yml&page-link=${encodeURIComponent(SITE)}`);
 
   const indexHtml = saved.get('index.html')!.toString('utf8');
   const tutorHtml = saved.get('tutor.html')!.toString('utf8');
