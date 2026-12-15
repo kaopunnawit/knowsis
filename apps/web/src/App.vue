@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch } from
 import { RouterLink, RouterView, START_LOCATION, useRoute, useRouter } from 'vue-router';
 import { CONNECT, anyConnection, asking, canWrite, doing, preset } from './ai.ts';
 import { APP, DIGESTED, KNOWSIS, PROMAX } from './brand.ts';
-import { detectCompanion, local } from './companion.ts';
+import { detectCompanion, local, oldAppCause } from './companion.ts';
 import { checkJudge, judge, judging } from './judge.ts';
 import { MARK } from './mark.ts';
 const router = useRouter();
@@ -184,7 +184,7 @@ watch(() => route.path, (path) => inGroup(path) && (groupOpen.value = true));
           </template>
           <template v-else>
             <span class="eyebrow">No AI connected yet</span>
-            <span>Connect an AI to start.</span>
+            <span>Connect an AI to start. {{ oldAppCause }}</span>
           </template>
           <span v-if="judging" class="mode on" role="status">Judge mode: AI runs on Knowsis’s account</span>
           <span v-else class="mode" :class="{ on: local.version }">{{ local.version ? `${APP} · Companion ${local.version}` : 'Knowsis Web' }}</span>
