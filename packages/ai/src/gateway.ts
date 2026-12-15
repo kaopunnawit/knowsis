@@ -208,9 +208,11 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       const theirs = role === 'verifier' ? [roles.writer, roles.planner].flatMap((c) => (c && familyOf(c) !== familyOf(own) ? [familyOf(c)] : [])) : [];
       const later = (c: ModelChoice) => (role === 'verifier' ? wrote.has(named(c)) : (role === 'planner' || role === 'writer') && !!roles.verifier && familyOf(c) === familyOf(roles.verifier));
       const next = (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c)) && !theirs.includes(familyOf(c))).sort((a, b) => Number(later(a)) - Number(later(b)));
-      // A request starts at the Role's own model. A model the run has left, not found or failed in two of its requests, is asked last.
+      // A request starts at the Role's own model. A model the run has left, not found or failed in two of its requests, is asked
+      // last, and among those left the one that failed in fewer requests comes first, so one that always fails stays last.
       const strikes = (c: ModelChoice) => failed.get(`${role} ${named(c)}`) ?? 0;
-      const order = (movable ? [own, ...next.slice(0, SPARES)] : [primary]).sort((a, b) => Number(strikes(a) > 1) - Number(strikes(b) > 1));
+      const rank = (c: ModelChoice) => (strikes(c) > 1 ? strikes(c) : 0);
+      const order = (movable ? [own, ...next.slice(0, SPARES)] : [primary]).sort((a, b) => rank(a) - rank(b));
       const left: Move[] = [];
       let found = false;
       /** The error of a request that got no answer: it names every model asked, and carries what each cost for the Job. */

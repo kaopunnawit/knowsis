@@ -395,6 +395,7 @@ describe('a model that fails in a way another model of its Connection may get pa
   }
   const SOL = 'gpt-6.2-sol';
   const LUNA = 'gpt-6-luna';
+  const ASTRA = 'gpt-6.2-astra';
 
   it('starts the next request at the Role’s own model again after it failed once, since a wrong shape is usually a one-off', async () => {
     const { asked } = await requests(3, { writer: [luna, astra] }, (model, at) => model === SOL && at === 0);
@@ -437,6 +438,16 @@ describe('a model that fails in a way another model of its Connection may get pa
     const { asked } = await requests(5, { writer: [luna] }, (model, at) => (model === SOL) === at < 2);
 
     expect(asked).toEqual([[SOL, SOL, LUNA], [SOL, SOL, LUNA], [LUNA, LUNA, SOL], [LUNA, LUNA, SOL], [SOL]]);
+  });
+
+  it('keeps asking a model that always fails last, once every model has been left, so it is not asked twice in every request', async () => {
+    // GPT-6.2 Sol always fails; GPT-6 Luna and GPT-6.2 Astra each fail two requests on the way. Without the ranking, the order falls back to Sol first.
+    const { asked } = await requests(30, { writer: [luna, astra] }, (model, at) => model === SOL || (model === LUNA && (at === 2 || at === 3)) || (model === ASTRA && (at === 4 || at === 5)));
+    const solAsks = asked.flat().filter((model) => model === SOL).length;
+
+    expect(asked.slice(6).every((models) => models.length === 1 && models[0] !== SOL)).toBe(true);
+    // Three requests ask it, twice each: the two it opens, and the one where both others failed too.
+    expect(solAsks).toBe(6);
   });
 
   it('leaves the next models it was given as they were, so the next run asks the same ones', async () => {
