@@ -6,7 +6,7 @@ import { delay } from '@ai-sdk/provider-utils';
 import type { Role } from '@knowsis/core';
 import { APICallError, NoObjectGeneratedError, Output, generateText, type LanguageModel, type LanguageModelUsage, type UserContent } from 'ai';
 import { z } from 'zod';
-import { type Connections, MODELS, type ModelChecks, type ModelChoice, PROVIDERS, type ProviderId, type Roles, type Spares, apart, canRead, describeChoice, familyOf, findModel } from './catalog.ts';
+import { type Connections, MODELS, type ModelChecks, type ModelChoice, PROVIDERS, type ProviderId, type Roles, type Spares, apart, canRead, describeChoice, familyOf, findModel, inputsOf } from './catalog.ts';
 import { type Answer, type BrowseRequest, type Gateway, GatewayError, type GenerateRequest, type Move, OpenedPage, type Part, type PdfPage, type Problem, type Usage } from './contract.ts';
 
 export * from './contract.ts';
@@ -55,8 +55,6 @@ const SPARES = 2;
 export function createGateway({ connections, roles, fallbacks = {}, spares = {}, checks = {}, fetch }: GatewayOptions): Gateway {
   const failed = new Map<string, number>();
   const wrote = new Set<string>();
-  /** Whether a model reads images: the catalog says, or its check saw it name a picture's colours. Never a guess. */
-  const sees = (choice: ModelChoice) => canRead(choice, 'image', checks);
 
   const ranOut = (choice: ModelChoice) =>
     new GatewayError('bad-output', `${describeChoice(choice)} ran out of room before it finished its answer. Try a smaller request, or pick another model for this Role.`, choice.provider);
@@ -77,7 +75,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
   }
 
   async function ask<T>(choice: ModelChoice, request: GenerateRequest<T>, bill: (used?: LanguageModelUsage) => void): Promise<Omit<Answer<T>, 'usage'>> {
-    const content = toContent(request.content, choice, sees(choice));
+    const content = toContent(request.content, choice, checks);
     // Asked at most once per request, however often the answer is read back.
     let asked: Promise<number | undefined> | undefined;
     const whole = () => (asked ??= ollamaWhole(connections.local!.baseURL, choice.model, request.system, content, fetch, request.signal));
@@ -172,7 +170,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
         const result = await generateText({
           model: languageModel(choice, connections, fetch),
           system: request.system,
-          messages: [{ role: 'user', content: toContent(request.content, choice, sees(choice)) }],
+          messages: [{ role: 'user', content: toContent(request.content, choice, checks) }],
           tools,
           providerOptions: providerOptions(choice),
           maxOutputTokens: 8_000,
@@ -488,12 +486,19 @@ function providerOptions(choice: ModelChoice, system?: string) {
   }
 }
 
-// Models that cannot read a PDF (local servers among them) get each page's text, plus its image when they can see.
-export function toContent(parts: Part[], choice: ModelChoice, sees: boolean): Exclude<UserContent, string> {
-  // A model the catalog does not know is not said to be unable: Knowsis has only not seen it read an image (its check).
+// Models that cannot read a PDF (local servers among them) get each page's text, plus its image when they can see: the
+// catalog says, or the model's check saw it name a picture's colours. Never a guess.
+export function toContent(parts: Part[], choice: ModelChoice, checks: ModelChecks = {}): Exclude<UserContent, string> {
+  const sees = canRead(choice, 'image', checks);
+  // A model the catalog does not know is not said to be unable: Knowsis has only not seen it read an image. Unless its
+  // check saw it write and miss the picture, what helps is checking it.
   const unseen = !findModel(choice);
   const cannot = unseen ? `Knowsis has not seen ${choice.model} read an image` : `${describeChoice(choice)} cannot read images`;
-  const pick = unseen ? 'Pick a model that reads images for this Role in AI connections.' : 'Pick a model that can for this Role.';
+  const pick = !unseen
+    ? 'Pick a model that can for this Role.'
+    : inputsOf(choice, checks)
+      ? 'Pick a model that reads images for this Role in AI connections.'
+      : 'In AI connections, choose Check this model beside its Role so Knowsis can see whether it reads images, or pick a model that reads images for this Role.';
   return parts.flatMap((part): Exclude<UserContent, string> => {
     switch (part.type) {
       case 'text':
