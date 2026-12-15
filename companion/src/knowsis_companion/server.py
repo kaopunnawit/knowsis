@@ -170,8 +170,9 @@ def origins() -> list[str]:
 
 
 def own_origins(port: int) -> list[str]:
-    """The Companion's own address under each name it answers to: the Studio it serves sends requests from there."""
-    return [f"http://{host}:{port}" for host in ("127.0.0.1", "localhost", "[::1]")]
+    """The Companion's own address: the Studio it serves sends requests from there. Only the address it listens on, by
+    number; another program could listen under "localhost" or [::1] on the same port."""
+    return [f"http://127.0.0.1:{port}"]
 
 
 class StudioFiles(StaticFiles):
@@ -212,7 +213,8 @@ def create_app(
     studio: Path | None = None,
 ) -> FastAPI:
     """`studio`: a built Studio's folder (pnpm build:app), served at the root; without one the root answers 404."""
-    app = FastAPI(title="Knowsis Companion", version=__version__, lifespan=lifespan)
+    # No /docs, /redoc or /openapi.json: FastAPI's own pages load scripts from a CDN, and a page at this address is trusted.
+    app = FastAPI(title="Knowsis Companion", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     # OpenAI sends the browser back to 127.0.0.1 by number, never to "localhost".
     signin = chatgpt or ChatGPT(f"http://127.0.0.1:{port}/auth/callback")
     logging.getLogger("uvicorn.access").addFilter(HIDE_SIGN_IN_CODE)

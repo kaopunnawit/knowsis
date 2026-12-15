@@ -79,9 +79,10 @@ def test_answers_only_this_computer_s_own_names_so_a_rebound_domain_cannot_reach
 
 def test_the_studio_at_the_app_s_own_address_is_knowsis_and_a_page_at_another_port_is_not():
     c = client()
-    for own in ("http://127.0.0.1:8780", "http://localhost:8780", "http://[::1]:8780"):
-        assert c.get("/health", headers={"Origin": own}).status_code == 200
-    for other in ("http://127.0.0.1:3000", "http://localhost:8781", "http://127.0.0.1"):
+    assert c.get("/health", headers={"Origin": "http://127.0.0.1:8780"}).status_code == 200
+    # Not another port, and not another name for this computer: the App listens on 127.0.0.1 only, so another program
+    # could be the one answering at localhost or [::1].
+    for other in ("http://127.0.0.1:3000", "http://localhost:8780", "http://[::1]:8780", "http://localhost:8781", "http://127.0.0.1"):
         assert c.get("/health", headers={"Origin": other}).status_code == 403
     # The Studio sends the file itself, so it names no file on this computer either.
     assert c.post("/transcribe", data={"path": __file__}, headers={"Origin": "http://127.0.0.1:8780"}).status_code == 403
@@ -121,6 +122,13 @@ def test_serves_the_built_studio_at_its_root_beside_the_api(studio):
 
 def test_without_a_built_studio_the_root_answers_nothing_as_before():
     assert client().get("/").status_code == 404
+
+
+def test_the_app_serves_no_page_of_its_own_beside_the_studio(studio):
+    # FastAPI's /docs and /redoc load scripts from a CDN; a page at the App's address may spend the plan and read the Studio's keys.
+    for c in (client(), TestClient(create_app(fake_transcriber, studio=studio), base_url="http://127.0.0.1:8780")):
+        for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+            assert c.get(path).status_code == 404
 
 
 def test_takes_a_file_path_only_from_this_computer_not_from_a_web_page():
