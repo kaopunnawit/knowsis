@@ -28,7 +28,7 @@ Knowsis turns lectures, handouts and past papers into checked study material. Be
 | `prompts` | Source prompts with provenance (`prompts/PROVENANCE.md`) |
 | `skills` | Skill Pack sources; `pnpm build:skills` assembles `dist/skills/` |
 | `data/dramas` | The drama list (CC BY-SA 4.0) |
-| `data/gallery.json` | The For MDCU screen's two Drive folders and the examples that the Examples screen, Home and the start screens show (schema: `apps/web/src/gallery.ts`); `pnpm build:gallery` redraws the thumbnails from the live sites |
+| `data/gallery.json` | The For MDCU screen's two Drive folders, the examples that the Examples screen, Home and the start screens show, and the `shared` list of pages students asked to have listed (added by the steps in `docs/agents/issue-tracker.md`; schema: `apps/web/src/gallery.ts`); `pnpm build:gallery` redraws the thumbnails from the live sites |
 | `data/profiles` | Specialty profiles, one JSON file per field (schema: `packages/core/src/profile.ts`); a new field is a new file |
 | `evals` | Live evals run by hand: eval sets, scoring and scorecards (`evals/README.md`) |
 | `docs` | Plan, ADRs, design, agent docs, handoff notes |

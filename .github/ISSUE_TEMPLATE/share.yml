@@ -1,0 +1,81 @@
+name: Share study material
+description: Ask to have a page you made with Knowsis listed under "Shared by students" on the Examples screen.
+title: "Share: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The maintainer opens your page's link before listing it, and nothing appears until then. The page stays yours and can change after it is listed. Knowsis does not check listed material fact by fact. This request is public on GitHub, so everyone sees the name you enter below.
+  - type: input
+    id: page-link
+    attributes:
+      label: Link to the page
+      description: The address that opens your study material, starting with https. A page you published with Knowsis, or one you host elsewhere.
+      placeholder: https://your-name.github.io/your-repository/
+    validations:
+      required: true
+  - type: input
+    id: pdf-link
+    attributes:
+      label: Link to a PDF of it (optional)
+      description: A PDF file that students can open or print, starting with https.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Handout
+        - Deck
+        - Case
+        - Game
+        - Flashcards
+    validations:
+      required: true
+  - type: input
+    id: entry-title
+    attributes:
+      label: Title
+      placeholder: CVS I heart sounds, case 3
+    validations:
+      required: true
+  - type: input
+    id: entry-line
+    attributes:
+      label: One line about it
+      description: What it covers and what a student uses it for.
+    validations:
+      required: true
+  - type: input
+    id: course
+    attributes:
+      label: Course
+      description: The seven-digit course code and its name, as the AC past-paper drive writes them.
+      placeholder: 3000266 CVS SYS I
+    validations:
+      required: true
+  - type: input
+    id: term
+    attributes:
+      label: Year and semester
+      description: "A Y, the year (1 to 6), an underscore and the semester (1 or 2). Y1_2 is Year 1, Semester 2."
+      placeholder: Y1_2
+    validations:
+      required: true
+  - type: input
+    id: shown-name
+    attributes:
+      label: Name to show
+      description: The name or handle to show on the card, as "Shared by ...". Use what you are happy to have public.
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before you send
+      options:
+        - label: I made this, and I reviewed it and any Flags it has.
+          required: true
+        - label: I have permission to share the lecturers' slides and any past-paper items it shows.
+          required: true
+        - label: It shows no patient or personal details.
+          required: true

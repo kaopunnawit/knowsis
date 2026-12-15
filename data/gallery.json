@@ -15,5 +15,6 @@
     { "id": "idiopathic-pulmonary-fibrosis", "kind": "case", "term": "Y1_1", "course": "3000264 RESP SYS I", "title": "Idiopathic pulmonary fibrosis", "line": "RS I case 1: the case, its mechanism as a flowchart, and the PFT read step by step.", "url": "https://kaopunnawit.github.io/idiopathic-pulmonary-fibrosis/" },
     { "id": "pft-labyrinth-escape", "kind": "game", "term": "Y1_1", "course": "3000264 RESP SYS I", "title": "PFT Labyrinth Escape", "line": "A spirometry maze: at every junction, say which value to read and which way to go.", "url": "https://kaopunnawit.github.io/pft-labyrinth-escape/" },
     { "id": "nsi-recap-flashcards", "kind": "flashcard", "term": "Y1_2", "course": "3000278 NEUROSCIENCE", "title": "NS I recap flashcards", "line": "51 flashcards on neuropharmacology and the middle ear, for the last minutes before the exam.", "url": "https://kaopunnawit.github.io/nsi-recap-flashcards/" }
-  ]
+  ],
+  "shared": []
 }

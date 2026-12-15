@@ -145,6 +145,7 @@ test('gates deck publishing behind Review, checks both PDF names, publishes deck
   await expect(dialog).not.toBeVisible();
   await expect(newDeck).toBeEnabled();
   await expect(page.getByRole('status').filter({ hasText: 'Published at' })).toContainText(SITE);
+  await expect(page.getByRole('link', { name: 'Share with other students' })).toHaveAttribute('href', `https://github.com/kaopunnawit/knowsis/issues/new?template=share.yml&page-link=${encodeURIComponent(SITE)}`);
   await expect(page.getByRole('link', { name: 'tutor deck' })).toHaveAttribute('href', `${SITE}tutor.html`);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 

@@ -48,7 +48,8 @@ test('the menu says For MDCU, and the old Gallery address opens it', async ({ pa
 test('a browser without URL.canParse still opens the Studio', async ({ page }) => {
   await page.addInitScript(() => Reflect.deleteProperty(URL, 'canParse'));
   await page.goto('#/misc');
-  await expect(page.locator('a.shot')).toHaveCount(DATA.examples.filter((e) => ['case', 'game', 'flashcard'].includes(e.kind)).length);
+  // The owner's own examples, whatever students have shared beside them.
+  await expect(page.locator('section[aria-labelledby^="term-"] a.shot')).toHaveCount(DATA.examples.filter((e) => ['case', 'game', 'flashcard'].includes(e.kind)).length);
   await page.goto('#/mdcu');
   await expect(page.locator('a.door')).toHaveCount(2);
 });

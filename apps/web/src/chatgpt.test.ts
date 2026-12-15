@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // ai.ts keeps the Connections and choices in localStorage, which Node does not have. Set outright, since the tests unstub their globals.
 vi.hoisted(() => Object.assign(globalThis, { localStorage: { getItem: () => null, setItem: () => {} } }));
 
-import { ai } from './ai.ts';
+import { ai, canWrite, roles, stuck } from './ai.ts';
 import { plan, readPlan, signInPlan, signOutPlan, unplacedNote } from './chatgpt.ts';
+import { local } from './companion.ts';
 
 const OUT = { signedIn: false, email: null, planUsage: false };
 const IN = { signedIn: true, email: 'student@example.com', planUsage: true };
@@ -20,6 +21,7 @@ beforeEach(() => {
   for (const provider of Object.keys(ai.connections)) delete ai.connections[provider as keyof typeof ai.connections];
   ai.choices.planModels = [];
   delete ai.choices.main;
+  delete local.version;
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const call = `${init?.method ?? 'GET'} ${url.replace('http://127.0.0.1:8780', '')}`;
     calls.push(call);
@@ -209,6 +211,46 @@ describe('the ChatGPT sign-in', () => {
     expect(ai.connections).toEqual({});
     expect(ai.choices.planModels).toEqual([]);
     expect(plan).toMatchObject({ state: 'out', usable: false });
+  });
+});
+
+describe('a Knowsis App too old for the plan', () => {
+  it('does not connect the plan, so Automatic fills no Role from it and a handout is stopped, while the App still transcribes', async () => {
+    companion['GET /chatgpt'] = { json: IN };
+    local.version = '0.1.2';
+    expect(await readPlan()).toBe(false);
+    expect(plan).toMatchObject({ state: 'out', email: null, usable: false });
+    expect(ai.connections).toEqual({});
+    expect(ai.choices.planModels).toEqual([]);
+    expect(canWrite.value).toBe(false);
+    expect(stuck.value).toEqual(['planner', 'writer', 'verifier', 'vision']);
+    expect(roles.value.transcriber).toEqual({ provider: 'companion', model: 'whisper-large-v3' });
+    expect(calls).toEqual([]);
+  });
+
+  it('connects the plan as before once the App is 0.1.3 or newer, 0.1.10 included', async () => {
+    companion['GET /chatgpt'] = { json: IN };
+    for (const version of ['0.1.3', '0.1.10', '0.2.0']) {
+      local.version = '0.1.2';
+      await readPlan();
+      expect(canWrite.value).toBe(false);
+      local.version = version;
+      expect(await readPlan()).toBe(true);
+      expect(plan).toMatchObject({ state: 'in', usable: true });
+      expect(canWrite.value).toBe(true);
+      expect(roles.value.writer?.provider).toBe('chatgpt');
+    }
+  });
+
+  it('drops a plan connected before the App was seen to be old', async () => {
+    companion['GET /chatgpt'] = { json: IN };
+    local.version = '0.1.3';
+    await readPlan();
+    expect(ai.connections).toHaveProperty('chatgpt');
+    local.version = '0.1.2';
+    await readPlan();
+    expect(ai.connections).toEqual({});
+    expect(canWrite.value).toBe(false);
   });
 });
 
