@@ -168,6 +168,10 @@ def make_pdf(html: str, base: str) -> bytes:
         holder.setReleasedWhenClosed_(False)  # Python holds it: AppKit's own release at close would be one too many
         web = WebKit.WKWebView.alloc().initWithFrame_configuration_(frame, config)
         web.setMediaType_("print")
+        # Hidden, its page drops to background priority some 2 s after it loads, and a Mac busy with other work then
+        # gives it no time: a shot never came back. WebKit's own switch (SPI) counts it as shown in its window.
+        if web.respondsToSelector_("_setWindowOcclusionDetectionEnabled:"):
+            web._setWindowOcclusionDetectionEnabled_(False)
         holder.setContentView_(web)
         holder.orderBack_(None)  # a web view in no window on screen lays nothing out
         web.loadHTMLString_baseURL_(html, Foundation.NSURL.URLWithString_(base))

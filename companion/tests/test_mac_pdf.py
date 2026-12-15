@@ -123,13 +123,13 @@ def laid_out(html: str, ready: str = "data-fitted") -> tuple[str, list[dict], st
     def load():
         config = WebKit.WKWebViewConfiguration.alloc().init()
         config.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
-        config.preferences().setInactiveSchedulingPolicy_(WebKit.WKInactiveSchedulingPolicyNone)  # as the Studio's window
         frame = Foundation.NSMakeRect(0, 0, 1, 1)
         holder = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             Foundation.NSOffsetRect(frame, -20000, -20000), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False
         )
         holder.setReleasedWhenClosed_(False)
         web = WebKit.WKWebView.alloc().initWithFrame_configuration_(frame, config)
+        web._setWindowOcclusionDetectionEnabled_(False)  # at the priority of the Studio's window, which is shown
         holder.setContentView_(web)
         holder.orderBack_(None)
         web.loadHTMLString_baseURL_(html, None)
@@ -204,6 +204,23 @@ def with_pictures(html: str) -> str:
     return re.sub(r"data:image/jpeg;base64,FIGURE(\d+)", lambda m: jpeg(list(COLORS.values())[int(m[1]) % 3], 1600, 900 + int(m[1])), html)
 
 
+def assert_whole(pdf: bytes, pages: list[dict], kind: str, run: int = 1) -> None:
+    """The deck's PDF has a page for each page box, each with its every word and figure, the running footer Chrome
+    draws, the cover's link, on A4."""
+    texts, paper, links = pdf_pages(pdf)
+    assert len(texts) == len(pages) and paper == (595.3, 841.9)  # A4 exactly, as Chrome's
+    assert links == ["https://example.github.io/cvs1-deck/"]  # the cover's QR code opens the published deck
+    for n, (page, text) in enumerate(zip(pages, texts), 1):
+        # The running footer: the deck's title and kind, and the page number the contents point to.
+        assert f"{n} / {len(pages)}" in text and f"the long deck · {'AC-based learning' if kind == 'ac' else 'Tutor guide'}" in text
+        missing = chars(page["text"]) - chars(text)
+        assert page["overflow"] or not missing, f"PDF {run}, page {n} lacks {''.join(sorted(missing.elements()))[:60]!r}"
+        if page["figures"]:  # each covers some 1,800 dots of the page drawn this small
+            shown = Counter(name for dot in dots(pdf, n - 1, (149, 210)) for name, looks in LOOKS.items() if looks(*dot))
+            lost = [alt for alt in page["figures"] if shown[list(LOOKS)[int(alt.split()[1]) % 3]] < 500]
+            assert not lost, f"PDF {run}, page {n} lacks {lost}"
+
+
 @pytest.mark.parametrize("kind, runs", [("ac", 20), ("tutor", 5)])
 def test_a_long_deck_s_pdf_holds_its_every_word_and_picture_on_the_page_the_studio_laid_it_out_on_every_time(decks, kind, runs):
     """The PDF of the same page, made many times in one App: once WebKit had not yet decoded the pictures a page box
@@ -216,18 +233,7 @@ def test_a_long_deck_s_pdf_holds_its_every_word_and_picture_on_the_page_the_stud
     assert any("Concept blanks" in page["text"] for page in pages) == (kind == "ac")
     pdfs = on_the_main_loop(lambda: [make_pdf(sent, "http://127.0.0.1:9/") for _ in range(runs)])
     for run, pdf in enumerate(pdfs, 1):
-        texts, paper, links = pdf_pages(pdf)
-        assert len(texts) == len(pages) and paper == (595.3, 841.9)  # A4 exactly, as Chrome's
-        assert links == ["https://example.github.io/cvs1-deck/"]  # the cover's QR code opens the published deck
-        for n, (page, text) in enumerate(zip(pages, texts), 1):
-            # The running footer Chrome draws: the deck's title and kind, and the page number the contents point to.
-            assert f"{n} / {len(pages)}" in text and f"the long deck · {'AC-based learning' if kind == 'ac' else 'Tutor guide'}" in text
-            missing = chars(page["text"]) - chars(text)
-            assert page["overflow"] or not missing, f"PDF {run}, page {n} lacks {''.join(sorted(missing.elements()))[:60]!r}"
-            if page["figures"]:  # each covers some 1,800 dots of the page drawn this small
-                shown = Counter(name for dot in dots(pdf, n - 1, (149, 210)) for name, looks in LOOKS.items() if looks(*dot))
-                lost = [alt for alt in page["figures"] if shown[list(LOOKS)[int(alt.split()[1]) % 3]] < 500]
-                assert not lost, f"PDF {run}, page {n} lacks {lost}"
+        assert_whole(pdf, pages, kind, run)
 
 
 @pytest.mark.xfail(strict=True, reason="WebKit fits the long Tutor deck's notes with a zoom below its 9px floor, so pages overflow and the Studio in the App refuses the PDF; the deck engine's fit by transform mends it, and then this mark goes")
