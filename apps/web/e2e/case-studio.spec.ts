@@ -288,6 +288,9 @@ test('prints hand-in PDF with open answers and PDF-only personal cover, checks P
   await expect(pdfDialog.getByRole('alert')).toContainText('1.50 MB is over the 1 MB course limit');
   await pdfDialog.getByRole('button', { name: 'Close' }).click();
 
+  // The file's address and QR codes point nowhere until the case is published; the notice says so, and stops once it is.
+  const qrNotice = page.getByText('The QR codes and the address in the file work once the case is published, so publish before you save it.');
+  await expect(qrNotice).toBeVisible();
   // Publish to GitHub Pages behind the gate; New case stays disabled while publishing.
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   const pubDialog = page.getByRole('dialog');
@@ -315,6 +318,8 @@ test('prints hand-in PDF with open answers and PDF-only personal cover, checks P
   await expect(page.getByRole('button', { name: 'New case' })).toBeEnabled();
   await expect(page.getByRole('status').filter({ hasText: 'Published at' })).toContainText(SITE);
   await expect(page.getByRole('link', { name: 'tutor view' })).toHaveAttribute('href', `${SITE}tutor.html`);
+  await expect(page.getByText('is made from your course files')).toBeVisible();
+  await expect(qrNotice).toHaveCount(0);
 
   const indexHtml = saved.get('index.html')!.toString('utf8');
   const tutorHtml = saved.get('tutor.html')!.toString('utf8');

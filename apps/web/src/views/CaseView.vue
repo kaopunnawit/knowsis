@@ -273,7 +273,9 @@ function downloadZip() {
       <p class="crumbs"><span>Case presentation</span></p>
       <h1>{{ job?.plan?.title ?? 'Case presentation' }}</h1>
       <p class="lede">Turn a case and your course files into an interactive slide deck with a tutor view, per-slide QR codes and a checked sources list.</p>
-      <p v-if="job?.done.includes('slides')" class="lede">{{ COURSE_NOTICE }}</p>
+      <p v-if="job?.done.includes('slides')" class="lede">
+        {{ COURSE_NOTICE }}<template v-if="!job.published"> The QR codes and the address in the file work once the case is published, so publish before you save it.</template>
+      </p>
       <p v-if="numbers" class="lede">{{ numbers }}</p>
       <p v-if="job?.published" class="lede live" role="status">
         Published at <a :href="job.published.url" target="_blank" rel="noopener">{{ job.published.url }}</a> (<a :href="tutorLiveUrl" target="_blank" rel="noopener">tutor view</a>)<template v-if="stillBuilding">; GitHub Pages is still building, so the link works in a few minutes</template>.
