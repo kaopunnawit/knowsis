@@ -1,4 +1,4 @@
-import type { DeckConcept, DeckDoc, DeckFigure, DeckItem, DeckMcq, DeckSection } from './render.ts';
+import type { DeckConcept, DeckDoc, DeckFigure, DeckItem, DeckMcq, DeckSection, DeckTrueFalse } from './render.ts';
 
 /** A one-section deck for the Engine's tests and the browser fixture page. */
 export const FIXTURE: DeckDoc = {
@@ -75,6 +75,17 @@ export const OPTIONS_EDITED_FIXTURE = edited(([c, q, ...rest]) => [c!, { ...(q a
 export const CARD_EDITED_FIXTURE = edited(([c, ...rest]) => [{ ...(c as DeckConcept), lines: ['> BP ↑ → wall stretch → carotid sinus ({{CN IX}}) + aortic arch (CN X) → {{NTS}} (reworded)', ...(c as DeckConcept).lines.slice(1)] }, ...rest]);
 export const FIGURE_EDITED_FIXTURE = edited(([c, ...rest]) => [{ ...(c as DeckConcept), figures: [{ ...(c as DeckConcept).figures[0]!, src: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNjAiIGhlaWdodD0iOTAiLz4=' }] }, ...rest]);
 export const DROPPED_FIXTURE = edited((items) => items.filter((it) => it.id !== 'R3'));
+
+/** What a republished deck changes about a question's key: R1's key corrected (stem and options as they were), R2's True or False flipped, and both explanations reworded (key as it was). */
+export const KEY_EDITED_FIXTURE = edited(([c, q, ...rest]) => [c!, { ...(q as DeckMcq), a: 2 }, ...rest]);
+export const TRUE_FALSE_FLIPPED_FIXTURE = edited(([c, q, tf, ...rest]) => [c!, q!, { ...(tf as DeckTrueFalse), a: true }, ...rest]);
+export const EXPLANATION_EDITED_FIXTURE = edited(([c, q, tf, ...rest]) => [c!, { ...(q as DeckMcq), ex: 'It is the nerve of the carotid sinus, a branch of CN IX.' }, { ...(tf as DeckTrueFalse), ex: 'It senses oxygen, so it is a chemoreceptor.' }, ...rest]);
+
+/** R1 and R2 as two questions that differ only in their key, and the same deck with the two of them trading places (each keeps its key and takes the other's id). */
+const twin = (id: string, a: number): DeckMcq => ({ t: 'q', id, src: 'AC77', core: true, q: 'Which nerve carries the carotid sinus afferents?', o: ['Vagus nerve', 'Glossopharyngeal nerve', 'Facial nerve', 'Hypoglossal nerve'], a, ex: 'The carotid sinus nerve is a branch of CN IX.' });
+const twins = (first: number, second: number) => edited(([c, , , ...rest]) => [c!, twin('R1', first), twin('R2', second), ...rest]);
+export const TWINS_FIXTURE = twins(1, 2);
+export const TWINS_SWAPPED_FIXTURE = twins(2, 1);
 
 const THAI = 'แรงดันเลือดที่สูงขึ้นกระตุ้น baroreceptor ที่ carotid sinus แล้วส่งสัญญาณผ่าน CN IX ไปยัง NTS ทำให้ vagus ทำงานมากขึ้นและ sympathetic ลดลง';
 const SLIDE = FIXTURE.sections[0]!.items[0] as DeckConcept;

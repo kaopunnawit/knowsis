@@ -363,6 +363,81 @@ test('a republished deck keeps a saved item only while what it shows is unchange
   expect(await shown('dropped')).toEqual({ blanks: 2, pick: 1, answer: 0 });
 });
 
+test('a republished deck drops the pick on a question whose key changed, and keeps it when only the explanation did', async ({ context }) => {
+  const learner = await context.newPage();
+  await learner.goto('e2e/deck/fixture.html?view=student#R-C1');
+  await learner.keyboard.press(' ');
+  await learner.keyboard.press(' ');
+  await learner.keyboard.press('ArrowRight');
+  await learner.keyboard.press('2');
+  await learner.keyboard.press('ArrowRight');
+  await learner.locator('#stage .opt', { hasText: 'True' }).click();
+  await learner.keyboard.press('ArrowRight');
+  await learner.keyboard.press(' ');
+  expect(Object.keys((await saved(learner))!).sort()).toEqual(['R-C1', 'R1', 'R2', 'R3']);
+  await learner.close();
+
+  /** What the republished deck shows of the four saved items: the card's open blanks, the picks on R1 and R2, and R3's answer. */
+  const shown = async (deck: string) => {
+    const page = await context.newPage();
+    await page.goto(`e2e/deck/fixture.html?view=student&deck=${deck}#R-C1`);
+    await expect(page.locator('#pos')).toContainText('R-C1');
+    const at = async (id: string, what: string) => {
+      await page.evaluate((hash) => (location.hash = hash), `#${id}`);
+      await expect(page.locator('#pos')).toContainText(id);
+      return page.locator(what).count();
+    };
+    const result = { blanks: await page.locator('#stage .cz.on').count(), r1: await at('R1', '#stage .opt.sel'), r2: await at('R2', '#stage .opt.sel'), r3: await at('R3', '#stage .qcard.rev') };
+    await page.close();
+    return result;
+  };
+  // The deck as it was (no deck name): all kept. Only the explanations reworded: all kept. A corrected key drops that one pick, a flipped True or False that one.
+  expect(await shown('')).toEqual({ blanks: 2, r1: 1, r2: 1, r3: 1 });
+  expect(await shown('explanation-edited')).toEqual({ blanks: 2, r1: 1, r2: 1, r3: 1 });
+  expect(await shown('key-edited')).toEqual({ blanks: 2, r1: 0, r2: 1, r3: 1 });
+  expect(await shown('tf-flipped')).toEqual({ blanks: 2, r1: 1, r2: 0, r3: 1 });
+});
+
+test('two questions with one stem and options and different keys trade ids, and neither shows an answer the learner did not give', async ({ context }) => {
+  const url = (deck: string) => `e2e/deck/fixture.html?view=student&deck=${deck}#R-C1`;
+  const first = await context.newPage();
+  await first.goto(url('twins'));
+  await first.keyboard.press(' ');
+  await first.keyboard.press(' ');
+  await first.keyboard.press('ArrowRight');
+  await first.keyboard.press('2');
+  await expect(first.locator('#stage .opt.sel')).toContainText('Glossopharyngeal nerve');
+  await first.keyboard.press('ArrowRight');
+  await first.keyboard.press('3');
+  await expect(first.locator('#stage .opt.sel')).toContainText('Facial nerve');
+  await first.keyboard.press('ArrowRight');
+  await first.keyboard.press(' ');
+  await expect(first.locator('#stage .qcard.rev')).toHaveCount(1);
+  expect(Object.keys((await saved(first))!).sort()).toEqual(['R-C1', 'R1', 'R2', 'R3']);
+  await first.close();
+
+  // The same deck again keeps both picks. The two questions trading ids keeps the card and R3 and shows no pick on either question.
+  const same = await context.newPage();
+  await same.goto(url('twins'));
+  await same.keyboard.press('ArrowRight');
+  await expect(same.locator('#stage .opt.sel')).toContainText('Glossopharyngeal nerve');
+  await same.keyboard.press('ArrowRight');
+  await expect(same.locator('#stage .opt.sel')).toContainText('Facial nerve');
+  await same.close();
+  const swapped = await context.newPage();
+  await swapped.goto(url('twins-swapped'));
+  await expect(swapped.locator('#stage .cz.on')).toHaveCount(2);
+  for (const id of ['R1', 'R2']) {
+    await swapped.keyboard.press('ArrowRight');
+    await expect(swapped.locator('#pos')).toContainText(id);
+    await expect(swapped.locator('#stage .opt.sel'), `${id} shows a pick`).toHaveCount(0);
+    await expect(swapped.locator('#stage .qcard.rev'), `${id} shows its answer`).toHaveCount(0);
+  }
+  await swapped.keyboard.press('ArrowRight');
+  await expect(swapped.locator('#pos')).toContainText('R3');
+  await expect(swapped.locator('#stage .qcard.rev')).toHaveCount(1);
+});
+
 test('a mouse click on Reset progress leaves no focus on it, so Space then reveals the card and does not ask again', async ({ page }) => {
   await page.goto('e2e/deck/fixture.html?view=student#R3');
   const questions: string[] = [];
