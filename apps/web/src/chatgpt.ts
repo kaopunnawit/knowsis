@@ -35,7 +35,7 @@ const NOTES = {
 export function unplacedNote(roles: Partial<Roles>): string | undefined {
   const models = ai.choices.planModels;
   if (!plan.usable || !models.length || Object.values(roles).some((c) => c?.provider === 'chatgpt')) return undefined;
-  const filled = Object.keys(automaticRoles(new Set(['chatgpt']), { planModels: models }).roles).length;
+  const filled = Object.keys(automaticRoles(new Set(['chatgpt']), { planModels: models, checks: ai.choices.checks }).roles).length;
   return filled ? undefined : NOTES.unplaced;
 }
 
