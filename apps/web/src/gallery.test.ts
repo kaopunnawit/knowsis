@@ -87,6 +87,8 @@ describe('data/gallery.json', () => {
     for (const kind of Object.values(KINDS)) expect(form).toContain(`- ${kind.one}`);
     const ticks = form.slice(form.indexOf('type: checkboxes'));
     expect(ticks.match(/- label: /g)).toHaveLength(3);
+    // A Playground app has no Flags, so the first tick covers the ones a page has.
+    expect(ticks).toContain('- label: I made this, and I reviewed it and any Flags it has.');
     expect(ticks.match(/required: true/g)).toHaveLength(3);
   });
 });

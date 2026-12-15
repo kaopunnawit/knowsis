@@ -4,7 +4,7 @@ import { openMenu, test } from './fixtures.ts';
 
 const SHARE = 'https://github.com/kaopunnawit/knowsis/issues/new?template=share.yml';
 const HEAD =
-  'Pages that students made with Knowsis and chose to share, each listed after the maintainer looked at its link; the student named says they reviewed its Flags, but Knowsis has not checked it fact by fact, so check any medical content yourself.';
+  "Pages that students chose to share. The maintainer opened each page's link when it was listed, but the page is the student's own and can change. Knowsis has not checked any of it fact by fact, so check any medical content yourself.";
 // Made-up students and pages.
 const heart = { id: 'fx-heart', kind: 'handout', title: 'Heart handouts', line: 'Follow-along handouts for the heart block.', url: 'https://mali-example.github.io/heart/', term: 'Y1_1', course: '3000266 CVS SYS I', by: 'Mali Example', added: '2026-12-14', pdf: 'https://mali-example.github.io/heart/heart.pdf' };
 const SHARED = [

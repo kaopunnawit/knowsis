@@ -1,11 +1,11 @@
 name: Share study material
-description: Ask to have a page you published with Knowsis listed under "Shared by students" on the Examples screen.
+description: Ask to have a page you made with Knowsis listed under "Shared by students" on the Examples screen.
 title: "Share: "
 body:
   - type: markdown
     attributes:
       value: |
-        The maintainer opens your page before listing it, and nothing appears until then. This request is public on GitHub, so everyone sees the name you enter below. Knowsis does not check listed material fact by fact; you vouch for yours with the three ticks at the end.
+        The maintainer opens your page's link before listing it, and nothing appears until then. The page stays yours and can change after it is listed. Knowsis does not check listed material fact by fact. This request is public on GitHub, so everyone sees the name you enter below.
   - type: input
     id: page-link
     attributes:
@@ -73,7 +73,7 @@ body:
     attributes:
       label: Before you send
       options:
-        - label: I made this and reviewed its Flags.
+        - label: I made this, and I reviewed it and any Flags it has.
           required: true
         - label: I have permission to share the lecturers' slides and any past-paper items it shows.
           required: true

@@ -10,7 +10,7 @@ const groups = byCourse(GALLERY.shared).flatMap((t) => t.courses.map((c) => ({ .
 <template>
   <section class="section" aria-labelledby="shared-h">
     <h2 id="shared-h">Shared by students</h2>
-    <p class="muted">Pages that students made with Knowsis and chose to share, each listed after the maintainer looked at its link; the student named says they reviewed its Flags, but Knowsis has not checked it fact by fact, so check any medical content yourself.</p>
+    <p class="muted">Pages that students chose to share. The maintainer opened each page's link when it was listed, but the page is the student's own and can change. Knowsis has not checked any of it fact by fact, so check any medical content yourself.</p>
     <div v-for="(g, i) in groups" :key="g.label" class="course" role="group" :aria-labelledby="`shared-${i}`">
       <h3 :id="`shared-${i}`" class="eyebrow">{{ g.label }}</h3>
       <ul class="shots">
@@ -24,7 +24,7 @@ const groups = byCourse(GALLERY.shared).flatMap((t) => t.courses.map((c) => ({ .
       </ul>
     </div>
     <div class="inset invite">
-      <p><template v-if="!groups.length">No student has shared anything yet. </template>Made study material with Knowsis? Publish it, then ask to have it listed here. You need a GitHub account, and nothing is listed until the maintainer has looked at your page.</p>
+      <p><template v-if="!groups.length">No student has shared anything yet. </template>Made study material with Knowsis? Publish it, then ask to have it listed here. You need a GitHub account, and nothing is listed until the maintainer has opened your page's link.</p>
       <a class="btn" :href="shareUrl()" target="_blank" rel="noopener">Share with other students<span class="sr"> (opens in a new tab)</span></a>
     </div>
   </section>
