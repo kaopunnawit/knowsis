@@ -1,11 +1,14 @@
 """The Knowsis App as one downloaded program: started with no arguments, it serves and opens Knowsis Studio.
 
-On Windows it runs in a console window, which says it is running, and closing that window stops it. A Mac app has no
-console, so on macOS a small window says the same, and closing it, or Quit, stops the server and the App. With
-arguments it is `knowsis-companion` (for example `transcribe`), with no window.
+A build with the Studio in it (ADR 0007) serves that Studio at its own address and shows it in a window of its own, on
+the system's web view, and closing that window, or Quit, stops the App. Where no web view can start (Windows without
+WebView2, a Mac over ssh), it opens that Studio in the default browser and says so in its console, and closing the
+console stops it. With arguments it is `knowsis-companion` (for example `transcribe`), with no window.
 
-On a Mac it opens the Studio in Chrome, Edge or Firefox, never in Safari: Safari blocks the Studio's https page from
-the App's http://127.0.0.1 as mixed content, so the Studio there never sees the App (#435).
+A build without the Studio opens the website instead. On Windows it runs in a console window, which says it is
+running, and closing that window stops it. A Mac app has no console, so on macOS a small window says the same, and
+closing it, or Quit, stops the server and the App. On a Mac it opens the website in Chrome, Edge or Firefox, never in
+Safari: Safari blocks the website's https page from the App's http://127.0.0.1 as mixed content (#435).
 
 The built App asks, with a pop-up, whether to update to a newer release: when it starts and every 24 hours after, from
 its GitHub releases. On a Mac, Yes downloads the release, starts the copy once on a spare port to prove it runs, swaps it in for this App
@@ -77,6 +80,17 @@ NOT_PUT_BACK = (
 KEPT = " The old App is kept in the hidden folder {}, in the folder that holds Knowsis App. In Finder, Command-Shift-Period shows hidden folders."
 RUNNING = f"The Knowsis App is running on this computer. Use it in Knowsis Studio: {STUDIO}"
 STOP = "Close this window to stop it."
+TITLE = "Knowsis"
+HERE = "http://127.0.0.1:8780/"
+# Where the App's own window could not start: Windows without WebView2, or a Mac with no screen.
+IN_BROWSER = f"The Knowsis App is running on this computer. It could not open its own window, so Knowsis Studio opens in your browser: {HERE}"
+WEBVIEW2 = "To have its window, install Microsoft Edge WebView2 Runtime from Microsoft, then open the Knowsis App again."
+ANOTHER_APP = (
+    "Another Knowsis App, or the Companion, is already running on this computer, so this one could not start. "
+    "Quit the other one, then open Knowsis App again."
+)
+# The window is the Studio: a restart closes it, and the Studio's own work stops too.
+WINDOW_YES = "Yes downloads the update and restarts the Knowsis App, which stops anything it is making or transcribing. If it is making something now, choose No: it asks again within a day."
 STOPPED = "The Knowsis App has stopped. Another Knowsis App or Companion may be running already. Close this window."
 STOPPED_BY_UPDATE = "The Knowsis App has stopped."
 SAFARI_NOT_YET = "Knowsis Studio reaches the Knowsis App from Chrome, Edge or Firefox, not from Safari yet"
@@ -493,16 +507,108 @@ def ask_in_window(root, version: str) -> bool:
 
 
 def console() -> int:
-    print(RUNNING)
+    folder = bundled()
+    if folder:  # its own window could not start: the Studio it serves, in the default browser
+        print(IN_BROWSER)
+        if sys.platform == "win32":
+            print(WEBVIEW2)
+            # A built App hides its console when it starts (PyInstaller --hide-console): here it says how to stop it.
+            ctypes.windll.user32.ShowWindow(ctypes.windll.kernel32.GetConsoleWindow(), 5)  # SW_SHOW
+    else:
+        print(RUNNING)
     print(STOP)
-    if sys.platform == "darwin":  # a Mac where the App cannot draw its window, as over ssh
+    if sys.platform == "darwin" and not folder:  # a Mac where the App cannot draw its window, as over ssh
         print(MAC)
     print(flush=True)
     # After the server has had a moment to start, so the Studio finds it on its first look.
-    threading.Timer(2, studio).start()
+    threading.Timer(2, (lambda: webbrowser.open(HERE)) if folder else studio).start()
     check_for_updates(ask_in_console)
-    folder = bundled()
     return main(["serve", *(["--studio", str(folder)] if folder else [])])
+
+
+def web_view() -> bool:
+    """Whether the Studio can open in the App's own window: on a Mac with a screen, in WKWebView; on Windows in WebView2,
+    without which pywebview would use Internet Explorer's engine, which cannot run the Studio."""
+    try:
+        import webview  # noqa: F401
+
+        if sys.platform == "win32":
+            from webview.platforms import winforms
+
+            return winforms.renderer == "edgechromium"
+    except Exception:  # pywebview, or on Windows .NET or pythonnet, could not load
+        return False
+    return sys.platform == "darwin" and on_screen()
+
+
+def studio_window(studio: Path) -> int:
+    """The Studio the App serves, in the App's own window (pywebview). Closing the window, or Quit, stops the server and
+    the transcriptions it runs. On a Mac an update is asked about in a pop-up of the window and installed in place (class
+    Update), its progress in the window's title; on Windows a message box asks and Yes opens the download, as before."""
+    import webview
+
+    from knowsis_companion.server import PAGE, end_transcriptions, server
+
+    # KNOWSIS_PORT: another port than the Knowsis App's, for a check of a built App beside the one a person uses. The
+    # port is part of the Studio's origin, so the Studio there has storage of its own.
+    companion = server(port=int(os.environ.get("KNOWSIS_PORT") or 8780), studio=studio)
+    serving = threading.Thread(target=companion.run, daemon=True)
+    serving.start()
+    while not companion.started and serving.is_alive():  # so that the window's first load finds the Studio
+        time.sleep(0.05)
+    webview.settings["ALLOW_DOWNLOADS"] = True  # a download asks where to save, in Downloads, and the Studio stays open
+    if serving.is_alive():
+        window = webview.create_window(TITLE, f"http://127.0.0.1:{companion.config.port}/", width=1280, height=860)
+    else:  # another program holds the port, perhaps an older Knowsis App, whose address has no Studio
+        window = webview.create_window(TITLE, html=PAGE.format(ANOTHER_APP), width=560, height=320)
+
+    def report(line: str) -> None:
+        print(line, flush=True)  # in the log too, for a person who started the App in the Terminal
+        window.title = TITLE if update.state is State.COULD_NOT else f"{TITLE}: {line}"
+        if update.state is State.COULD_NOT:  # a sentence too long for the title, in the Studio's own alert
+            window.evaluate_js(f"setTimeout(() => alert({json.dumps(line)}))")
+
+    update = Update(companion, report=report)
+    cleaned = threading.Event()  # what an earlier update left is removed: an update may start
+    leaving = threading.Event()  # the person closed the window while an update ran: the App quits when it ends
+
+    def closing():
+        """The close button and Quit, on the window's thread. Quit ends the process as soon as this returns, before
+        Python's own exit, so what that exit would do is done here."""
+        update.closed = True  # an update that has not swapped yet stops there: nothing is changed, and the App quits
+        if update.committed:  # one that has swapped the App in is not left without its undo
+            leaving.set()
+            window.hide()
+            return False
+        companion.should_exit = True
+        end_transcriptions()
+
+    window.events.closing += closing
+
+    def ask(version: str) -> None:
+        """On the update check's thread, which waits for the answer, so a later check cannot ask again meanwhile."""
+        cleaned.wait()
+        if update.running or not serving.is_alive():
+            return
+        if window.create_confirmation_dialog(UPDATE_TITLE, f"{question(version)}\n\n{WINDOW_YES}"):
+            update.start(version)
+            update.worker.join()
+            if update.finished or leaving.is_set():  # the new App has started, or the window was closed meanwhile
+                window.destroy()
+
+    def started() -> None:
+        if serving.is_alive():  # only now: an update's old App, which an earlier App still waits for, goes once this one serves
+            remove_leftovers()
+        cleaned.set()
+        check_for_updates(ask if sys.platform == "darwin" else ask_in_console)
+
+    home = Path(os.environ.get("KNOWSIS_HOME") or Path.home() / ".knowsis")
+    # The Studio's storage lasts from one run to the next: on a Mac in WebKit's store for this App, on Windows here.
+    webview.start(started, private_mode=False, storage_path=str(home / "window") if sys.platform == "win32" else None)
+    companion.should_exit = True
+    serving.join(timeout=10)
+    end_transcriptions()
+    return 0
 
 
 def window() -> int:
@@ -610,6 +716,8 @@ def run(arguments: list[str]) -> int:
     arguments = [a for a in arguments if not a.startswith("-psn_")]
     if arguments:
         return main(arguments)
+    if studio := bundled():
+        return studio_window(studio) if web_view() else console()
     return window() if sys.platform == "darwin" and on_screen() else console()
 
 
