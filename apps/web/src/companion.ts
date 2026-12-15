@@ -1,6 +1,7 @@
 import type { Segment } from '@knowsis/pipelines';
 import { COMPANION, runCompanionJob } from '@knowsis/pipelines/companion';
-import { reactive } from 'vue';
+import { computed, reactive } from 'vue';
+import { APP_DOWNLOAD } from './app-download.ts';
 
 export interface Capabilities {
   gpus: string[];
@@ -15,6 +16,34 @@ export interface Capabilities {
 type Reach = 'asking' | 'blocked';
 
 export const local = reactive<{ checked: boolean; version?: string; capabilities?: Capabilities; reach?: Reach }>({ checked: false });
+
+/** This Studio is the one the Knowsis App serves at its own address (`pnpm build:app`), not Knowsis Web. */
+export const IN_APP = import.meta.env.MODE === 'app';
+
+/**
+ * The first Knowsis App that answers a ChatGPT plan's request in full: 0.1.2 returns an empty answer for it (fixed in
+ * 0.1.3, #449), which a Stage reads as an answer in the wrong shape. Only the plan needs it; transcribing on this
+ * computer works with any App. Compared number by number, so 0.1.10 is newer than 0.1.3. A version that is not three
+ * numbers, such as a Companion run from source, is not called old.
+ */
+const PLAN_MIN_VERSION = '0.1.3';
+const numbers = (version: string) => (/^(\d+)\.(\d+)\.(\d+)/.exec(version) ?? []).slice(1).map(Number);
+
+/** Why the plan is set aside, in one sentence, while the Knowsis App is too old for it; absent while it is new enough, and while none answers. */
+export const oldAppCause = computed(() => {
+  const [have, need] = [numbers(local.version ?? ''), numbers(PLAN_MIN_VERSION)];
+  const at = have.findIndex((n, i) => n !== need[i]);
+  if (at < 0 || have[at]! > need[at]!) return undefined;
+  return `The Knowsis App on this computer is version ${local.version}, and making material on a ChatGPT plan needs ${PLAN_MIN_VERSION} or newer.`;
+});
+
+/** What to tell a person whose Knowsis App is too old for the plan, in the order they do it: the cause, then the steps. */
+export const oldApp = computed(() => {
+  if (!oldAppCause.value) return undefined;
+  const { words, firstRun, steps } = APP_DOWNLOAD;
+  // A system with numbered steps has them listed under the message; one without has what it asks of a person in a sentence.
+  return `${oldAppCause.value} Quit the Knowsis App and remove any older copy of it from this computer, so the new one is the one that opens. ${words}.${steps.length ? '' : ` ${firstRun}`} Then reload this page.`;
+});
 
 /** What every screen says in place of how to get the Knowsis App while the browser stands in the way. */
 export const REACH: Record<Reach, string> = {
@@ -62,6 +91,9 @@ async function detect(check: number): Promise<void> {
     local.version = body.version;
     delete local.reach;
   } catch (error) {
+    // In the Knowsis App this page came from the App, so the App is there: a check that failed (a busy moment) is tried
+    // again, and no screen says to get the App or to let the browser reach it.
+    if (IN_APP) return void setTimeout(() => check === checks && void detectCompanion(), 2000);
     const state = (await (permission ??= queryPermission()))?.state;
     if (check !== checks) return newest;
     delete local.version;
@@ -71,9 +103,8 @@ async function detect(check: number): Promise<void> {
     if (state === 'denied') local.reach = 'blocked';
     else if (state === 'prompt' && error instanceof DOMException && error.name === 'TimeoutError') local.reach = 'asking';
     else delete local.reach;
-  } finally {
-    if (check === checks) local.checked = true;
   }
+  if (check === checks) local.checked = true;
   if (local.version) void readCapabilities();
   // The ChatGPT plan is the Companion's: read when one answers, and read again, which forgets it, when that one is gone.
   // The check ends once it is read, so a person signed in with ChatGPT is not asked to connect an AI meanwhile (#411).

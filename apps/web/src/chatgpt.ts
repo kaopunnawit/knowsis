@@ -3,6 +3,7 @@ import type { Roles } from '@knowsis/ai/catalog';
 import { COMPANION } from '@knowsis/pipelines/companion';
 import { reactive } from 'vue';
 import { ai, takeMain } from './ai.ts';
+import { oldApp } from './companion.ts';
 
 // Sign in with ChatGPT (#61). The Companion runs OpenAI's sign-in and keeps the tokens on this computer; the Studio
 // asks it who is signed in and sends a Role's requests through it. No address, code or token ever reaches this page.
@@ -55,6 +56,12 @@ function forget() {
 
 /** Asks who is signed in, and connects the plan while its sign-in allows plan usage. Answers whether somebody is. */
 export async function readPlan(): Promise<boolean> {
+  // An App too old for the plan's requests (companion.ts) is not asked: the plan is not usable, and the card says why.
+  if (oldApp.value) {
+    forget();
+    Object.assign(plan, { state: 'out', email: null, usable: false, note: undefined });
+    return false;
+  }
   const { signedIn, email, planUsage } = await ask<{ signedIn: boolean; email: string | null; planUsage: boolean }>('/chatgpt').catch((error: unknown) => {
     forget();
     if (plan.state !== 'waiting') Object.assign(plan, { state: 'out', email: null, usable: false });

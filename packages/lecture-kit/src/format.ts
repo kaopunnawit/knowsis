@@ -64,5 +64,6 @@ export interface LectureFormat {
   /** Terms the lecturer explains, each with the time of the explanation. */
   glossary?: { term: string; definition: string; start: number }[] | undefined;
   flags: Flag[];
+  /** Each model as "provider:model". `transcriber` can list several, comma-separated, when another model took over some windows. */
   provenance: { models: Partial<Record<Role, string>>; createdAt: string; reviewedBy?: string | undefined };
 }

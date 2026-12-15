@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { type Page, expect } from '@playwright/test';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { CORS, SIGNED_OUT, DECK, anthropicRouter, claudeJson, connect, deckPdf, everShown, geminiJson, geminiRouter, holdDatabase, silenceModels, test } from './fixtures.ts';
+import { openWebPage } from './web-page.ts';
 
 const ANALYSIS = {
   title: 'CVS EP.1 สรีรวิทยา',
@@ -112,6 +113,36 @@ test('turns a YouTube lecture into a transcript, chapters, quiz and flags that s
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('downloads the lecture notes as one web page file beside Print notes to PDF, whose timestamps open the video', async ({ page, browser }) => {
+  await connect(page);
+  await fakeYouTube(page, { status: 200, json: { title: 'CVS EP.1 Physiology', author_name: 'Academic MDCU82' } });
+  await page.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    const start = /"startOffset":"(\d+)s"/.exec(route.request().postData() ?? '')?.[1] ?? '0';
+    const segments = start === '0'
+      ? [{ start: 0, end: 5, text: 'สวัสดีครับ วันนี้ติว CVS' }, { start: 600, end: 610, text: 'ต่อไปดู electrolyte แต่ละตัว' }]
+      : [{ start: 5, end: 12, text: 'hypercalcemia ก็จะ block excitability เหมือน hyperkalemia' }, { start: 300, end: 305, text: 'hypocalcemia ทำให้ QT ยาวขึ้น' }];
+    await route.fulfill({ json: geminiJson({ segments }), headers: CORS });
+  });
+  await page.route('https://api.anthropic.com/**', (route) => route.fulfill({ json: claudeJson(ANALYSIS), headers: CORS }));
+  await page.goto('#/lecture');
+  await page.getByLabel('YouTube link').fill('https://youtu.be/QYNaUkXtS-E');
+  await page.getByRole('button', { name: 'Check link' }).click();
+  await page.getByRole('button', { name: 'Start: transcribe and analyse' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('CVS EP.1 สรีรวิทยา', { timeout: 30_000 });
+
+  const web = page.getByRole('button', { name: 'Download notes (web page)' });
+  await expect(web).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent('download'), web.click()]);
+  expect(download.suggestedFilename()).toBe('QYNaUkXtS-E.notes.html');
+  const { page: opened } = await openWebPage(download, browser);
+  // The notes the PDF holds, from a file: the same headings and timestamps, each stamp a link that opens the video at that moment.
+  await expect(opened.locator('h1')).toHaveText('CVS EP.1 สรีรวิทยา');
+  await expect(opened.locator('.at').first()).toHaveText('[00:00]');
+  await expect(opened.locator('a.at[href="https://www.youtube.com/watch?v=QYNaUkXtS-E&t=905s"]').first()).toBeAttached();
+  expect(await opened.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await opened.close();
 });
 
 test('explains that a private video needs the file or the Companion', async ({ page }) => {
@@ -275,6 +306,24 @@ test('two flags on one transcript line can each be decided', async ({ page }) =>
   await fixes.filter({ hasText: 'The first fix' }).getByRole('button', { name: 'Approve and pin' }).click();
   await expect(fixes.filter({ hasText: 'The first fix' })).toContainText('Pinned to the description');
   await expect(page.getByText('Amber marks: 2 flagged moments, 0 still to decide.')).toBeVisible();
+});
+
+test('a lecture names every model that transcribed it, from its record, not the transcriber picked now', async ({ page }) => {
+  await fakeYouTube(page, { status: 200, json: { title: 'CVS EP.1', author_name: 'Academic MDCU82' } });
+  await page.goto('#/library');
+  await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
+  await page.evaluate(async () => {
+    const { saveLecture } = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
+    const at = '2026-12-06T10:00:00.000Z';
+    const call = (model: string) => ({ at, stage: 'transcribe', kind: 'call', message: 'answered', model, tokens: { input: 1, output: 1 } });
+    await saveLecture({
+      id: 'l-moved', kind: 'lecture', createdAt: at, source: 'youtube', url: 'https://www.youtube.com/watch?v=QYNaUkXtS-E', videoId: 'QYNaUkXtS-E', title: 'CVS EP.1', durationSec: 1500,
+      done: ['transcribe'], windowsDone: 2, segments: [{ start: 0, end: 5, text: 'สวัสดีครับ' }], reviews: [],
+      log: [call('google:gemini-4-carbon'), call('google:gemini-4-neon'), call('google:gemini-4-neon')],
+    } as never);
+  });
+  await page.goto('#/lecture?job=l-moved');
+  await expect(page.locator('.lede').first()).toContainText('transcribed by Gemini 4 Carbon, Gemini 4 Neon');
 });
 
 /** A finished lecture `l-check` of two statements and the handout `h-cvs` whose pages cover them, with a newer handout beside it. */

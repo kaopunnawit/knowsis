@@ -13,9 +13,12 @@ export function caseAddress(job: CaseJob): string {
   return CaseDoc.shape.address.safeParse(normalized).success ? normalized : PREVIEW_ADDRESS;
 }
 
+/** A case view as one self-contained page: the preview's page, which a file can carry as it is. */
+export const casePage = (job: CaseJob, view: 'student' | 'tutor'): string => renderCase(caseDoc(job, caseAddress(job)), view);
+
 /** A case view as a page address to open or frame. */
 export function caseUrl(job: CaseJob, view: 'student' | 'tutor'): string {
-  return URL.createObjectURL(new Blob([renderCase(caseDoc(job, caseAddress(job)), view)], { type: 'text/html' }));
+  return URL.createObjectURL(new Blob([casePage(job, view)], { type: 'text/html' }));
 }
 
 /** Printable hand-in PDF HTML with every answer open and optional PDF-only presenter details on the cover. */

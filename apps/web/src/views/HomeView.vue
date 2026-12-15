@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { PROVIDERS } from '@knowsis/ai/catalog';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import ExampleCard from '../components/ExampleCard.vue';
 import PillarArt from '../components/PillarArt.vue';
 import { CONNECT, anyConnection, appTranscribes, doing, missing, stuck, unfilled, unlisted } from '../ai.ts';
 import { DIGESTED, KNOWSIS, PROMAX } from '../brand.ts';
+import { IN_APP, oldAppCause } from '../companion.ts';
 import { GALLERY, type Kind } from '../gallery.ts';
 import type { AnyJob } from '../job-zip.ts';
 import { judge, judging } from '../judge.ts';
@@ -17,6 +19,18 @@ const noTranscriber = computed(() => unfilled.value.includes('transcriber'));
 const stop = computed(() =>
   !anyConnection.value ? 'connect' : missing.value.length ? 'missing' : unlisted.value.length ? 'unlisted' : stuck.value.length ? 'stuck' : undefined,
 );
+
+// A Role pinned to the plan is "not connected" while the Knowsis App is too old for it (companion.ts), and that is why.
+const oldPlan = computed(() => (missing.value.includes(PROVIDERS.chatgpt) ? oldAppCause.value : undefined));
+
+// The Knowsis App's Studio is at an address of its own, so what a person saved on the website is not here (ADR 0007).
+// Home says so until they close the note.
+const FROM_WEBSITE = 'knowsis.fromWebsiteSeen';
+const fromWebsite = ref(IN_APP && localStorage.getItem(FROM_WEBSITE) === null);
+function seen() {
+  localStorage.setItem(FROM_WEBSITE, '1');
+  fromWebsite.value = false;
+}
 
 const example = (kind: Kind) => GALLERY.examples.find((e) => e.kind === kind);
 // The three ways to start from a lecture, in the README's order. Each accent is one of the handout template's subject colours.
@@ -61,13 +75,19 @@ watch(
     <p class="status">
       <template v-if="judge.state === 'checking'" />
       <template v-else-if="judging"><span class="v v-ok">Judge mode</span><span>The AI runs on Knowsis’s account. Tap a sample to watch a handout build.</span></template>
-      <template v-else-if="stop === 'connect'"><span class="v v-warn">First step</span><span>No AI is connected yet. <RouterLink :to="CONNECT">Connect an AI</RouterLink> with your ChatGPT plan, a key or a local model.</span></template>
-      <template v-else-if="stop === 'missing'"><span class="v v-warn">One more step</span><span>Your models run on {{ missing.join(' and ') }}, which {{ missing.length > 1 ? 'are' : 'is' }} not connected. <RouterLink to="/connections">Connect {{ missing.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
+      <template v-else-if="stop === 'connect'"><span class="v v-warn">First step</span><span>No AI is connected yet. {{ oldAppCause }} <RouterLink :to="CONNECT">Connect an AI</RouterLink> with your ChatGPT plan, a key or a local model.</span></template>
+      <template v-else-if="stop === 'missing'"><span class="v v-warn">One more step</span><span>Your models run on {{ missing.join(' and ') }}, which {{ missing.length > 1 ? 'are' : 'is' }} not connected. {{ oldPlan }} <RouterLink to="/connections">Connect {{ missing.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
       <template v-else-if="stop === 'unlisted'"><span class="v v-warn">One more step</span><span>Your Roles use {{ new Intl.ListFormat('en-GB').format(unlisted) }}, which your local model server did not list at its last test. <RouterLink to="/connections">Test it again, download {{ unlisted.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
       <template v-else-if="stop === 'stuck'"><span class="v v-warn">One more step</span><span>Nothing you connected can fill the {{ stuck.length > 1 ? `${stuck.slice(0, -1).join(', ')} and ${stuck.at(-1)}` : stuck[0] }}. <RouterLink to="/connections">Connect another AI or test your local model</RouterLink>.</span></template>
       <template v-else><span class="v v-ok">Ready</span><span>{{ doing('writer') }}, {{ doing('verifier') }}.<template v-if="noTranscriber"> No transcriber yet: a Lecture link needs a Google Gemini key, or the Knowsis App, which transcribes on this computer.</template><template v-else-if="appTranscribes"> The Knowsis App transcribes a lecture on this computer.</template></span></template>
     </p>
     <p class="meta"><RouterLink to="/guide">New here? See how Knowsis works</RouterLink></p>
+    <p v-if="fromWebsite" class="inset">
+      Used Knowsis on the website before? What you saved there stays in that browser: Jobs, API keys and settings. To bring a Job here,
+      use Export ZIP on the website’s All Jobs, then Import ZIP on <RouterLink to="/library">All Jobs</RouterLink> here. Type keys again on
+      AI connections. A ChatGPT sign-in belongs to the Knowsis App, so it is here already.
+      <button class="btn btn-quiet" type="button" @click="seen">Got it</button>
+    </p>
     <p v-if="judge.state !== 'checking' && !stop" class="try">
       <span>Try a sample handout:</span>
       <RouterLink v-for="s in SAMPLES" :key="s.id" class="btn" :to="{ path: '/handout', query: { sample: s.id } }" :aria-label="`Try the ${s.label} sample handout`">{{ s.label }}</RouterLink>

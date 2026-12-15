@@ -16,7 +16,7 @@ import LocalReport from '../components/LocalReport.vue';
 import { AUTOMATIC, ai, asking, automatic, automaticRunsOn, choosePreset, preset, roles } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, readPlan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
-import { REACH, local } from '../companion.ts';
+import { REACH, local, oldApp } from '../companion.ts';
 import { KEY_ROWS, type KeyProvider, connected, drafts, editing, remove, report, save, saveLocal, setup, status, test, tests } from '../connections.ts';
 import { judge, judging, signIn, signOut } from '../judge.ts';
 import { PROFILES, profileId } from '../profiles.ts';
@@ -118,6 +118,10 @@ const planStatus = computed(() =>
 // The row's words when no App answers: what the browser said, when it stands in the way (#61), else how to get the App.
 const NO_APP = computed(() => (local.reach ? REACH[local.reach] : `The Knowsis App is not running on this computer. ${APP_DOWNLOAD.words}, then reload this page. ${APP_DOWNLOAD.firstRun}`));
 
+// The App is to be got, or got again: none answers, or the one that does is too old for the plan (companion.ts). Signing in waits for one that is not.
+const getApp = computed(() => local.checked && !local.reach && (!local.version || !!oldApp.value));
+const canSignIn = computed(() => !!local.version && !oldApp.value);
+
 // Advanced starts closed for a person with only the ChatGPT plan, or nothing. It opens, and never closes by itself, once
 // something in it is the person's own or needs them: a key or a local server, a Preset or a changed Role, or the note that
 // points at the Roles table. The other notes (signing in, no plan usage, an App that did not answer) are the card's to say.
@@ -187,15 +191,16 @@ const ask = () => (asking.value = true);
         <span v-if="plan.state === 'in'" class="meta">Signed in as {{ plan.email ?? 'your ChatGPT account' }}</span>
         <span v-if="planNote" class="meta" role="status">{{ planNote }}</span>
         <p v-if="local.checked && !local.version">{{ NO_APP }}</p>
-        <template v-if="local.checked && !local.version && !local.reach && APP_DOWNLOAD.steps.length">
+        <p v-else-if="oldApp">{{ oldApp }}</p>
+        <template v-if="getApp && APP_DOWNLOAD.steps.length">
           <b>{{ APP_DOWNLOAD.stepsTitle }}</b>
           <ol class="first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
         </template>
       </div>
       <span :class="planStatus.cls">{{ planStatus.text }}</span>
-      <a v-if="local.checked && !local.version && !local.reach" class="btn btn-primary" :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.button }}</a>
+      <a v-if="getApp" class="btn btn-primary" :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.button }}</a>
       <button v-if="plan.state === 'in'" class="btn" type="button" aria-label="Sign out of ChatGPT" @click="signOutPlan">Sign out</button>
-      <button v-else class="btn" :class="{ 'btn-primary': local.version }" type="button" :disabled="!local.version || plan.state === 'waiting'" @click="signInPlan">Continue with ChatGPT</button>
+      <button v-else class="btn" :class="{ 'btn-primary': canSignIn }" type="button" :disabled="!canSignIn || plan.state === 'waiting'" @click="signInPlan">Continue with ChatGPT</button>
     </div>
   </section>
 

@@ -13,7 +13,7 @@ async function companion(page: Page, models: unknown[] = [{ slug: 'gpt-6-luna' }
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const call = `${route.request().method()} ${new URL(route.request().url()).pathname}`;
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body, headers: CORS });
-    if (call === 'GET /health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (call === 'GET /health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
     if (call === 'GET /capabilities') return json({ gpus: [], auto: null, whisperCpp: [] });
     if (call === 'GET /chatgpt') return json(IN);
     if (call === 'GET /chatgpt/v1/models') return json({ models });

@@ -4,10 +4,10 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { delay } from '@ai-sdk/provider-utils';
 import type { Role } from '@knowsis/core';
-import { APICallError, NoObjectGeneratedError, Output, generateText, type LanguageModel, type UserContent } from 'ai';
+import { APICallError, NoObjectGeneratedError, Output, generateText, type LanguageModel, type LanguageModelUsage, type UserContent } from 'ai';
 import { z } from 'zod';
 import { type Connections, MODELS, type ModelChoice, PROVIDERS, type ProviderId, type Roles, type Spares, canRead, describeChoice, familyOf, findModel } from './catalog.ts';
-import { type Answer, type BrowseRequest, type Gateway, GatewayError, type GenerateRequest, type Move, OpenedPage, type Part, type PdfPage, type Problem } from './contract.ts';
+import { type Answer, type BrowseRequest, type Gateway, GatewayError, type GenerateRequest, type Move, OpenedPage, type Part, type PdfPage, type Problem, type Usage } from './contract.ts';
 
 export * from './contract.ts';
 
@@ -36,24 +36,23 @@ export interface GatewayOptions {
   /** A Role absent here is one nothing connected could fill. A request for it throws `no-role`; the other Roles run. */
   roles: Partial<Roles>;
   fallbacks?: Partial<Roles>;
-  /** The models a Role's own model moves to, in order, after a failure another model may get past (`failedBy`). */
+  /** The models a Role's own model moves to, in order and two at most, after a failure another model may get past (MOVES). */
   spares?: Spares;
   fetch?: typeof globalThis.fetch;
 }
 
-/**
- * What a failure says of the model, when another model of the same Connection may get past it, in the words of the note
- * that moves on: an answer in the wrong shape or cut short, a model the Connection does not have, or a model the server on
- * the computer would not run, such as one that cannot chat or does not fit in memory. Undefined for any other failure.
- */
-function failedBy({ problem, provider }: GatewayError): string | undefined {
-  if (problem === 'bad-output') return 'did not give a usable answer';
-  if (problem === 'no-model') return 'was not found';
-  if (provider === 'local' && (problem === 'unknown' || problem === 'provider-down')) return 'could not do this step';
-  return undefined;
-}
+/** Failures another model of the same Connection may get past: an answer in the wrong shape or cut short, and a model the Connection does not have. */
+const MOVES: ReadonlySet<Problem> = new Set(['bad-output', 'no-model']);
+/** The most models of the Role's Connection a request is moved to after its own: three models in all. */
+const SPARES = 2;
 
+/**
+ * A gateway serves one run: it counts, for each Role, the requests in which a model failed in a way that moves on, and
+ * knows which models wrote.
+ */
 export function createGateway({ connections, roles, fallbacks = {}, spares = {}, fetch }: GatewayOptions): Gateway {
+  const failed = new Map<string, number>();
+  const wrote = new Set<string>();
   const sight = new Map<string, Promise<boolean | undefined>>();
   /** Whether a model reads images: the catalogue says, or for a local model it does not know, Ollama; undefined when neither does. */
   function sees(choice: ModelChoice, parts: Part[], signal?: AbortSignal): Promise<boolean | undefined> | boolean | undefined {
@@ -72,7 +71,22 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
   const ranOut = (choice: ModelChoice) =>
     new GatewayError('bad-output', `${describeChoice(choice)} ran out of room before it finished its answer. Try a smaller request, or pick another model for this Role.`, choice.provider);
 
+  /** Asks one model, twice when its first answer has the wrong shape. A failure carries what the asks cost, as the answer does. */
   async function call<T>(choice: ModelChoice, request: GenerateRequest<T>): Promise<Answer<T>> {
+    const usage: Usage = { input: 0, output: 0 };
+    const bill = (used?: LanguageModelUsage) => {
+      usage.input += used?.inputTokens ?? 0;
+      usage.output += used?.outputTokens ?? 0;
+    };
+    try {
+      return { ...(await ask(choice, request, bill)), usage };
+    } catch (error) {
+      if (error instanceof GatewayError && usage.input + usage.output) error.usage = usage;
+      throw error;
+    }
+  }
+
+  async function ask<T>(choice: ModelChoice, request: GenerateRequest<T>, bill: (used?: LanguageModelUsage) => void): Promise<Omit<Answer<T>, 'usage'>> {
     const content = toContent(request.content, choice, await sees(choice, request.content, request.signal));
     // Asked at most once per request, however often the answer is read back.
     let asked: Promise<number | undefined> | undefined;
@@ -99,6 +113,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
         break;
       } catch (error) {
         if (!NoObjectGeneratedError.isInstance(error)) throw explain(error, choice);
+        bill(error.usage);
         await refuseCut(choice, request.system, content, error.usage?.inputTokens, whole, request.signal);
         if (error.finishReason === 'content-filter') {
           throw new GatewayError('refused', `${describeChoice(choice)} declined this request.`, choice.provider);
@@ -114,6 +129,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
         throw new GatewayError('bad-output', `${describeChoice(choice)} returned an answer in the wrong shape twice.${cut} Try again, or pick another model for this Role.`, choice.provider);
       }
     }
+    bill(result.usage);
     if (result.finishReason === 'content-filter') {
       throw new GatewayError('refused', `${describeChoice(choice)} declined this request.`, choice.provider);
     }
@@ -130,7 +146,6 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       data,
       model: served ? { provider: choice.provider, model: served } : choice,
       ...(served ? { fellBack: { from: choice, by: 'provider' as const } } : {}),
-      usage: { input: result.usage.inputTokens ?? 0, output: result.usage.outputTokens ?? 0 },
     };
   }
 
@@ -186,40 +201,76 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       if (!own) throw noRole(role);
       const [primary, fallback] = avoid?.length ? otherFamilies(avoid, [own, fallbacks[role], roles.writer, fallbacks.writer, roles.planner]) : [own, fallbacks[role]];
       if (!primary) throw new GatewayError('same-family', `No model in this Preset comes from a family other than ${avoid?.join(' or ')}.`, own.provider);
-      // Only the Role's own model moves, and never to a model of a family the request avoids.
-      const next = sameModel(primary, own) ? (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c))) : [];
-      const moved: Move[] = [];
-      for (let choice = primary; ; ) {
+      // Only the Role's own model moves: to the next models of its Connection, two at most, never of a family the request avoids.
+      const movable = sameModel(primary, own);
+      // ADR 0004, with the Roles in use, hand picks included: a verifier never moves to the family of a writer or planner it
+      // does not share, and moves first to a model that wrote nothing in this run; a writer or planner takes its next models of
+      // the verifier's family after those of other families. A refusal fallback of the family a verifier must not move to is no answer.
+      const theirs = role === 'verifier' ? [roles.writer, roles.planner].flatMap((c) => (c && familyOf(c) !== familyOf(own) ? [familyOf(c)] : [])) : [];
+      const later = (c: ModelChoice) => (role === 'verifier' ? wrote.has(named(c)) : (role === 'planner' || role === 'writer') && !!roles.verifier && familyOf(c) === familyOf(roles.verifier));
+      const next = (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c)) && !theirs.includes(familyOf(c))).sort((a, b) => Number(later(a)) - Number(later(b)));
+      // A request starts at the Role's own model. A model the run has left, not found or failed in two of its requests, is asked
+      // last, and among those left the one that failed in fewer requests comes first, so one that always fails stays last.
+      const strikes = (c: ModelChoice) => failed.get(`${role} ${named(c)}`) ?? 0;
+      const rank = (c: ModelChoice) => (strikes(c) > 1 ? strikes(c) : 0);
+      const order = (movable ? [own, ...next.slice(0, SPARES)] : [primary]).sort((a, b) => rank(a) - rank(b));
+      const left: Move[] = [];
+      let found = false;
+      /** The error of a request that got no answer: it names every model asked, and carries what each cost for the Job. */
+      const fail = (asked: ModelChoice[], ...last: Array<[ModelChoice, GatewayError]>) => {
+        const [, error] = last.at(-1)!;
+        const thrown = asked.length > 1 ? tried(asked, error, found || error.problem !== 'no-model', last.some(([, e]) => e.problem === 'refused')) : error;
+        thrown.asked = { own, role, left: [...left, ...last.map(([from, e]) => ({ from, note: e.message, ...(e.usage ? { usage: e.usage } : {}) }))] };
+        return thrown;
+      };
+      for (let i = 0; ; i++) {
+        const choice = order[i]!;
         let answer: Answer<T>;
         try {
           answer = await call(choice, request);
         } catch (error) {
           if (!(error instanceof GatewayError)) throw error;
-          const failed = failedBy(error);
-          const to = failed ? next.shift() : undefined;
+          const strike = MOVES.has(error.problem) ? (error.problem === 'no-model' ? 2 : strikes(choice) + 1) : 0;
+          if (strike) failed.set(`${role} ${named(choice)}`, strike);
+          found ||= error.problem !== 'no-model';
+          const to = strike ? order[i + 1] : undefined;
           if (to) {
-            const note = `${describeChoice(choice)} ${failed}, so Knowsis asked ${describeChoice(to)}.`;
+            const why = error.problem === 'no-model' ? 'was not found' : `did not give a usable answer${strike > 1 ? ' again' : ''}`;
+            const note = `${describeChoice(choice)} ${why}, so Knowsis asked ${describeChoice(to)}.`;
             request.moving?.(note);
-            moved.push({ from: choice, note });
-            choice = to;
+            left.push({ from: choice, note, ...(error.usage ? { usage: error.usage } : {}) });
             continue;
           }
-          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice)) throw moved.length ? tried([...moved.map((m) => m.from), choice], error) : error;
-          answer = { ...(await call(fallback, request)), fellBack: { from: choice, by: 'knowsis' } };
+          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice) || (!avoid?.length && theirs.includes(familyOf(fallback)))) throw fail(order.slice(0, i + 1), [choice, error]);
+          try {
+            answer = { ...(await call(fallback, request)), fellBack: { from: choice, by: 'knowsis' } };
+          } catch (other) {
+            throw other instanceof GatewayError ? fail([...order.slice(0, i + 1), fallback], [choice, error], [fallback, other]) : other;
+          }
         }
-        return moved.length ? { ...answer, moved } : answer;
+        if (role === 'writer') wrote.add(named(answer.model));
+        return movable && (left.length || !sameModel(choice, own)) ? { ...answer, moved: { own, role, left } } : answer;
       }
     },
   };
 }
 
 const sameModel = (a: ModelChoice, b: ModelChoice) => a.provider === b.provider && a.model === b.model;
+const named = (c: ModelChoice) => `${c.provider}:${c.model}`;
 
-/** The last model's failure, after the names of every model asked for the step. */
-function tried(models: ModelChoice[], error: GatewayError): GatewayError {
+/**
+ * The names of every model asked for the step, then the last one's failure; when that failure would have moved to a next
+ * model, there was none left, so what a person can do instead: try again when any of them was `found`, else pick another.
+ */
+function tried(models: ModelChoice[], error: GatewayError, found: boolean, declined: boolean): GatewayError {
   const names = models.map(describeChoice);
   const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-  return new GatewayError(error.problem, `Knowsis tried ${list} for this step. ${error.message}`, error.provider);
+  const said = !MOVES.has(error.problem)
+    ? error.message
+    : found
+      ? `${declined ? 'One declined this request, and the rest did not give a usable answer.' : 'None of them gave a usable answer.'} Try again later, or connect another AI in AI connections.`
+      : 'None of them was found. In AI connections, pick another model for this Role, or connect another AI.';
+  return new GatewayError(error.problem, `Knowsis tried ${list} for this step. ${said}`, error.provider);
 }
 
 /** The models of none of these families, in order, each model once. */

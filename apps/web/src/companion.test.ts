@@ -3,9 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const { readPlan } = vi.hoisted(() => ({ readPlan: vi.fn(async () => true) }));
 vi.mock('./chatgpt.ts', () => ({ readPlan }));
 
-import { detectCompanion, local, splitBrowsers } from './companion.ts';
+import { detectCompanion, local, oldApp, oldAppCause, splitBrowsers } from './companion.ts';
 
-afterEach(() => void vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.doUnmock('./app-download.ts');
+});
 
 it('reads the ChatGPT plan once a Companion answers, again once it is gone, and asks nothing more when none ever answered', async () => {
   const asked: string[] = [];
@@ -30,6 +33,35 @@ it('reads the ChatGPT plan once a Companion answers, again once it is gone, and 
   await detectCompanion();
   await vi.dynamicImportSettled();
   expect(readPlan).toHaveBeenCalledTimes(2);
+});
+
+it('in the Knowsis App asks the App at the page’s own address, and a check that fails says nothing of getting the App and is tried again', async () => {
+  vi.useFakeTimers();
+  vi.stubEnv('MODE', 'app');
+  vi.stubGlobal('location', { origin: 'http://127.0.0.1:8795' });
+  vi.resetModules();
+  try {
+    const app = await import('./companion.ts');
+    const asked: string[] = [];
+    let up = false;
+    vi.stubGlobal('fetch', async (url: string) => {
+      asked.push(url);
+      if (!up) throw new TypeError('Failed to fetch');
+      return new Response(JSON.stringify(url.endsWith('/health') ? { version: '0.1.4' } : { gpus: [], auto: null, whisperCpp: [] }));
+    });
+    await app.detectCompanion();
+    expect(asked).toEqual(['http://127.0.0.1:8795/health']);
+    expect(app.local.checked).toBe(false);
+    expect(app.local.reach).toBeUndefined();
+    up = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(() => expect(app.local).toMatchObject({ checked: true, version: '0.1.4' }));
+    expect(asked.slice(0, 2)).toEqual(['http://127.0.0.1:8795/health', 'http://127.0.0.1:8795/health']);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
 });
 
 it('ends once the Companion’s health and plan are read, and what it can transcribe with follows (#431)', async () => {
@@ -184,5 +216,72 @@ describe('splitBrowsers', () => {
     expect(splitBrowsers(['safari', 'edge'])).toEqual({ common: ['safari'], others: ['edge'] });
     expect(splitBrowsers(['chrome'])).toEqual({ common: ['chrome'], others: [] });
     expect(splitBrowsers(undefined)).toEqual({ common: [], others: [] });
+  });
+});
+
+it('calls a Knowsis App older than 0.1.3 too old for a ChatGPT plan, comparing each number, and says nothing while none answers', () => {
+  const says = (version?: string) => {
+    if (version) local.version = version;
+    else delete local.version;
+    return oldApp.value;
+  };
+  expect(says('0.1.2')).toMatch(/^The Knowsis App on this computer is version 0\.1\.2, and making material on a ChatGPT plan needs 0\.1\.3 or newer\./);
+  expect(says('0.0.9')).toContain('version 0.0.9');
+  // Not as text: 0.1.10 is newer than 0.1.3, though "0.1.10" sorts before "0.1.3".
+  for (const fine of ['0.1.3', '0.1.10', '0.2.0', '0.10.0', '1.0.0', '0.1.3.dev1', '0.1.4rc1']) expect(says(fine)).toBeUndefined();
+  // A version that does not read as numbers is not called old.
+  for (const odd of ['dev', '']) expect(says(odd)).toBeUndefined();
+  expect(says(undefined)).toBeUndefined();
+});
+
+const CAUSE = 'The Knowsis App on this computer is version 0.1.2, and making material on a ChatGPT plan needs 0.1.3 or newer.';
+
+it('says the cause of an App too old for the plan in one sentence, which the longer message starts with', () => {
+  local.version = '0.1.2';
+  expect(oldAppCause.value).toBe(CAUSE);
+  expect(oldApp.value).toMatch(new RegExp(`^${CAUSE.replaceAll('.', '\\.')} `));
+  local.version = '0.1.3';
+  expect(oldAppCause.value).toBeUndefined();
+  delete local.version;
+  expect(oldAppCause.value).toBeUndefined();
+});
+
+describe('what a person with an App too old for the plan does, in the order they do it', () => {
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+  const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+  const LINUX = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+  /** The message a visitor on `userAgent` reads. */
+  async function messageOn(userAgent: string) {
+    vi.resetModules();
+    vi.doMock('./app-download.ts', async (original) => {
+      const real = await original<typeof import('./app-download.ts')>();
+      return { ...real, APP_DOWNLOAD: real.appDownload({ userAgent }) };
+    });
+    const { local: seen, oldApp: message } = await import('./companion.ts');
+    seen.version = '0.1.2';
+    return message.value!;
+  }
+  /** Whether the phrases come in this order, each once. */
+  const inOrder = (text: string, ...phrases: string[]) => {
+    const at = phrases.map((phrase) => text.indexOf(phrase));
+    return at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1]!));
+  };
+
+  it('quits the old App and removes old copies, then opens the new one, then reloads', async () => {
+    expect(inOrder(await messageOn(MAC), 'Quit the Knowsis App', 'Download it for Mac and open it', 'reload this page')).toBe(true);
+  });
+
+  it('tells a Windows person what Windows asks before the new App runs, before the reload', async () => {
+    const message = await messageOn(WINDOWS);
+    expect(inOrder(message, 'Quit the Knowsis App', 'Download it for Windows and open it', 'choose More info, then Run anyway', 'reload this page')).toBe(true);
+  });
+
+  it('tells a Linux person there is no download for their computer, before the reload', async () => {
+    const message = await messageOn(LINUX);
+    expect(inOrder(message, 'Quit the Knowsis App', 'Run the Companion from source', 'There is no download for this computer', 'reload this page')).toBe(true);
+  });
+
+  it('leaves the first run of a Mac to the steps the screen lists under the message', async () => {
+    expect(await messageOn(MAC)).not.toContain('not notarized');
   });
 });

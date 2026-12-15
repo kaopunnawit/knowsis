@@ -16,7 +16,7 @@ async function companion(page: Page, plan: Plan, answers: { revoked?: boolean; n
     const call = `${route.request().method()} ${pathname}`;
     calls.push(call);
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body, headers: CORS });
-    if (call === 'GET /health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (call === 'GET /health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
     if (call === 'GET /capabilities') return json({ gpus: [], auto: null, whisperCpp: [] });
     if (call === 'GET /chatgpt') return json(plan);
     if (call === 'POST /chatgpt/sign-in') return json(answers.notStarted ? { started: false, detail: answers.notStarted } : { started: true });

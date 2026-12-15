@@ -120,21 +120,14 @@ describe('automaticRoles: every combination of connected providers', () => {
     expect(writing).not.toContain(familyOf(fallbacks.verifier!));
   });
 
-  it.each(COMBINATIONS.map((s) => [name(s), s] as const))("%s: a Role's next models are the other models its own provider offers for it, each once, and the verifier's keep another family than the writer's", (_n, connected) => {
+  it.each(COMBINATIONS.map((s) => [name(s), s] as const))("%s: a Role's next models are the other models its own provider offers for it, each once", (_n, connected) => {
     const { roles, spares } = auto(connected);
     for (const role of Role.options) {
       const own = roles[role];
       const next = spares[role] ?? [];
       const expected = own && own.provider !== 'companion' ? offered(connected, role).filter((m) => m.provider === own.provider && m.id !== own.model) : [];
-      const crossFamily = role === 'verifier' && own && roles.writer && familyOf(own) !== familyOf(roles.writer);
-      const kept = crossFamily ? expected.filter((m) => m.family !== familyOf(roles.writer!)) : expected;
-      expect(new Set(next.map((c) => `${c.provider}:${c.model}`)), role).toEqual(new Set(kept.map((m) => `${m.provider}:${m.id}`)));
-      expect(next, role).toHaveLength(kept.length);
-      // What the planner and writer write is checked, so a model of the verifier's family comes after every other.
-      if ((role === 'planner' || role === 'writer') && roles.verifier) {
-        const checks = next.map((c) => familyOf(c) === familyOf(roles.verifier!));
-        expect(checks, role).toEqual([...checks].sort((a, b) => Number(a) - Number(b)));
-      }
+      expect(new Set(next.map((c) => `${c.provider}:${c.model}`)), role).toEqual(new Set(expected.map((m) => `${m.provider}:${m.id}`)));
+      expect(next, role).toHaveLength(expected.length);
     }
   });
 
@@ -483,6 +476,32 @@ describe('automaticRoles: the result drives the gateway as it is', () => {
     expect(answer.model).toEqual({ provider: 'chatgpt', model: 'gpt-6-luna' });
     expect(asked).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna']);
   });
+
+  it.each(COMBINATIONS.filter((s) => offered(s, 'writer').length > 0).map((s) => [name(s), s] as const))(
+    "%s: a check whose model answers in the wrong shape never moves to the writer's or the planner's family, and writing moves to the check's family last",
+    async (_n, connected) => {
+      const r = auto(connected);
+      for (const role of ['verifier', 'writer', 'planner'] as const) {
+        const own = r.roles[role];
+        if (!own || !r.spares[role]) continue;
+        const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = new URL(input instanceof Request ? input.url : String(input));
+          if (url.pathname.startsWith('/api/')) return new Response(JSON.stringify({ models: [] }), { headers: { 'content-type': 'application/json' } });
+          const model = /models\/([^:]+):/.exec(url.pathname)?.[1] ?? (JSON.parse(String(init?.body)) as { model: string }).model;
+          const body = JSON.stringify(reply(HOSTS[url.host]!, false));
+          return new Response(model === own.model ? body.replace('Heme\\"}', '') : body, { headers: { 'content-type': 'application/json' } });
+        }) as typeof globalThis.fetch;
+        const connections = Object.fromEntries([...connected].flatMap((p) => (p === 'companion' ? [] : [[p, p === 'local' ? { baseURL: 'http://localhost:11434/v1' } : { apiKey: 'test' }]])));
+        const answered = await createGateway({ connections, roles: r.roles, spares: r.spares, fetch }).generate(ask(role)).then((a) => familyOf(a.model), () => undefined);
+        if (role === 'verifier') {
+          const writing = [r.roles.writer, r.roles.planner].flatMap((c) => (c && familyOf(c) !== familyOf(own) ? [familyOf(c)] : []));
+          expect(writing, name(connected)).not.toContain(answered);
+        } else if (answered === familyOf(r.roles.verifier!) && answered !== familyOf(own)) {
+          expect(r.spares[role]!.slice(0, 2).every((c) => [familyOf(own), familyOf(r.roles.verifier!)].includes(familyOf(c))), `${name(connected)} ${role}`).toBe(true);
+        }
+      }
+    },
+  );
 
   const refusals = COMBINATIONS.filter((s) => offered(s, 'writer').length > 0).flatMap((s) => (['planner', 'writer', 'verifier'] as const).map((refuser) => [name(s), refuser, s] as const));
 

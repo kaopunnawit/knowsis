@@ -246,14 +246,14 @@ const planSays = (data: unknown) => ({
   usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
 });
 
-test('the ChatGPT plan: pages GPT-6.2 Sol answers in the wrong shape twice are written by GPT-6 Luna, the run says so, the handout finishes and names it, and the Claude key is never asked', async ({ page, browser }) => {
+test('the ChatGPT plan: when GPT-6.2 Sol answers pages in the wrong shape, GPT-6 Luna writes them, the run says so, leaves GPT-6.2 Sol after its second failure, the handout finishes and names it, and the Claude key is never asked', async ({ page, browser }) => {
   await startWith(page, { connections: ANTHROPIC });
   const claudeAsked: string[] = [];
   await page.route('https://api.anthropic.com/**', (route) => (claudeAsked.push(route.request().url()), route.abort()));
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
-    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
     if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
     if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: 'gpt-6.2-sol', visibility: 'list' }, { slug: 'gpt-6-luna', visibility: 'list' }] });
     return json({ gpus: [], auto: null, whisperCpp: [] });
@@ -261,6 +261,7 @@ test('the ChatGPT plan: pages GPT-6.2 Sol answers in the wrong shape twice are w
   // The plan's models answer as the Claude router does for these slides, but GPT-6.2 Sol's pages stop short of their shape,
   // and GPT-6 Luna's first page waits until the screen has said it moved.
   const writer = anthropicRouter();
+  let solWrote = 0;
   let release!: () => void;
   const said = new Promise<void>((resolve) => (release = resolve));
   await page.route('http://127.0.0.1:8780/chatgpt/v1/responses', async (route) => {
@@ -270,7 +271,7 @@ test('the ChatGPT plan: pages GPT-6.2 Sol answers in the wrong shape twice are w
     const say = (data: unknown) => route.fulfill({ json: planSays(data), headers: CORS });
     if (all.includes('You read printed slide numbers')) return say({ pages: [...all.matchAll(/^PDF page (\d+):$/gm)].map(([, n]) => ({ page: Number(n), printed: DECK[Number(n) - 1]!.printed })) });
     if (all.includes('Return one verdict for every claim')) return say({ verdicts: [...all.matchAll(/^- claim ([\w.-]+)/gm)].map(([, claim]) => ({ claim, verdict: 'supported', rationale: 'The cited page states it.', quote: null, fix: null })) });
-    if (all.includes('Write the page for topic') && body.model === 'gpt-6.2-sol') return say('{"sections":');
+    if (all.includes('Write the page for topic') && body.model === 'gpt-6.2-sol') return (solWrote++, say('{"sections":'));
     if (all.includes('Write the page for topic')) await said;
     return writer({ request: () => route.request(), fulfill: ({ json }: { json: { content: Array<{ text: string }> } }) => say(JSON.parse(json.content[0]!.text)) } as never);
   });
@@ -281,7 +282,9 @@ test('the ChatGPT plan: pages GPT-6.2 Sol answers in the wrong shape twice are w
   await expect(page.getByRole('heading', { name: 'GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.' })).toBeVisible({ timeout: 60_000 });
   release();
   await expect(page.locator('.step.done')).toHaveCount(6, { timeout: 60_000 });
-  await expect(page.locator('.lede').filter({ hasText: 'claims checked' })).toContainText('GPT-6 Luna stood in for GPT-6.2 Sol 3 times');
+  // The three pages, the summary and the hooks: GPT-6.2 Sol fails the first two pages, so the run's later writer requests start at GPT-6 Luna.
+  await expect(page.locator('.lede').filter({ hasText: 'claims checked' })).toContainText('GPT-6 Luna answered 5 writing requests for GPT-6.2 Sol');
+  expect(solWrote).toBe(4);
   const log = await page.evaluate(async () => (await (await import(/* @vite-ignore */ '/knowsis/src/jobs.ts')).listJobs())[0].log as Array<{ kind: string; unit?: string; model?: string }>);
   expect(log.filter((e) => e.kind === 'call' && e.unit?.startsWith('t')).map((e) => e.model)).toEqual(['chatgpt:gpt-6-luna', 'chatgpt:gpt-6-luna', 'chatgpt:gpt-6-luna']);
   expect(claudeAsked).toEqual([]);
@@ -299,7 +302,7 @@ test('a ChatGPT plan whose models Knowsis does not know: the first it lists code
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
-    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
     if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
     if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: 'a-model-of-tomorrow' }] });
     return json({ gpus: [], auto: null, whisperCpp: [] });
@@ -317,7 +320,7 @@ test('the ChatGPT plan and a Claude key: the plan writes and checks, with the wa
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
-    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
     if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
     if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: 'gpt-6-luna', display_name: 'GPT-6 Luna', visibility: 'list' }] });
     return json({ gpus: [], auto: null, whisperCpp: [] });

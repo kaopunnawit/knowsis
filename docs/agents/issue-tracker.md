@@ -50,3 +50,28 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - Repository: KAOPUNnawit/knowsis.
 - Besides the triage labels, every ticket carries one machine label: `mac-ok` (no GPU needed) or `pc-only` (needs the RX 9070 XT PC).
 - Specs carry the `spec` label; the pitch work sits in the milestone "Pitch MVP (13 Dec)".
+
+## Share requests
+
+A student asks to be listed on the Examples screen with the "Share study material" form (`.github/ISSUE_TEMPLATE/share.yml`). The Studio links to it after a publish and from "Shared by students". Nothing is listed until the owner does these steps:
+
+1. Open the request and its page link (and its PDF link, if it has one). Check that the page opens, matches its kind and title, and shows no patient or personal details. If not, say so in the request and stop.
+2. Add an entry to `shared` in `data/gallery.json`. Each form field, shown in the request under its label, becomes one entry field:
+
+   | Form field (label, `id`) | Entry field |
+   | --- | --- |
+   | Link to the page (`page-link`) | `url` |
+   | Link to a PDF of it (optional) (`pdf-link`) | `pdf`; leave it out when the field is empty (the request then shows `_No response_`) |
+   | Kind (`kind`) | `kind`, as the lower-case word: `handout`, `deck`, `case`, `game` or `flashcard` (the form's "Flashcards" is `flashcard`) |
+   | Title (`entry-title`) | `title` |
+   | One line about it (`entry-line`) | `line` |
+   | Course (`course`) | `course` |
+   | Year and semester (`term`) | `term` |
+   | Name to show (`shown-name`) | `by`, at most 60 characters |
+
+   Then add an `id` (lower-case letters, digits and hyphens) and `added`, today's date as `2026-12-14`.
+3. Run `pnpm build:gallery <id>` (it needs the network and Playwright's Chromium) and commit the new `apps/web/public/gallery/<id>.jpg`.
+4. Run `pnpm check` before you push. The Studio reads `data/gallery.json` as it starts, so a wrong entry (a missing or too long field, a link that is not https, an id used twice) stops the Studio from opening for everyone, and a missing thumbnail leaves a broken picture. `pnpm build` notices none of these; `pnpm check` notices all of them.
+5. Open a PR that says `Closes #<request>`, and merge it only when CI is green.
+
+To take an entry down, delete it from `shared` and delete its thumbnail. A listed page is the student's own and can change after it was approved.

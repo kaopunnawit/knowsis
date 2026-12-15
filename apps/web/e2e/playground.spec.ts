@@ -385,6 +385,7 @@ test('publishing a site to GitHub Pages saves its files as written, the vendored
 
   await expect(page.getByRole('status').filter({ hasText: 'Published at' })).toContainText(`https://tutor-ploy.github.io/${name}/`);
   await expect(dialog).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Share with other students' })).toHaveAttribute('href', `https://github.com/kaopunnawit/knowsis/issues/new?template=share.yml&page-link=${encodeURIComponent(`https://tutor-ploy.github.io/${name}/`)}`);
   expect(created).toEqual({ name, description: 'A site made with Knowsis', private: false, auto_init: true });
   expect(calls.filter((c) => c.startsWith('PUT'))).toHaveLength(5);
   expect([...saved.keys()].sort()).toEqual(['.nojekyll', 'index.html', 'main.js', 'style.css', 'vendor/three.js']);

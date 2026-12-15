@@ -97,16 +97,14 @@ export function automaticRoles(
   for (const role of Role.options) if (role !== 'verifier') fallBack(role, [roles[role]], role === 'planner' || role === 'writer' ? [roles.verifier] : []);
   fallBack('verifier', [roles.verifier, roles.planner, writer], [fallbacks.planner, fallbacks.writer]);
 
-  // A Role's model moves only to the other models of its own provider, each named once. What the planner and writer write
-  // is checked, so the verifier's family comes last for them; the verifier keeps a family other than the writer's when it has one.
+  // A Role's model moves only to the other models of its own provider, each named once. The gateway keeps the check's
+  // families apart with the Roles in use, a model picked by hand among them (ADR 0004).
   const spares: Spares = {};
   for (const role of Role.options) {
     const own = roles[role];
     if (!own || own.provider === 'companion') continue;
-    const never = role === 'verifier' && writer && familyOf(own) !== familyOf(writer) ? familyOf(writer) : undefined;
-    const last = (role === 'planner' || role === 'writer') && roles.verifier ? familyOf(roles.verifier) : undefined;
-    const next = options(role).filter((c, i, all) => c.provider === own.provider && c.model !== own.model && familyOf(c) !== never && all.findIndex((d) => d.provider === c.provider && d.model === c.model) === i);
-    if (next.length) spares[role] = next.sort((a, b) => Number(familyOf(a) === last) - Number(familyOf(b) === last));
+    const next = options(role).filter((c, i, all) => c.provider === own.provider && c.model !== own.model && all.findIndex((d) => d.provider === c.provider && d.model === c.model) === i);
+    if (next.length) spares[role] = next;
   }
 
   const missing = Role.options.filter((role) => !roles[role]);

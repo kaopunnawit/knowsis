@@ -115,6 +115,18 @@ def studio() -> bool:
     return False
 
 
+def bundled() -> Path | None:
+    """The Studio the App serves at its own address: the one built into the App (PyInstaller --add-data <it>:studio),
+    or, run from source, the folder KNOWSIS_STUDIO names (`pnpm build:app` makes apps/web/dist-app). None without one."""
+    if getattr(sys, "frozen", False):
+        folder = Path(sys._MEIPASS, "studio")
+    elif os.environ.get("KNOWSIS_STUDIO"):
+        folder = Path(os.environ["KNOWSIS_STUDIO"])
+    else:
+        return None
+    return folder if (folder / "index.html").is_file() else None
+
+
 def numbers(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
@@ -489,7 +501,8 @@ def console() -> int:
     # After the server has had a moment to start, so the Studio finds it on its first look.
     threading.Timer(2, studio).start()
     check_for_updates(ask_in_console)
-    return main(["serve"])
+    folder = bundled()
+    return main(["serve", *(["--studio", str(folder)] if folder else [])])
 
 
 def window() -> int:
@@ -498,7 +511,7 @@ def window() -> int:
 
     from knowsis_companion.server import server
 
-    companion = server()
+    companion = server(studio=bundled())
     serving = threading.Thread(target=companion.run, daemon=True)
     serving.start()
     updates = queue.SimpleQueue()  # Tk is not thread-safe: the window asks, on its own thread, what the check found

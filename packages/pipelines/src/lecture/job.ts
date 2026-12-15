@@ -77,7 +77,7 @@ export async function runLecture(job: LectureJob, given: LectureDeps): Promise<L
         } catch (error) {
           // A video Gemini cannot open (unlisted, private, removed) fails on the first window.
           if (i === 0 && error instanceof GatewayError && CANNOT_READ.has(error.problem)) {
-            throw new GatewayError(error.problem, `${error.message} ${NOT_PUBLIC}`, error.provider);
+            throw Object.assign(new GatewayError(error.problem, `${error.message} ${NOT_PUBLIC}`, error.provider), { asked: error.asked });
           }
           throw error;
         }
@@ -92,7 +92,8 @@ export async function runLecture(job: LectureJob, given: LectureDeps): Promise<L
     current = await timeStage(current, 'analyze', deps, async () => {
       deps.progress?.('Writing chapters, summary, quiz and flags…', 0);
       const { analysis, answer } = await analyzeLecture(deps.gateway, { title: current.title, segments: current.segments });
-      const transcriber = current.log.find((e) => e.kind === 'call' && e.stage === 'transcribe')?.model;
+      // Lecture Format v1 names one string per Role: the models that transcribed, in the order they first did.
+      const transcriber = transcribedBy(current).join(', ');
       const lecture = toLectureFormat(
         {
           id: current.id,
@@ -117,6 +118,9 @@ export async function runLecture(job: LectureJob, given: LectureDeps): Promise<L
   }
   return current;
 }
+
+/** The models that transcribed the lecture, as its log names them, each once, in the order they first did. */
+export const transcribedBy = (job: LectureJob): string[] => [...new Set(job.log.flatMap((e) => (e.kind === 'call' && e.stage === 'transcribe' && e.model ? [e.model] : [])))];
 
 /** Records a tutor's decision on a lecture Flag: approve pins its correction into the description, reject dismisses it. */
 export function reviewLectureFlag(job: LectureJob, review: Review): LectureJob {
