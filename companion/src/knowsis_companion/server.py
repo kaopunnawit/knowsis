@@ -114,8 +114,9 @@ def remove(folder: Path, waits: tuple[float, ...] = (0.2, 1, 3, 10)) -> None:
 in_use: dict[Path, threading.Event] = {}
 
 
-# The ChatGPT plan requests being answered for the Studio, from the request's arrival until its answer has been sent.
-# A plan request can run for many minutes and the Studio never retries it, so the Knowsis App updates only between them.
+# The ChatGPT plan requests being answered for the Studio, from the request's arrival until its answer has been sent,
+# and the PDFs being made. A plan request can run for many minutes and the Studio never retries it or a PDF, so the
+# Knowsis App updates only between them.
 answering: set[object] = set()
 
 
@@ -443,12 +444,15 @@ def create_app(
             raise HTTPException(403, "Only the Knowsis Studio that this App serves may make a PDF here.")
         if pdf is None:  # registered all the same: the Studio mounted at / would answer a POST with 405
             raise HTTPException(404, "This Knowsis App makes no PDF: the browser's print dialog does.")
-        page = (await request.body()).decode("utf-8", "replace")
+        page, this = (await request.body()).decode("utf-8", "replace"), object()
+        answering.add(this)
         try:
             made = await run_in_threadpool(pdf, page, f"http://127.0.0.1:{port}/")
         except Exception as error:  # the maker's own sentence, or one for what it did not expect
             log.warning("No PDF was made: %r", error)
             raise HTTPException(500, str(error) if isinstance(error, PdfError) else "The Knowsis App could not make the PDF. Try again.") from None
+        finally:
+            answering.discard(this)
         return Response(made, media_type="application/pdf", headers={"Cache-Control": "no-store"})
 
     if studio is not None:

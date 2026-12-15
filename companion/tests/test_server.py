@@ -151,6 +151,24 @@ def test_the_studio_the_app_serves_has_the_app_make_a_pdf_of_a_page_and_no_other
         assert TestClient(maker_less, base_url="http://127.0.0.1:8780").post("/pdf", content="<p>x", headers=own).status_code == 404
 
 
+def test_a_pdf_being_made_counts_as_work_for_the_studio_until_it_is_made_or_refused(studio):
+    # The Knowsis App updates itself only while it does no work for the Studio (knowsis_app.busy), and the Studio never
+    # asks for a PDF again: an update would end the App with the PDF.
+    seen = []
+
+    def pdf(page, address):
+        seen.append(len(server.answering))
+        if "refused" in page:
+            raise server.PdfError("The page did not finish loading, so no PDF was made. Try again.")
+        return b"%PDF-1.7"
+
+    c = TestClient(create_app(fake_transcriber, studio=studio, pdf=pdf), base_url="http://127.0.0.1:8780")
+    for page in ("<p>made", "<p>refused"):
+        c.post("/pdf", content=page, headers={"Origin": "http://127.0.0.1:8780", "Content-Type": "text/html"})
+        assert not server.answering
+    assert seen == [1, 1]
+
+
 @pytest.mark.parametrize(
     "css, size",
     [
