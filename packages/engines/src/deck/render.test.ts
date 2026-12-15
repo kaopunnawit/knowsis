@@ -335,4 +335,29 @@ describe('deck flowcharts (interactive and static PDF)', () => {
     expect(thaiLines.length).toBeGreaterThan(1);
     for (const line of thaiLines) expect(line, line).not.toMatch(/^[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/);
   });
+
+  /** One flowchart widget of a deck page whose localStorage holds `saved` under the deck's flows key: what it draws on mount. */
+  function widgetWith(saved: unknown, extra: Record<string, unknown> = {}) {
+    const store: Record<string, string> = { 'cvs1-flow:deck:flows': JSON.stringify(saved) };
+    const localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => void (store[k] = v) };
+    const win: Record<string, unknown> = { DECK: { key: 'cvs1-flow' }, DECK_FLOWS: FLOW_FIXTURE.flows, ...extra };
+    new Function('window', 'localStorage', flowApp)(win, localStorage);
+    const attrs: Record<string, string> = { 'data-flow': 'audiogram' };
+    const el = { innerHTML: '', classList: { contains: () => false }, getAttribute: (n: string) => attrs[n] ?? null, setAttribute: (n: string, v: string) => void (attrs[n] = v) };
+    (win.FLOWS as { mount: (root: unknown) => void }).mount({ querySelectorAll: () => [el] });
+    return el.innerHTML;
+  }
+
+  it('draws a saved walk as the learner left it, cut back to the steps and boxes the flowchart still has', () => {
+    expect(widgetWith({ audiogram: { caseId: 'case_snhl', step: 2, sel: 'q1' } })).toMatch(/Step 2 of 3[\s\S]*<h4>Bone conduction normal\?<\/h4>/);
+    const cut = widgetWith({ audiogram: { caseId: 'case_snhl', step: 9, sel: 'gone' } });
+    expect(cut).toContain('Step 3 of 3');
+    expect(cut).not.toContain('class="fx-explain"><h4>gone');
+    expect(widgetWith({ audiogram: { caseId: 'a_case_the_deck_lost', step: 2, sel: null } })).toContain('fx-idle');
+    expect(widgetWith('not a walk')).toContain('fx-idle');
+  });
+
+  it('keeps no walk in the tutor deck', () => {
+    expect(widgetWith({ audiogram: { caseId: 'case_snhl', step: 2, sel: null } }, { TUTOR_NOTES: {} })).toContain('fx-idle');
+  });
 });

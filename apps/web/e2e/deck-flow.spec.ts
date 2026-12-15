@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { printed, squash } from './deck/pdf.ts';
 import { test } from './fixtures.ts';
 
@@ -149,4 +149,34 @@ test('assigns unique SVG marker ids in Browse mode and fits wide 6-box Thai flow
   expect(wideCheck.clipped).toBe(0);
   expect(wideCheck.detachedThai).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('a learner who comes back finds a flowchart walk where they left it; the tutor deck keeps none and Reset progress clears it', async ({ context }) => {
+  const url = (view: string) => `e2e/deck/fixture.html?view=${view}&deck=flow#R-C1`;
+  const walk = (page: Page) => page.locator('#stage .flowx[data-flow="audiogram"]');
+  const first = await context.newPage();
+  await first.goto(url('student'));
+  await walk(first).locator('button[data-a="case"]', { hasText: 'Sensorineural (p.87)' }).click();
+  await walk(first).locator('button[data-a="next"]').click();
+  await expect(walk(first).locator('.fx-pos')).toHaveText('Step 2 of 3');
+  await first.close();
+
+  const back = await context.newPage();
+  await back.goto(url('student'));
+  await expect(walk(back).locator('.fx-pos')).toHaveText('Step 2 of 3');
+  await expect(walk(back).locator('.fx-node.cur')).toHaveAttribute('data-n', 'q2');
+
+  // The tutor deck opens on no walk, and does not keep the one it walks.
+  const tutor = await context.newPage();
+  await tutor.goto(url('tutor'));
+  await expect(walk(tutor).locator('.fx-idle')).toBeVisible();
+  await walk(tutor).locator('button[data-a="case"]', { hasText: 'Mixed (p.89)' }).click();
+  await tutor.reload();
+  await expect(walk(tutor).locator('.fx-idle')).toBeVisible();
+
+  back.once('dialog', (dialog) => dialog.accept());
+  await back.locator('#resetBtn').click();
+  const after = await context.newPage();
+  await after.goto(url('student'));
+  await expect(walk(after).locator('.fx-idle')).toBeVisible();
 });
