@@ -134,10 +134,14 @@ def pdf_pages(pdf: bytes) -> tuple[list[str], tuple[float, float], list[str]]:
 
 
 @pytest.fixture(scope="module")
-def decks(tmp_path_factory):
+def mac():
     if sys.platform != "darwin":
         pytest.skip("the App makes PDFs itself only on a Mac (CI's pytest runs on Linux)")
     pytest.importorskip("WebKit", reason="needs the app extra (pywebview's PyObjC): uv sync --extra app")
+
+
+@pytest.fixture(scope="module")
+def decks(mac, tmp_path_factory):
     if not shutil.which("node") or not (REPO / "apps" / "web" / "node_modules").is_dir():
         pytest.skip("needs node and the repository's packages (pnpm install) to render the deck")
     folder = tmp_path_factory.mktemp("decks")
@@ -161,3 +165,26 @@ def test_a_long_deck_s_pdf_holds_every_question_and_answer_on_the_page_the_studi
         assert f"{n} / {len(pages)}" in text and f"the long deck · {'AC-based learning' if kind == 'ac' else 'Tutor guide'}" in text
     assert links == ["https://example.github.io/cvs1-deck/"]  # the cover's QR code opens the published deck, as in Chrome
     assert paper == (595.3, 841.9)  # A4 exactly, as Chrome's: AppKit's print rounds it to 595 x 842 and cuts the right edge
+
+
+def colored_dots(pdf: bytes) -> int:
+    """How many dots of the PDF's first page, drawn small, have a colour (not black, grey or white)."""
+    import AppKit
+    import Foundation
+    import Quartz
+
+    page = Quartz.PDFDocument.alloc().initWithData_(Foundation.NSData.dataWithBytes_length_(pdf, len(pdf))).pageAtIndex_(0)
+    image = page.thumbnailOfSize_forBox_(Foundation.NSMakeSize(298, 421), Quartz.kPDFDisplayBoxMediaBox)
+    picture = AppKit.NSBitmapImageRep.imageRepWithData_(image.TIFFRepresentation())
+    dots, step = bytes(picture.bitmapData()), picture.samplesPerPixel()
+    return sum(1 for i in range(0, len(dots) - 2, step) if abs(dots[i] - dots[i + 2]) > 40)
+
+
+@pytest.mark.parametrize("page", ['<div class="page" style="height:297mm">{}</div>', "{}"], ids=["page boxes", "no page boxes"])
+def test_a_picture_that_did_not_load_prints_its_alt_text_or_nothing_as_in_chrome(mac, page):
+    from knowsis_companion.mac_pdf import make_pdf
+
+    pictures = '<img src="/gone.png" alt="" style="width:200px;height:100px"> <img src="https://x.invalid/a.png" alt="Normal JVP." style="width:200px;height:100px">'
+    pdf = on_the_main_loop(lambda: make_pdf(f"<style>@page {{ size: A4; margin: 0 }}</style>{page.format(f'<p>before {pictures} after')}", "http://127.0.0.1:9/"))
+    assert colored_dots(pdf) == 0, "WebKit's blue question mark is on the page"
+    assert "before Normal JVP. after" in pdf_pages(pdf)[0][0]

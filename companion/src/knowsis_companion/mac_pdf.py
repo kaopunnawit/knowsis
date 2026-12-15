@@ -15,6 +15,8 @@ from pathlib import Path
 PT = {"mm": 72 / 25.4, "cm": 72 / 2.54, "in": 72.0, "px": 0.75, "pt": 1.0}
 A4 = (210 * PT["mm"], 297 * PT["mm"])
 WAIT = 120  # seconds a page has to load and print
+# A picture that did not load: Chrome prints its alt text, or nothing, where WebKit draws a "?" icon.
+BROKEN = "for (const picture of [...document.images]) if (!picture.naturalWidth) picture.replaceWith(picture.alt); true"
 # Where each page box of a page cut into pages (the deck's .pg, the handout's and the spot test's .page) is, in CSS
 # pixels, and the links in it, from the box's corner.
 BOXES = """JSON.stringify([...document.querySelectorAll('.pg, .page')].map(e => { const r = e.getBoundingClientRect();
@@ -186,6 +188,7 @@ def make_pdf(html: str, base: str) -> bytes:
     try:
         end = time.monotonic() + WAIT
         until_loaded()
+        ask(BROKEN)
         boxes = json.loads(ask(BOXES) or "[]")
         if boxes:
             feet = footer(html, len(boxes))
