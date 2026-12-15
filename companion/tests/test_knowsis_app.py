@@ -104,7 +104,7 @@ def console(monkeypatch, platform):
     monkeypatch.setattr(module.threading, "Timer", lambda *a: timers.append(a) or type("T", (), {"start": lambda self: None})())
     monkeypatch.setattr(module, "main", lambda arguments: served.append(arguments) or 0)
     assert module.console() == 0
-    assert served == [["serve"]]
+    assert served == [["serve", "--port", "8780"]]
     return module, timers
 
 
@@ -133,7 +133,7 @@ def test_the_built_app_serves_the_studio_built_into_it_and_from_source_the_one_k
     monkeypatch.setattr(app.threading, "Timer", lambda *a: type("T", (), {"start": lambda self: None})())
     monkeypatch.setattr(app, "main", lambda arguments: served.append(arguments) or 0)
     app.console()
-    assert served == [["serve", "--studio", str(tmp_path / "studio")]]
+    assert served == [["serve", "--port", "8780", "--studio", str(tmp_path / "studio")]]
     monkeypatch.setattr(sys, "frozen", False)
     assert app.bundled() is None
     monkeypatch.setenv("KNOWSIS_STUDIO", str(tmp_path / "studio"))
@@ -870,7 +870,7 @@ def test_yes_swaps_the_new_app_in_starts_it_after_the_server_has_stopped_and_kee
     assert mac.mounted == [] and ["hdiutil", "attach"] == mac.commands[0][:2]
     [(command, stopped, listening, kept, at_the_name)] = mac.started
     assert command[:4] == OPEN and command[4] == "--env" and command[5].startswith("KNOWSIS_UPDATE=")
-    assert command[6:] == [str(mac.bundle)]
+    assert command[6:] == ["--env", f"KNOWSIS_PORT={update.server.config.port}", str(mac.bundle)], "on the port it serves on"
     assert (stopped, listening) == (True, False), "the server had stopped"
     assert (kept, at_the_name) == (OLD, NEW), "the old App was still there, and the new one had the name"
     assert mac.exchanges == [(mac.old_copy, mac.bundle)], "one exchange: the name is never empty"

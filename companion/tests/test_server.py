@@ -1,5 +1,6 @@
 """The Companion's local API, with a stand-in transcriber so no model runs."""
 
+import ctypes
 import gc
 import logging
 import os
@@ -11,6 +12,7 @@ import threading
 import time
 import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -619,3 +621,23 @@ def test_ending_the_companion_does_not_wait_long_for_a_folder_it_cannot_remove(m
         server.end_transcriptions()
     assert time.monotonic() - began < 4
     assert caplog.text.count("knowsis-upload-x") == 1 and caplog.text.count("knowsis-companion-x") == 1
+
+
+@pytest.mark.parametrize("serves", ["window", "console"])
+def test_on_windows_closing_the_console_ends_the_transcriptions_of_the_app_s_window_too(monkeypatch, serves):
+    """The App's window runs `server` on a thread, its fallback `serve`: a console left open, or the one a person
+    started the App from, closes either the same way, and Windows ends the process once its handler returns."""
+    import uvicorn.server  # noqa: F401  (before sys.platform names Windows, whose signals this Mac has not)
+
+    handlers, ended = [], []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *types: lambda handler: handler, raising=False)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=SimpleNamespace(SetConsoleCtrlHandler=lambda handler, add: handlers.append(handler))), raising=False)
+    monkeypatch.setattr(server, "end_transcriptions", lambda: ended.append(True))
+    if serves == "window":
+        server.server(port=8891)
+    else:
+        monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
+        server.serve(port=8891)
+    handler, = handlers
+    assert handler(2) is False and ended == [True]

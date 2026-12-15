@@ -9,7 +9,7 @@ ADR 0001 still holds: Knowsis runs no server of its own. The App's server runs o
 ## Considered options
 
 - Keep the Studio in a browser beside the App. This was rejected because of the permission prompt, the Safari gap, and two programs where people expect one.
-- Electron or Tauri. This was rejected because it adds a second runtime and toolchain beside the Python Companion, and Electron adds about 100 MB to the download. pywebview adds about 3 MB.
+- Electron or Tauri. This was rejected because it adds a second runtime and toolchain beside the Python Companion, and Electron adds about 100 MB to the download. pywebview, with the PyObjC frameworks it needs, adds about 8 MB to the Mac App (measured), and the built Studio 7.4 MB more.
 - A Chrome `--app` window. This was rejected because it shows a second Dock icon and Chrome's menus, and it needs Chrome.
 - The App serves the Studio and opens it in the default browser. This needs no window code and works in Safari, because the page and the App share one origin. It is kept as the fallback for a system where the web view cannot start, such as Windows without WebView2.
 
