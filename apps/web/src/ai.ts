@@ -19,8 +19,11 @@ const Choices = z.object({
   localModels: z.array(z.string()).default([]),
   /** The models the person's ChatGPT plan listed when it was last read (chatgpt.ts). Never stored. */
   planModels: z.array(z.string()).default([]),
-  /** What each model the catalog does not know showed when Knowsis checked it, by "provider:model", so each is asked once. */
-  checks: z.record(z.string(), ModelCheck).default({}),
+  /**
+   * What each model the catalog does not know showed when Knowsis checked it, by "provider:model", so each is asked once.
+   * Each is read on its own: one this version cannot read is dropped, and the other choices are kept.
+   */
+  checks: z.record(z.string(), ModelCheck.optional().catch(undefined)).default({}),
 });
 type Choices = z.infer<typeof Choices>;
 
