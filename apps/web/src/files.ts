@@ -170,7 +170,7 @@ export const printDeckPdf = (html: string) =>
     (doc) => doc.documentElement.hasAttribute('data-fitted'),
     (doc) =>
       doc.querySelector('[data-overflow]')
-        ? 'A page of the PDF holds more than an A4 page fits, so nothing was printed.'
+        ? 'A page of the PDF holds more than an A4 page fits, so nothing was printed. Shorten that page’s content, or print the deck from Knowsis Web in Chrome or Edge.'
         : doc.documentElement.hasAttribute('data-unsettled')
           ? 'The page numbers in the PDF did not settle, so nothing was printed.'
           : undefined,
