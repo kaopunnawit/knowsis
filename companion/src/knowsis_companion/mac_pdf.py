@@ -180,7 +180,6 @@ def make_pdf(html: str, base: str) -> bytes:
         world = WebKit.WKContentWorld.pageWorld()
         return answer(lambda web, done: web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler_(body, {}, None, world, done), 30)
 
-
     def shot(x: float, y: float, w: float, h: float):
         def call(web, done):
             config = WebKit.WKPDFConfiguration.alloc().init()
