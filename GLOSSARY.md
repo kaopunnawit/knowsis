@@ -142,7 +142,7 @@ A way to reach models: an API key, the ChatGPT sign-in or a local model server.
 _Avoid_: provider (a provider can have several Connections), account
 
 **Model check**:
-The few tiny questions Knowsis asks each model a Connection lists that the catalog does not know: one word of text, then the colours of two small pictures. It asks when the Connection is made, again when the person chooses Check models, Save and test or Check this model, and first in the next round after a question got no answer in time. What it answered is what Automatic and the gateway trust it with (ADR 0004).
+The few tiny questions Knowsis asks each model a Connection lists that the catalog does not know: one word of text, then the colours of four small pictures. It asks when the Connection is made, again when the person chooses Check models, Save and test or Check this model, and first in the next round after a question got no answer in time. What it answered is what Automatic and the gateway trust it with (ADR 0004).
 _Avoid_: probe, benchmark
 
 **Companion**:

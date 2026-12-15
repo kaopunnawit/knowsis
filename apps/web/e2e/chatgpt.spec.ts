@@ -97,8 +97,8 @@ async function answersTheCheck(page: Page, asked: string[]) {
   });
 }
 
-test('a plan read on opening, whose models Knowsis has not checked, asks nothing by itself: it says to check them, and still does once a Role names one, until that Role’s own Check this model checks it', async ({ page }) => {
-  const calls = await companion(page, { ...IN }, { models: [{ slug: 'a-model-of-tomorrow', display_name: 'A model of tomorrow', visibility: 'list' }] });
+test('a plan read on opening, whose models Knowsis has not checked, asks nothing by itself: it says to check them, and still does for a model a Role names, until that Role’s own Check this model checks that model alone', async ({ page }) => {
+  const calls = await companion(page, { ...IN }, { models: [{ slug: 'a-model-of-tomorrow', display_name: 'A model of tomorrow', visibility: 'list' }, { slug: 'a-second-model', visibility: 'list' }] });
   await page.goto('#/connections');
   await expect(card(page).getByText('Connected', { exact: true })).toBeVisible();
   await expect(card(page).getByRole('status')).toHaveText('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. Choose Check models to ask each of them a few tiny questions.');
@@ -106,43 +106,49 @@ test('a plan read on opening, whose models Knowsis has not checked, asks nothing
   expect(calls).not.toContain('POST /chatgpt/v1/responses');
   await expect(page.getByLabel('Writer model')).toHaveValue('');
   await page.getByLabel('Writer model').selectOption('chatgpt|a-model-of-tomorrow');
-  await expect(card(page).getByRole('status')).toHaveText('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. Choose Check models to ask each of them a few tiny questions.');
-  const writer = page.locator('tr').filter({ has: page.getByText('Writer', { exact: true }) });
+  await page.getByLabel('Transcriber model').selectOption('chatgpt|a-model-of-tomorrow');
+  await expect(card(page).getByRole('status')).toHaveText('Knowsis has not checked a-model-of-tomorrow yet, so it is sent no picture. Choose Check models to ask it a few tiny questions.');
+  const row = (role: string) => page.locator('tr').filter({ has: page.getByText(role, { exact: true }) });
+  // A check never makes a model a transcriber, so that Role offers none.
+  await expect(row('Transcriber').getByRole('button', { name: 'Check this model' })).toHaveCount(0);
   const asked: string[] = [];
   await answersTheCheck(page, asked);
-  await writer.getByRole('button', { name: 'Check this model' }).click();
-  await expect(page.getByText('a-model-of-tomorrow answered a test question and named the colours of two test pictures, so Knowsis will send it pages and pictures. That used 3 very small requests on your plan.').first()).toBeVisible();
-  expect(asked).toEqual(['a-model-of-tomorrow word store=false', 'a-model-of-tomorrow picture store=false', 'a-model-of-tomorrow picture store=false']);
-  await expect(writer.getByText(/^Checked by Knowsis on /)).toBeVisible();
-  await expect(page.getByText('Knowsis has not evaluated a model it checked on medical material; the fact-check and your Review still apply.')).toBeVisible();
-  await expect(card(page).getByText('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. Choose Check models to ask each of them a few tiny questions.')).toHaveCount(0);
+  await row('Writer').getByRole('button', { name: 'Check this model' }).click();
+  await expect(page.getByText('a-model-of-tomorrow answered a test question and named the colours of four test pictures, so Knowsis will send it pages and pictures. Knowsis has not evaluated a model it checked on medical material; the fact-check and your Review still apply. That used 5 very small requests on your plan.').first()).toBeVisible();
+  // That model alone, though the plan lists another no check has asked.
+  expect(asked).toEqual(['a-model-of-tomorrow word store=false', ...Array(4).fill('a-model-of-tomorrow picture store=false')]);
+  await expect(row('Writer').getByText(/^Checked by Knowsis on /)).toBeVisible();
+  await expect(card(page).getByText('Knowsis has not checked a-model-of-tomorrow yet')).toHaveCount(0);
 });
 
-test('signing in checks a plan model Knowsis does not know: it names the colours of a picture the browser drew, so it writes and checks, and the Roles table says Knowsis checked it', async ({ page }) => {
-  const plan = { ...OUT };
-  await companion(page, plan, { models: [{ slug: 'gpt-7-nova', visibility: 'list' }] });
-  const asked: string[] = [];
-  await answersTheCheck(page, asked);
-  await page.goto('#/connections');
-  await card(page).getByRole('button', { name: 'Continue with ChatGPT' }).click();
-  Object.assign(plan, IN);
-  await expect(card(page).getByText('Checking 1 model…').or(card(page).getByText('gpt-7-nova answered'))).toBeVisible();
-  await expect(card(page).getByText('gpt-7-nova answered a test question and named the colours of two test pictures, so Knowsis will send it pages and pictures. That used 3 very small requests on your plan.')).toBeVisible();
-  expect(asked).toEqual(['gpt-7-nova word store=false', 'gpt-7-nova picture store=false', 'gpt-7-nova picture store=false']);
-  await openAdvanced(page);
-  await expect(page.getByLabel('Writer model')).toHaveValue('chatgpt|gpt-7-nova');
-  await expect(page.getByLabel('Verifier model')).toHaveValue('chatgpt|gpt-7-nova');
-  const day = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  await expect(page.locator('tr').filter({ has: page.getByText('Writer', { exact: true }) }).getByText(`Checked by Knowsis on ${day}`)).toBeVisible();
-  // Kept, so a reload asks nothing again; Check models asks again.
-  await page.reload();
-  await expect(card(page).getByText('Connected', { exact: true })).toBeVisible();
-  await openAdvanced(page);
-  await expect(page.getByLabel('Writer model')).toHaveValue('chatgpt|gpt-7-nova');
-  expect(asked).toHaveLength(3);
-  await card(page).getByRole('button', { name: 'Check models' }).click();
-  await expect(card(page).getByText(/^gpt-7-nova answered a test question/)).toBeVisible();
-  expect(asked).toHaveLength(6);
+test.describe('in Bangkok at 01:30 on 16 Dec, while it is still 15 Dec in UTC', () => {
+  test.use({ timezoneId: 'Asia/Bangkok' });
+  test('signing in checks a plan model Knowsis does not know: it names the colours of pictures the browser drew, so it writes and checks, and the Roles table says Knowsis checked it on the person’s own day', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-16T01:30:00+07:00'));
+    const plan = { ...OUT };
+    await companion(page, plan, { models: [{ slug: 'gpt-7-nova', visibility: 'list' }] });
+    const asked: string[] = [];
+    await answersTheCheck(page, asked);
+    await page.goto('#/connections');
+    await card(page).getByRole('button', { name: 'Continue with ChatGPT' }).click();
+    Object.assign(plan, IN);
+    await expect(card(page).getByText('Checking 1 model…').or(card(page).getByText('gpt-7-nova answered'))).toBeVisible();
+    await expect(card(page).getByText('gpt-7-nova answered a test question and named the colours of four test pictures, so Knowsis will send it pages and pictures. Knowsis has not evaluated a model it checked on medical material; the fact-check and your Review still apply. That used 5 very small requests on your plan.')).toBeVisible();
+    expect(asked).toEqual(['gpt-7-nova word store=false', ...Array(4).fill('gpt-7-nova picture store=false')]);
+    await openAdvanced(page);
+    await expect(page.getByLabel('Writer model')).toHaveValue('chatgpt|gpt-7-nova');
+    await expect(page.getByLabel('Verifier model')).toHaveValue('chatgpt|gpt-7-nova');
+    await expect(page.locator('tr').filter({ has: page.getByText('Writer', { exact: true }) }).getByText('Checked by Knowsis on 16 Dec')).toBeVisible();
+    // Kept, so a reload asks nothing again; Check models asks again.
+    await page.reload();
+    await expect(card(page).getByText('Connected', { exact: true })).toBeVisible();
+    await openAdvanced(page);
+    await expect(page.getByLabel('Writer model')).toHaveValue('chatgpt|gpt-7-nova');
+    expect(asked).toHaveLength(5);
+    await card(page).getByRole('button', { name: 'Check models' }).click();
+    await expect(card(page).getByText(/^gpt-7-nova answered a test question/)).toBeVisible();
+    expect(asked).toHaveLength(10);
+  });
 });
 
 test('a plan model that answers the word but not the picture writes and is sent no picture; the card says why, and the verifier and vision stay empty', async ({ page }) => {
@@ -155,7 +161,7 @@ test('a plan model that answers the word but not the picture writes and is sent 
   await page.goto('#/connections');
   await card(page).getByRole('button', { name: 'Continue with ChatGPT' }).click();
   Object.assign(plan, IN);
-  await expect(card(page).getByText('gpt-7-mini can write, but did not name the colours of a test picture, so Knowsis sends it no images. That used 2 very small requests on your plan.')).toBeVisible();
+  await expect(card(page).getByText('gpt-7-mini can write, but did not name the colours of a test picture, so Knowsis sends it no images. Knowsis has not evaluated a model it checked on medical material; the fact-check and your Review still apply. That used 2 very small requests on your plan.')).toBeVisible();
   await openAdvanced(page);
   await expect(page.getByLabel('Writer model')).toHaveValue('chatgpt|gpt-7-mini');
   await expect(page.getByLabel('Verifier model')).toHaveValue('');
