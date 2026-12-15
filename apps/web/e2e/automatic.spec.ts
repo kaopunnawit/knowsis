@@ -298,7 +298,7 @@ test('a local server with no known model: Playground says the coder needs a mode
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
 });
 
-test('a ChatGPT plan whose models Knowsis does not know: the first it lists codes in Playground, and nothing asks for a key', async ({ page }) => {
+test('a ChatGPT plan whose models Knowsis does not know: Playground does not tell the person to add a key, since a plan is connected', async ({ page }) => {
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
@@ -308,9 +308,7 @@ test('a ChatGPT plan whose models Knowsis does not know: the first it lists code
     return json({ gpus: [], auto: null, whisperCpp: [] });
   });
   await page.goto('#/playground');
-  await page.getByLabel('Describe the site or the change').fill('A quiz');
-  await expect(page.getByRole('button', { name: 'Send' })).toBeEnabled();
-  await expect(page.getByText('The coder needs a model.')).toHaveCount(0);
+  await expect(page.getByText('The coder needs a model.')).toHaveText('The coder needs a model. In AI connections, connect an AI or pick a model for the Coder.');
   await expect(page.getByText('Add a key or a local model')).toHaveCount(0);
 });
 

@@ -28,15 +28,15 @@ const NOTES = {
   noModels: 'Signed in, but the Knowsis App listed no models for this plan, so no Role can use it yet. Update the Knowsis App.',
   unlisted: 'Signed in, but the plan’s list of models could not be read just now. Open AI connections again in a moment to read it.',
   unconfirmed: 'Signed out on this computer. OpenAI did not confirm that it ended the sign-in on its side.',
-  unplaced: 'Knowsis does not know whether this plan’s models read images, so Automatic gives none of them the verifier or vision. If one of them reads images, pick it for those Roles in the Roles table below.',
+  unplaced: 'Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.',
 };
 
-/** Why the verifier or vision is empty when the plan is usable and none of the models it listed can fill it (automatic.ts). */
+/** What to do when the plan is usable, Automatic fills no Role with the models it listed, and no Role names one. */
 export function unplacedNote(roles: Partial<Roles>): string | undefined {
   const models = ai.choices.planModels;
-  if (!plan.usable || !models.length) return undefined;
-  const placed = automaticRoles(new Set(['chatgpt']), { planModels: models }).roles;
-  return (['verifier', 'vision'] as const).some((role) => !roles[role] && !placed[role]) ? NOTES.unplaced : undefined;
+  if (!plan.usable || !models.length || Object.values(roles).some((c) => c?.provider === 'chatgpt')) return undefined;
+  const filled = Object.keys(automaticRoles(new Set(['chatgpt']), { planModels: models }).roles).length;
+  return filled ? undefined : NOTES.unplaced;
 }
 
 /** One call to the Companion; a refusal carries the Companion's own sentence. */

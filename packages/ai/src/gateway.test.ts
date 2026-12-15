@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { automaticRoles } from './automatic.ts';
-import { type Connections, type ModelChoice, PRESETS, type Roles, type Spares, familyOf, listCost, verifierFamily } from './catalog.ts';
+import { CHECK_VERSION, type Connections, type ModelCheck, type ModelChoice, PRESETS, type Roles, type Spares, familyOf, listCost, verifierFamily } from './catalog.ts';
 import { type Answer, GatewayError, OpenedPage, createGateway, explain, openedPages, widenContext } from './gateway.ts';
 import { type ConnectionTest, localSetup, testConnection } from './probe.ts';
 import { pullModel } from './pull.ts';
@@ -141,10 +141,14 @@ describe('Presets', () => {
     expect(verifierFamily({ writer: odd, verifier: { ...odd } })).toBe('same');
   });
 
-  it('gives a family to model ids it has never seen', () => {
-    expect(familyOf({ provider: 'local', model: 'qwen3.7:14b' })).toBe('qwen');
-    expect(familyOf({ provider: 'openrouter', model: 'google/gemma-5-9b-it' })).toBe('gemma');
-    expect(familyOf({ provider: 'local', model: 'gpt-oss:120b' })).toBe('gpt-oss');
+  // ADR 0004, 15 Dec: a name is a guess, and a check from another family is never claimed on a guess.
+  it('gives a model id it has never seen no family, except on the plan, which serves only OpenAI’s', () => {
+    expect(familyOf({ provider: 'local', model: 'qwen3.7:14b' })).toBe('unknown');
+    expect(familyOf({ provider: 'openrouter', model: 'google/gemma-5-9b-it' })).toBe('unknown');
+    expect(familyOf({ provider: 'local', model: 'gpt-oss:120b' })).toBe('unknown');
+    expect(familyOf({ provider: 'chatgpt', model: 'gpt-7-nova' })).toBe('gpt');
+    const qwen = { provider: 'local', model: 'qwen3.6:27b' } as const;
+    expect(verifierFamily({ writer: qwen, verifier: { provider: 'local', model: 'llava:13b' } })).toBe('unknown');
   });
 });
 
@@ -761,9 +765,14 @@ describe('PDF input', () => {
     await expect(gateway.generate({ ...ask, content: [text, { ...picture, needed: true }] })).rejects.toThrow('gpt-oss 20B cannot read images. Pick a model that can for this Role.');
     expect(chats()).toHaveLength(1);
 
+    // A model the catalog does not know reads none until its check saw it name a picture's colours.
     const unknown = createGateway({ connections, roles: localRoles('qwen9-vl:8b'), fetch });
     await unknown.generate({ ...ask, content: [text, picture] });
-    expect(contentOf(chats()[1]!.body).map((p) => p.type)).toEqual(['text', 'image_url']);
+    expect(contentOf(chats()[1]!.body)).toBe(text.text);
+    await expect(unknown.generate({ ...ask, content: [text, { ...picture, needed: true }] })).rejects.toThrow(
+      'Knowsis has not seen qwen9-vl:8b read an image, and this step needs one. Pick a model that reads images for this Role, or let Knowsis check qwen9-vl:8b in AI connections.',
+    );
+    expect(chats()).toHaveLength(2);
   });
 
   it('stops a scanned PDF, which has no text, at a model that cannot see its pages', async () => {
@@ -774,65 +783,32 @@ describe('PDF input', () => {
     await createGateway({ connections, roles: localRoles('gemma4:12b'), fetch }).generate({ ...ask, content: [scan] });
   });
 
-  // Ollama's /api/show lists "vision" among a model's capabilities when it reads images.
-  it('asks Ollama whether a model the catalogue does not know reads images', async () => {
-    const capabilities: Record<string, string[]> = { 'qwen2.5vl:7b': ['completion', 'vision'], 'llama3.1:8b': ['completion'] };
-    const { fetch, seen } = fakeFetch((r) => (r.url.endsWith('/api/show') ? { json: { capabilities: capabilities[(r.body as { model: string }).model] } } : { json: chatCompletion(json(topic), 'local') }));
+  // The owner's rule (ADR 0004, 15 Dec): a model is trusted with pictures only once Knowsis saw it name a picture's
+  // colours, never on a guess, whatever its server says of it.
+  const shown = (reads: ModelCheck['reads'], v = CHECK_VERSION): ModelCheck => ({ reads, on: '2026-12-15', v });
+  it.each([
+    ['no check', undefined, false],
+    ['a check of an older version that saw a picture read', shown('images', CHECK_VERSION - 1), false],
+    ['a check that saw no answer', shown('nothing'), false],
+    ['a check that saw it write', shown('text'), false],
+    ['a check that saw it name a picture’s colours', shown('images'), true],
+  ] as const)('a model the catalog does not know, with %s: page pictures only after its check saw it read one, and Ollama is not asked', async (_n, check, sees) => {
+    const { fetch, seen } = fakeFetch((r) => (r.url.endsWith('/api/show') ? { json: { capabilities: ['completion', 'vision'] } } : { json: chatCompletion(json(topic), 'qwen2.5vl:7b') }));
     const chats = () => seen.filter((r) => r.url.endsWith('/chat/completions'));
+    const gateway = createGateway({ connections, roles: localRoles('qwen2.5vl:7b'), checks: check ? { 'local:qwen2.5vl:7b': check } : {}, fetch });
+    const picture = { type: 'image' as const, data: new Uint8Array([1]), mediaType: 'image/jpeg' as const };
     const scan = { ...pdf, pages: pdf.pages.map((p) => ({ ...p, text: '' })) };
-    await createGateway({ connections, roles: localRoles('qwen2.5vl:7b'), fetch }).generate({ ...ask, content: [scan] });
-    expect(contentOf(chats()[0]!.body).map((p) => p.type)).toEqual(['text', 'image_url', 'text', 'image_url']);
-
-    const blind = createGateway({ connections, roles: localRoles('llama3.1:8b'), fetch });
-    await blind.generate(ask);
-    expect(contentOf(chats()[1]!.body).map((p) => p.type)).toEqual(['text', 'text']);
-    await expect(blind.generate({ ...ask, content: [scan] })).rejects.toThrow('is scanned, with no text');
-    await expect(blind.generate({ ...ask, content: [{ type: 'image', data: new Uint8Array([1]), mediaType: 'image/jpeg', needed: true }] })).rejects.toThrow('cannot read images');
-    expect(chats()).toHaveLength(2);
-    // Asked once per model, and never for a request with no picture or PDF in it.
-    await blind.generate({ ...ask, content: [{ type: 'text', text: 'Heme' }] });
-    expect(seen.filter((r) => r.url.endsWith('/api/show')).map((r) => (r.body as { model: string }).model)).toEqual(['qwen2.5vl:7b', 'llama3.1:8b']);
-  });
-
-  // LM Studio, llama.cpp and vLLM have no /api/show: their unknown models keep the old rule.
-  it('sends a model whose server does not say whether it sees single images, but PDF pages as text', async () => {
-    const { fetch, seen } = fakeFetch((r) => (r.url.endsWith('/api/show') ? { status: 404, json: {} } : { json: chatCompletion(json(topic), 'local') }));
-    const chats = () => seen.filter((r) => r.url.endsWith('/chat/completions'));
-    const gateway = createGateway({ connections, roles: localRoles('openai/gpt-oss-20b'), fetch });
     await gateway.generate(ask);
-    expect(contentOf(chats()[0]!.body).map((p) => p.type)).toEqual(['text', 'text']);
-    await gateway.generate({ ...ask, content: [{ type: 'text', text: 'Heme' }, { type: 'image', data: new Uint8Array([1]), mediaType: 'image/jpeg' }] });
-    expect(contentOf(chats()[1]!.body).map((p) => p.type)).toEqual(['text', 'image_url']);
-  });
-
-  // A cancelled or failed /api/show is no answer, so the next request in the Job asks again.
-  const vision = { json: { capabilities: ['completion', 'vision'] } };
-  const withImages = ['text', 'image_url', 'text', 'image_url'];
-  it('asks Ollama again what a model sees after a cancelled request asked', async () => {
-    const controller = new AbortController();
-    const { fetch: base, seen } = fakeFetch((r) => (r.url.endsWith('/api/show') ? vision : { json: chatCompletion(json(topic), 'qwen2.5vl:7b') }));
-    let shows = 0;
-    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).endsWith('/api/show') && shows++ === 0) {
-        controller.abort();
-        throw new DOMException('The operation was aborted.', 'AbortError');
-      }
-      return base(input, init);
-    }) as typeof globalThis.fetch;
-    const gateway = createGateway({ connections, roles: localRoles('qwen2.5vl:7b'), fetch });
-    await expect(gateway.generate({ ...ask, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
-    await gateway.generate(ask);
-    expect(seen.filter((r) => r.url.endsWith('/chat/completions')).map((r) => contentOf(r.body).map((p) => p.type))).toEqual([withImages]);
-  });
-
-  it('asks Ollama again what a model sees after it did not answer', async () => {
-    let shows = 0;
-    const { fetch, seen } = fakeFetch((r) => (r.url.endsWith('/api/show') ? (shows++ === 0 ? 'network-error' : vision) : { json: chatCompletion(json(topic), 'qwen2.5vl:7b') }));
-    const gateway = createGateway({ connections, roles: localRoles('qwen2.5vl:7b'), fetch });
-    await gateway.generate(ask);
-    await gateway.generate(ask);
-    // The first request goes as page text, as for a server that does not say.
-    expect(seen.filter((r) => r.url.endsWith('/chat/completions')).map((r) => contentOf(r.body).map((p) => p.type))).toEqual([['text', 'text'], withImages]);
+    await gateway.generate({ ...ask, content: [{ type: 'text', text: 'Heme' }, picture] });
+    // One text part goes as a plain string.
+    const types = (body: unknown) => [contentOf(body)].flat().map((p) => (typeof p === 'string' ? 'text' : p.type));
+    expect(chats().map((r) => types(r.body))).toEqual(sees ? [['text', 'image_url', 'text', 'image_url'], ['text', 'image_url']] : [['text', 'text'], ['text']]);
+    for (const needs of [[scan], [{ ...picture, needed: true as const }]]) {
+      if (sees) await gateway.generate({ ...ask, content: needs });
+      else await expect(gateway.generate({ ...ask, content: needs })).rejects.toMatchObject({ problem: 'unknown', message: expect.stringMatching(/^(heme\.pdf is scanned, with no text, and )?Knowsis has not seen qwen2\.5vl:7b read an image/) });
+    }
+    expect(chats()).toHaveLength(sees ? 4 : 2);
+    expect(seen.filter((r) => r.url.endsWith('/api/show'))).toEqual([]);
   });
 
   it('asks for the local server first when a Role names a local model and none is set', async () => {
@@ -951,13 +927,11 @@ describe('PDF input', () => {
         ? { json: { models: [running('llama3.2:latest', llama, 32_768), running('gemma3:4b', gemma, 4096)] } }
         : r.url.endsWith('/api/tags')
           ? { json: { models: [listed('llama3.2:latest', llama), listed('gemma3:4b', gemma), listed('gemma3:latest', gemma), listed('my-gemma:latest', gemma)] } }
-          : r.url.endsWith('/api/show')
-            ? { json: { capabilities: ['completion', 'vision'] } }
-            : r.url.endsWith('/api/version')
-              ? { json: { version: '0.40.21' } }
-              : r.url.endsWith('/api/chat')
-                ? exceeds
-                : { json: chatCompletion(json(topic), model, 2051) },
+          : r.url.endsWith('/api/version')
+            ? { json: { version: '0.40.21' } }
+            : r.url.endsWith('/api/chat')
+              ? exceeds
+              : { json: chatCompletion(json(topic), model, 2051) },
     );
     await expect(createGateway({ connections, roles: localRoles(model), fetch }).generate(ask)).rejects.toMatchObject({ problem: 'small-context', message: expect.stringContaining('OLLAMA_CONTEXT_LENGTH=32768') });
   });

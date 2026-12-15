@@ -33,8 +33,7 @@ it('can write once a connected model fills the writer Role, which a model server
   // Saved before its test, which found no model server.
   expect(only(LOCAL)).toBe(false);
   expect(only(LOCAL, { localModels: ['gpt-oss:20b'] })).toBe(true);
-  // A plan model Knowsis does not know still writes.
-  expect(only(PLAN, { planModels: ['a-model-of-tomorrow'] })).toBe(true);
+  expect(only(PLAN, { planModels: ['a-model-of-tomorrow'] })).toBe(false);
   expect(only(PLAN, { planModels: ['gpt-6-luna'] })).toBe(true);
   // A key is a Connection whatever its last test said, as Home's Ready and the sidebar read it.
   expect(only({ anthropic: { apiKey: 'sk-ant-test' } })).toBe(true);

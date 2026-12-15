@@ -239,7 +239,7 @@ for (const [what, stored] of OWN) {
 test('Advanced opens by itself when a note points at the Roles table', async ({ page }) => {
   await companion(page, { ...IN }, [{ slug: 'a-model-of-tomorrow' }]);
   await page.goto('#/connections');
-  await expect(card(page).getByRole('status')).toContainText('pick it for those Roles in the Roles table');
+  await expect(card(page).getByRole('status')).toContainText('pick one of its models for each Role');
   await expect(advanced(page)).toHaveAttribute('open', '');
   await expect(page.getByLabel('Writer model')).toBeVisible();
 });

@@ -69,7 +69,7 @@ export const automatic = computed(() => {
 
 /**
  * A Connection that just passed its test becomes the one Automatic runs on, if Automatic can run on it. One it cannot, such
- * as a model server that lists no model, is not stored: Automatic would ignore it and every Role would move to another way.
+ * as a model server that lists no model Knowsis knows, is not stored: Automatic would ignore it and every Role would move to another way.
  */
 export function takeMain(provider: ProviderId) {
   if (automatic.value.mains.includes(provider)) ai.choices.main = provider;
