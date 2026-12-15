@@ -236,8 +236,9 @@ def test_a_long_deck_s_pdf_holds_its_every_word_and_picture_on_the_page_the_stud
         assert_whole(pdf, pages, kind, run)
 
 
-@pytest.mark.xfail(strict=True, reason="WebKit fits the long Tutor deck's notes with a zoom below its 9px floor, so pages overflow and the Studio in the App refuses the PDF; the deck engine's fit by transform mends it, and then this mark goes")
 def test_the_studio_in_the_app_prints_the_long_tutor_deck(decks):
+    """WebKit keeps zoomed text at 9 px or more, so the deck's fit by CSS zoom left pages over A4 and the Studio in the
+    App refused the PDF; the fit scales with a transform since #485 (53 pages in WebKit, Chrome's 52)."""
     _, pages, _ = on_the_main_loop(lambda: laid_out(with_pictures((decks / "tutor.html").read_text())))
     assert [n for n, page in enumerate(pages, 1) if page["overflow"]] == []  # what DeckView refuses a PDF for
 
@@ -380,3 +381,11 @@ def test_a_page_box_laid_out_longer_than_the_studio_s_fit_is_refused_and_not_cut
         on_the_main_loop(lambda: make_pdf(page.replace("FIT", ""), "http://127.0.0.1:9/"))
     # A box the Studio's own fit could not place (the handout's "TOO LONG" page) prints cut off, as in Chrome.
     assert len(pdf_pages(on_the_main_loop(lambda: make_pdf(page.replace("FIT", " data-overflow"), "http://127.0.0.1:9/")))[0]) == 2
+
+
+def test_the_app_makes_pdf_after_pdf_each_of_its_own_page(mac):
+    """WebKit loads no page in a process's 64th web view: with a view for each PDF the App made none after its 63rd."""
+    from knowsis_companion.mac_pdf import make_pdf
+
+    pdfs = on_the_main_loop(lambda: [make_pdf(f'<div class="page">PAGE {n}</div>', "http://127.0.0.1:9/") for n in range(70)])
+    assert [pdf_pages(pdf)[0][0].strip() for pdf in pdfs] == [f"PAGE {n}" for n in range(70)]

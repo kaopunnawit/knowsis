@@ -6,6 +6,7 @@ App's window does)."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import tempfile
@@ -40,12 +41,16 @@ FEET = """(([sides, styles, width, height]) => { const top = document.documentEl
     strip.style.cssText = `position:absolute;left:0;top:${top + i * height}px;width:${width}px;height:${height}px;display:flex;align-items:center`;
     texts.forEach((text, k) => { const side = strip.appendChild(document.createElement('span')); side.style.cssText = styles[k]; side.textContent = text; });
     strip.lastChild.style.marginLeft = 'auto'; document.documentElement.append(strip); return [0, top + i * height, width, height]; })); })"""
-# Loaded once its document, fonts and pictures are: the Studio sends a page that has laid itself out already. A new web
-# view holds an empty page (about:blank) until the page given to it replaces that one.
+# Loaded once its document, fonts and pictures are: the Studio sends a page that has laid itself out already. The view
+# holds the page before until this one, loaded at an address of its own ({}), replaces it.
 LOADED = (
-    "location.href !== 'about:blank' && document.readyState === 'complete' && document.fonts.status === 'loaded' "
+    "location.href === {} && document.readyState === 'complete' && document.fonts.status === 'loaded' "
     "&& [...document.images].every(i => i.complete)"
 )
+# The maker's one web view and its window, made by the first PDF and kept, with one page in it at a time: WebKit loads no
+# page in a process's 64th web view, so with a view for each PDF the App made no PDF after its 63rd.
+_view: dict = {}
+_making, _pdfs = threading.Lock(), itertools.count()
 
 
 class PdfError(Exception):
@@ -152,16 +157,20 @@ def make_pdf(html: str, base: str) -> bytes:
 
     width, height = page_size(html)
     top, right, bottom, left = margins(html)
-    view: dict = {}
 
     def load():
+        if not _view:
+            make_view()
+        # As wide as the paper inside its margins, in print media: as Chrome lays out a page to print it. One pixel
+        # tall, as the Studio's frame that fitted the page.
+        _view["holder"].setContentSize_(Foundation.NSMakeSize((width - left - right) / PT["px"], 1))
+        _view["web"].loadHTMLString_baseURL_(html, Foundation.NSURL.URLWithString_(address))
+
+    def make_view():
         config = WebKit.WKWebViewConfiguration.alloc().init()
         config.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
         config.defaultWebpagePreferences().setAllowsContentJavaScript_(False)
-        # As wide as the paper inside its margins, in print media: as Chrome lays out a page to print it. One pixel
-        # tall, as the Studio's frame that fitted the page. (A process's very first web view lost large pictures at
-        # any height; in the App the window's web view has started WebKit before any PDF.)
-        frame = Foundation.NSMakeRect(0, 0, (width - left - right) / PT["px"], 1)
+        frame = Foundation.NSMakeRect(0, 0, 1, 1)
         holder = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             Foundation.NSOffsetRect(frame, -20000, -20000), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False
         )
@@ -174,13 +183,12 @@ def make_pdf(html: str, base: str) -> bytes:
             web._setWindowOcclusionDetectionEnabled_(False)
         holder.setContentView_(web)
         holder.orderBack_(None)  # a web view in no window on screen lays nothing out
-        web.loadHTMLString_baseURL_(html, Foundation.NSURL.URLWithString_(base))
-        view.update(holder=holder, web=web)
+        _view.update(holder=holder, web=web)
 
     def answer(call, wait: float = 5):
         """What a call of the web view answers through its completion handler, or None after `wait` seconds."""
         got, box = threading.Event(), {}
-        on_main(lambda: call(view["web"], lambda value, error: box.update(value=value) or got.set()))
+        on_main(lambda: call(_view["web"], lambda value, error: box.update(value=value) or got.set()))
         got.wait(wait)
         return box.get("value")
 
@@ -203,7 +211,7 @@ def make_pdf(html: str, base: str) -> bytes:
         return bytes(pdf)
 
     def until_loaded():
-        while not ask(LOADED):
+        while not ask(LOADED.format(json.dumps(address))):
             if time.monotonic() > end:
                 raise PdfError("The page did not finish loading, so no PDF was made. Try again.")
             time.sleep(0.1)
@@ -226,12 +234,12 @@ def make_pdf(html: str, base: str) -> bytes:
                 info.setVerticalPagination_(AppKit.NSPrintingPaginationModeAutomatic)
                 info.setJobDisposition_(AppKit.NSPrintSaveJob)
                 info.dictionary()[AppKit.NSPrintJobSavingURL] = Foundation.NSURL.fileURLWithPath_(str(out))
-                operation = view["web"].printOperationWithPrintInfo_(info)
+                operation = _view["web"].printOperationWithPrintInfo_(info)
                 operation.setShowsPrintPanel_(False)
                 operation.setShowsProgressPanel_(False)
                 operation.view().setFrame_(Foundation.NSMakeRect(0, 0, width, height))
                 operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_(
-                    view["holder"], ended, b"printOperationDidRun:success:contextInfo:", None
+                    _view["holder"], ended, b"printOperationDidRun:success:contextInfo:", None
                 )
 
             on_main(print_it)
@@ -250,8 +258,10 @@ def make_pdf(html: str, base: str) -> bytes:
             time.sleep(0.05)
         return pdf
 
-    on_main(load)
+    _making.acquire()
     try:
+        address = f"{base}#pdf-{next(_pdfs)}"
+        on_main(load)
         end = time.monotonic() + WAIT
         until_loaded()
         wait_for(BROKEN)
@@ -273,7 +283,7 @@ def make_pdf(html: str, base: str) -> bytes:
         ask(f"document.documentElement.style.zoom = {0.75 / 0.8}; true")
         return whole(printed, int(ask(f"({PICTURES})(document.documentElement, -Infinity, Infinity)")))
     finally:
-        on_main(lambda: view["holder"].close() if "holder" in view else None)
+        _making.release()
 
 
 def composed(sheets, width: float, height: float) -> bytes:
