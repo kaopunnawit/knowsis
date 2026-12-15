@@ -277,6 +277,24 @@ test('two flags on one transcript line can each be decided', async ({ page }) =>
   await expect(page.getByText('Amber marks: 2 flagged moments, 0 still to decide.')).toBeVisible();
 });
 
+test('a lecture names every model that transcribed it, from its record, not the transcriber picked now', async ({ page }) => {
+  await fakeYouTube(page, { status: 200, json: { title: 'CVS EP.1', author_name: 'Academic MDCU82' } });
+  await page.goto('#/library');
+  await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
+  await page.evaluate(async () => {
+    const { saveLecture } = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
+    const at = '2026-12-06T10:00:00.000Z';
+    const call = (model: string) => ({ at, stage: 'transcribe', kind: 'call', message: 'answered', model, tokens: { input: 1, output: 1 } });
+    await saveLecture({
+      id: 'l-moved', kind: 'lecture', createdAt: at, source: 'youtube', url: 'https://www.youtube.com/watch?v=QYNaUkXtS-E', videoId: 'QYNaUkXtS-E', title: 'CVS EP.1', durationSec: 1500,
+      done: ['transcribe'], windowsDone: 2, segments: [{ start: 0, end: 5, text: 'สวัสดีครับ' }], reviews: [],
+      log: [call('google:gemini-4-carbon'), call('google:gemini-4-neon'), call('google:gemini-4-neon')],
+    } as never);
+  });
+  await page.goto('#/lecture?job=l-moved');
+  await expect(page.locator('.lede').first()).toContainText('transcribed by Gemini 4 Carbon, Gemini 4 Neon');
+});
+
 /** A finished lecture `l-check` of two statements and the handout `h-cvs` whose pages cover them, with a newer handout beside it. */
 async function seedHandoutCheck(page: Page) {
   await page.goto('#/library');

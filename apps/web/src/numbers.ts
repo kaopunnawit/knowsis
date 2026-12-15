@@ -5,7 +5,7 @@ import { JOB_KIND } from './jobs.ts';
 import { jobStatus } from './status.ts';
 
 /** A model as a Job's log names it, "provider:model", by the catalog's label, else by its id. */
-const label = (named: string) => {
+export const label = (named: string) => {
   const at = named.indexOf(':');
   return findModel({ provider: named.slice(0, at) as never, model: named.slice(at + 1) })?.label ?? named.slice(at + 1);
 };

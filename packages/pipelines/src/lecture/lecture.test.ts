@@ -121,6 +121,24 @@ describe('Lecture Job', () => {
     expect(lecture.chapters.map((c) => c.start)).toEqual([0, 600, 1200]);
   });
 
+  it('names in its Lecture Format file each model that transcribed, when another model of the Connection took over a window', async () => {
+    const recorded = recordedGateway({ 'lecture.transcribe': transcriptFor, 'lecture.analyze': [analysis] });
+    const own = { provider: 'google', model: 'gemini-4-carbon' } as const;
+    const spare = { provider: 'google', model: 'gemini-4-neon' } as const;
+    let windows = 0;
+    const gateway: Gateway = {
+      generate: async (request) => {
+        const answer = await recorded.generate(request);
+        if (request.task !== 'lecture.transcribe') return answer;
+        // The second window's model answers in the wrong shape, and the run stays on the model that took it over.
+        return windows++ === 0 ? { ...answer, model: own } : { ...answer, model: spare, moved: { own, role: 'transcriber', left: [] } };
+      },
+    };
+    const done = await runLecture(job(), { gateway, save: async () => {} });
+
+    expect(done.lecture!.provenance.models.transcriber).toBe('google:gemini-4-carbon, google:gemini-4-neon');
+  });
+
   it('keeps the time of each Stage, also across a transcript that stopped after its first window, and a Job saved before that still opens', async () => {
     let t = Date.parse('2026-12-08T09:00:00Z');
     const stepped = (gateway: ReturnType<typeof recordedGateway>): Gateway => ({
