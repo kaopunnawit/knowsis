@@ -253,7 +253,7 @@ test('the ChatGPT plan: pages GPT-6.2 Sol answers in the wrong shape twice are w
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
-    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' });
+    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
     if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
     if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: 'gpt-6.2-sol', visibility: 'list' }, { slug: 'gpt-6-luna', visibility: 'list' }] });
     return json({ gpus: [], auto: null, whisperCpp: [] });
