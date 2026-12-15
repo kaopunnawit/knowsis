@@ -248,6 +248,7 @@ async function printHandout() {
     printing.value = false;
   }
 }
+
 /** Whether the web page file is being made, from the click until the browser has it; a second click then saves nothing more. */
 const saving = ref(false);
 async function downloadPage() {
@@ -262,6 +263,7 @@ async function downloadPage() {
     saving.value = false;
   }
 }
+
 const built = computed(() => job.value?.done.includes('build') ?? false);
 const printLock = computed(() => {
   if (!job.value?.done.includes('factcheck')) return 'Printing waits for the fact-check.';
@@ -291,8 +293,8 @@ const numberingLine = computed(() => {
           <template v-if="job">{{ job.source.pageCount }} pages, {{ preset.name }} preset. </template>
           Every bullet cites its slide; nothing is published until a person has reviewed the flags.
         </p>
-        <p v-if="numbers" class="lede">{{ numbers }}</p>
         <p v-if="built" class="lede">{{ SLIDES_NOTICE }}</p>
+        <p v-if="numbers" class="lede">{{ numbers }}</p>
       </div>
       <div class="actions">
         <RunControls v-if="job" :name="job.title" :turn="halting(job.id)" :next="next && !running ? STAGE_TEXT[next][0] : undefined" :stopped="stoppedByYou(job)" :says="SAYS.screen" @pause="haltRun(job!.id, 'pause')" @stop="haltRun(job!.id, 'stop')" @continue="run" />

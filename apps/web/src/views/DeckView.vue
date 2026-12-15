@@ -319,8 +319,8 @@ async function downloadZip() {
       <p class="crumbs"><span>Peer Tutoring Studio</span></p>
       <h1>Deck builder</h1>
       <p class="lede">Lecture handouts and lab manuals become a question-first deck: short concept cards built on whole slides, with cloze blanks on the ideas the exam tests.</p>
-      <p v-if="numbers" class="lede">{{ numbers }}</p>
       <p v-if="job?.done.includes('cards')" class="lede">{{ SLIDES_NOTICE }}</p>
+      <p v-if="numbers" class="lede">{{ numbers }}</p>
       <p v-if="job?.published" class="lede live" role="status">
         Published at <a :href="job.published.url" target="_blank" rel="noopener">{{ job.published.url }}</a> (<a :href="tutorLiveUrl" target="_blank" rel="noopener">tutor deck</a>)<template v-if="stillBuilding">; GitHub Pages is still building, so the link works in a few minutes</template>.
       </p>

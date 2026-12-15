@@ -185,8 +185,8 @@ async function downloadPage() {
       <p class="crumbs"><span>Spot test</span></p>
       <h1>{{ job?.title ?? 'Spot test' }}</h1>
       <p class="lede">Turn a spot-test answer key and your lecture handouts into a printable PDF that alternates each station's question page and its answer page.</p>
-      <p v-if="numbers" class="lede">{{ numbers }}</p>
       <p v-if="job" class="lede">{{ SLIDES_NOTICE }}</p>
+      <p v-if="numbers" class="lede">{{ numbers }}</p>
     </div>
     <div class="actions">
       <button v-if="job" class="btn btn-primary" type="button" :disabled="Boolean(printLock) || running || printing" :title="printLock" @click="print">{{ printing ? 'Preparing PDF…' : 'Print the PDF' }}</button>
