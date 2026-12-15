@@ -138,7 +138,30 @@
     var on = (state[id] || {}).cz || [], cz = czOf(card);
     for (var i = 0; i < cz.length; i++) cz[i].classList.toggle('on', on.indexOf(i) >= 0);
   }
-  function saveState() { LS.set('state', state); }
+  /* A saved item is kept only while its own text is unchanged, so a rebuilt deck never shows an answer the learner did not give. */
+  function fpOf(it) {
+    var s = String(it.t === 'c' ? it.html : it.q + '\u0001' + (it.o || []).join('\u0001')), h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
+  }
+  /* The one gate for saved state (start, hot reload, other tab): a plain object of known ids whose text is unchanged.
+     An item with no fp was saved by the first version: kept once, stamped at the next save. */
+  function cleanState(v) {
+    var out = {};
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+    Object.keys(v).forEach(function (id) {
+      var st = v[id];
+      if (!Object.prototype.hasOwnProperty.call(byId, id) || !st || typeof st !== 'object' || Array.isArray(st)) return;
+      if (typeof st.fp === 'string' && st.fp !== fpOf(byId[id])) return;
+      if (!Array.isArray(st.cz)) delete st.cz;
+      out[id] = st;
+    });
+    return out;
+  }
+  function saveState() {
+    Object.keys(state).forEach(function (id) { if (typeof state[id].fp !== 'string') state[id].fp = fpOf(byId[id]); });
+    LS.set('state', state);
+  }
   function czSave(card, id) {
     var cz = czOf(card), on = [];
     for (var i = 0; i < cz.length; i++) if (cz[i].classList.contains('on')) on.push(i);
@@ -365,6 +388,7 @@
     var tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
     var k = e.key;
+    if ((k === ' ' || k === 'Enter') && e.target.id === 'resetBtn') return;  /* the Reset button takes its own Enter and Space */
     if ((k === ' ' || k === 'Enter') && e.target.closest && e.target.closest('.flowx')) return;  /* buttons and boxes of an interactive flowchart */
     if (!zoom.hidden) { if (k === 'Escape' || k === ' ' || k === 'Enter') { e.preventDefault(); closeZoom(); } return; }
     if (view !== 'present') { if (k === 'b' || k === 'B') setView('present'); return; }
@@ -410,6 +434,16 @@
     if (d && d.classList && d.classList.contains('thx') && view === 'present') { thxOpen = d.open; LS.set('thx', thxOpen); }
   }, true);
   window.addEventListener('hashchange', function () { jumpTo(location.hash.slice(1)); });
+  window.addEventListener('storage', function (e) {  /* another tab saved or reset: take its state, so this tab never writes over it */
+    if (e.key !== null && e.key !== 'nsdeck:state') return;
+    try { state = cleanState(JSON.parse(e.newValue)); } catch (err) { state = {}; }
+    if (view !== 'present') { renderBrowse(); return; }
+    var it = seq[idx];  /* redraw the card on screen; renderStage would also write this tab's place over the other tab's */
+    if (it.t !== 'c' && !isQ(it)) return;
+    $('stage').innerHTML = it.t === 'c' ? renderC(it) : renderQ(it, false);
+    if (it.t === 'c') czApply($('stage').querySelector('.concept'), it.id);
+    updateReveal();
+  });
 
   /* ---------- start ---------- */
   $('tabs').innerHTML = S.map(function (s, si) { return '<button type="button" class="tab" data-sec="' + si + '"><span class="k">' + s.id + '</span>' + s.short + '</button>'; }).join('');
@@ -417,7 +451,7 @@
 
   function start(data) {
     data = data || {};
-    state = data.state || LS.get('state', {}) || {};
+    state = cleanState(data.state || LS.get('state', {}));
     coreOnly = typeof data.coreOnly === 'boolean' ? data.coreOnly : !!LS.get('core', false);
     $('coreOnly').checked = coreOnly;
     buildSeq();

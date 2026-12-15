@@ -50,6 +50,25 @@ export const FIXTURE: DeckDoc = {
   pdfs: { acBased: 'cvs1-regulation-ac-based-learning.pdf', tutor: 'cvs1-regulation-tutor.pdf' },
 };
 
+/** FIXTURE republished with one past-paper question added before R2, so the questions after it take the next numbers, as the deck builder numbers them. */
+const [CARD, R1, R2, R3, R4] = FIXTURE.sections[0]!.items as [DeckItem, DeckItem, DeckItem, DeckItem, DeckItem];
+export const REPUBLISHED_FIXTURE: DeckDoc = {
+  ...FIXTURE,
+  sections: [
+    {
+      ...FIXTURE.sections[0]!,
+      items: [
+        CARD,
+        R1,
+        { t: 'q', id: 'R2', src: 'AC76', core: true, q: 'Which receptor senses a fall in arterial oxygen?', o: ['Carotid body', 'Carotid sinus', 'Aortic arch', 'Atrial stretch'], a: 0, ex: 'The carotid body is a chemoreceptor.' },
+        { ...R2, id: 'R3' },
+        { ...R3, id: 'R4' },
+        { ...R4, id: 'R5' },
+      ],
+    },
+  ],
+};
+
 const THAI = 'แรงดันเลือดที่สูงขึ้นกระตุ้น baroreceptor ที่ carotid sinus แล้วส่งสัญญาณผ่าน CN IX ไปยัง NTS ทำให้ vagus ทำงานมากขึ้นและ sympathetic ลดลง';
 const SLIDE = FIXTURE.sections[0]!.items[0] as DeckConcept;
 const figure = (n: number): DeckFigure => ({ ...SLIDE.figures[0]!, width: 1600, height: 900, caption: `Reflex arc ${n}`, source: `Regulation slides, p.${n}` });
@@ -202,6 +221,12 @@ export const XSS_FLOW_FIXTURE: DeckDoc = {
       cases: [{ id: 'c1', label: `Case ${XSS}`, vignette: `Vignette ${XSS}`, path: ['q1', 'out'], expected: 'out', cite: `CaseCite ${XSS}` }],
     },
   ],
+};
+
+/** FLOW_FIXTURE republished with its flowchart edited: the same id, cases and boxes, but the second box now asks another question. */
+export const EDITED_FLOW_FIXTURE: DeckDoc = {
+  ...FLOW_FIXTURE,
+  flows: FLOW_FIXTURE.flows!.map((f) => ({ ...f, nodes: f.nodes.map((n) => (n.id === 'q2' ? { ...n, label: 'Air-bone gap of 10 dB or more?' } : n)) })),
 };
 
 /** A 6-branch wide flowchart with a long space-free Thai label to test dynamic viewBox width and grapheme wrapping. */

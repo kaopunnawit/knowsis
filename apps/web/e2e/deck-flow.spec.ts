@@ -180,3 +180,21 @@ test('a learner who comes back finds a flowchart walk where they left it; the tu
   await after.goto(url('student'));
   await expect(walk(after).locator('.fx-idle')).toBeVisible();
 });
+
+test('a deck republished with its flowchart edited does not open the walk that was taken on the old one', async ({ context }) => {
+  const walk = (page: Page) => page.locator('#stage .flowx[data-flow="audiogram"]');
+  const first = await context.newPage();
+  await first.goto('e2e/deck/fixture.html?view=student&deck=flow#R-C1');
+  await walk(first).locator('button[data-a="case"]', { hasText: 'Sensorineural (p.87)' }).click();
+  await walk(first).locator('button[data-a="next"]').click();
+  await expect(walk(first).locator('.fx-pos')).toHaveText('Step 2 of 3');
+  await first.close();
+
+  const later = await context.newPage();
+  await later.goto('e2e/deck/fixture.html?view=student&deck=flow-edited#R-C1');
+  await expect(walk(later).locator('.fx-idle')).toBeVisible();
+  // Walking the edited flowchart replaces the old walk, and that one is kept.
+  await walk(later).locator('button[data-a="case"]', { hasText: 'Mixed (p.89)' }).click();
+  await later.reload();
+  await expect(walk(later).locator('.fx-pos')).toHaveText('Step 1 of 3');
+});
