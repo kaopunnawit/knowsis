@@ -608,6 +608,22 @@ describe('a model that fails in a way another model of its Connection may get pa
     expect(answer.moved).toBeUndefined();
     expect(seen.map((s) => new URL(s.url).host)).toEqual(['api.anthropic.com', 'generativelanguage.googleapis.com']);
   });
+
+  // ADR 0004 (15 Dec): a check makes a cross-family claim only between families Knowsis knows, and a move never loses one.
+  it('moves a check of a family not known to differ from the writer’s to the next model, which loses no claim, but never moves a check of a family known to differ to a family Knowsis does not know', async () => {
+    const images = { reads: 'images', on: '2026-12-15', v: CHECK_VERSION } as const;
+    const checks = { 'local:l-text': { ...images, reads: 'text' as const }, 'local:l-images': images, 'local:l-images2': images, 'local:llava:13b': images };
+    const local = (model: string) => ({ provider: 'local', model }) as const;
+    const { fetch, seen } = fakeFetch((s) => (s.body ? { json: chatCompletion(['l-images', 'gemma4:12b'].includes(modelOf(s)) ? '{"title":' : json(topic), modelOf(s)) } : { json: { models: [] } }));
+    const asked = () => seen.filter((s) => s.url.endsWith('/chat/completions')).map(modelOf);
+    const verify = { ...request, role: 'verifier' as const };
+    const unknown = createGateway({ connections, roles: { writer: local('l-text'), verifier: local('l-images') }, spares: { verifier: [local('l-images2')] }, checks, fetch });
+    expect((await unknown.generate(verify)).model).toEqual(local('l-images2'));
+
+    const known = createGateway({ connections, roles: { writer: local('gpt-oss:20b'), verifier: local('gemma4:12b') }, spares: { verifier: [local('llava:13b')] }, checks, fetch });
+    await expect(known.generate(verify)).rejects.toMatchObject({ problem: 'bad-output' });
+    expect(asked()).toEqual(['l-images', 'l-images', 'l-images2', 'gemma4:12b', 'gemma4:12b']);
+  });
 });
 
 describe('web tools', () => {
@@ -765,11 +781,16 @@ describe('PDF input', () => {
     await expect(gateway.generate({ ...ask, content: [text, { ...picture, needed: true }] })).rejects.toThrow('gpt-oss 20B cannot read images. Pick a model that can for this Role.');
     expect(chats()).toHaveLength(1);
 
-    // A model the catalog does not know reads none until its check saw it name a picture's colours.
+    // A model the catalog does not know reads none until its check saw it name a picture's colours. Picked by hand with no
+    // check, what helps is checking it; once its check saw it write but miss the picture, another model.
     const unknown = createGateway({ connections, roles: localRoles('qwen9-vl:8b'), fetch });
     await unknown.generate({ ...ask, content: [text, picture] });
     expect(contentOf(chats()[1]!.body)).toBe(text.text);
     await expect(unknown.generate({ ...ask, content: [text, { ...picture, needed: true }] })).rejects.toThrow(
+      'Knowsis has not seen qwen9-vl:8b read an image, and this step needs one. In AI connections, choose Check this model beside its Role so Knowsis can see whether it reads images, or pick a model that reads images for this Role.',
+    );
+    const textOnly = createGateway({ connections, roles: localRoles('qwen9-vl:8b'), checks: { 'local:qwen9-vl:8b': { reads: 'text', on: '2026-12-15', v: CHECK_VERSION } }, fetch });
+    await expect(textOnly.generate({ ...ask, content: [text, { ...picture, needed: true }] })).rejects.toThrow(
       'Knowsis has not seen qwen9-vl:8b read an image, and this step needs one. Pick a model that reads images for this Role in AI connections.',
     );
     expect(chats()).toHaveLength(2);

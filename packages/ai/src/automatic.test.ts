@@ -385,10 +385,10 @@ describe('automaticRoles: a model on your computer only when the server has it',
     }
   });
 
-  it('a server that lists only models Knowsis does not know: the first its check saw write plans, writes, codes and does small jobs, and only one it saw read a picture checks and reads images', () => {
+  it('a server that lists only models Knowsis does not know: one its check saw read a picture plans, writes, codes and does small jobs before those it saw only write, which follow in the order listed, and only it checks and reads images', () => {
     const r = automaticRoles(new Set(['local']), { localModels: ['nomic-embed-text:latest', 'llama3.2:3b', 'llava:13b', 'phi4:14b'], checks: LOCAL_CHECKS });
-    for (const role of TEXT) expect(r.roles[role], role).toEqual({ provider: 'local', model: 'llama3.2:3b' });
-    expect(r.spares.writer).toEqual([{ provider: 'local', model: 'llava:13b' }, { provider: 'local', model: 'phi4:14b' }]);
+    for (const role of TEXT) expect(r.roles[role], role).toEqual({ provider: 'local', model: 'llava:13b' });
+    expect(r.spares.writer).toEqual([{ provider: 'local', model: 'llama3.2:3b' }, { provider: 'local', model: 'phi4:14b' }]);
     for (const role of ['verifier', 'vision'] as const) expect(r.roles[role], role).toEqual({ provider: 'local', model: 'llava:13b' });
     expect(r.spares.verifier).toBeUndefined();
     expect(missing(r)).toEqual(['transcriber']);
@@ -414,7 +414,7 @@ describe('automaticRoles: a model on your computer only when the server has it',
 
   it('a Claude key beside a server whose writer is a checked model: Claude answers what that writer refuses, and no model answers what the verifier refuses, since no family is known to differ from the writer’s', () => {
     const r = automaticRoles(new Set(['anthropic', 'local']), { localModels: ['llama3.2:3b', 'llava:13b'], checks: LOCAL_CHECKS, main: 'local' });
-    expect(r.roles.writer).toEqual({ provider: 'local', model: 'llama3.2:3b' });
+    expect(r.roles.writer).toEqual({ provider: 'local', model: 'llava:13b' });
     expect(r.fallbacks.writer?.provider).toBe('anthropic');
     expect(r.roles.verifier).toEqual({ provider: 'local', model: 'llava:13b' });
     expect(r.fallbacks.verifier).toBeUndefined();
@@ -667,12 +667,12 @@ describe('automaticRoles: the ChatGPT plan', () => {
     }
   });
 
-  it('a plan that lists models Knowsis does not know before one it knows: the known one fills every Role it can, and the checked others are next for what they showed, in the order the plan lists them', () => {
+  it('a plan that lists models Knowsis does not know before one it knows: the known one fills every Role it can, and the checked others are next for what they showed, one seen reading a picture first', () => {
     const checks = { 'chatgpt:gpt-7-nova': TEXT_ONLY, 'chatgpt:gpt-7-mini': IMAGES, 'chatgpt:gpt-7-pico': NOTHING };
     const r = automaticRoles(new Set<Provider>(['chatgpt']), { planModels: ['gpt-7-nova', 'gpt-7-pico', 'gpt-6-luna', 'gpt-7-mini', 'gpt-7-max'], checks });
     expect(r.roles.writer).toEqual({ provider: 'chatgpt', model: 'gpt-6-luna' });
     expect(r.roles.verifier).toEqual({ provider: 'chatgpt', model: 'gpt-6-luna' });
-    expect(r.spares.writer).toEqual([{ provider: 'chatgpt', model: 'gpt-7-nova' }, { provider: 'chatgpt', model: 'gpt-7-mini' }]);
+    expect(r.spares.writer).toEqual([{ provider: 'chatgpt', model: 'gpt-7-mini' }, { provider: 'chatgpt', model: 'gpt-7-nova' }]);
     expect(r.spares.verifier).toEqual([{ provider: 'chatgpt', model: 'gpt-7-mini' }]);
   });
 });

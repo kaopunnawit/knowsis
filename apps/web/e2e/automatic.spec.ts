@@ -93,7 +93,7 @@ test('the Fact-check Stage of a handout says which family will check: the writer
   await third.context().close();
 });
 
-test('two models of no known family: no screen names a family', async ({ page }) => {
+test('two models of no known family: no screen names a family, and the warning says Knowsis does not know whether they differ', async ({ page }) => {
   await startWith(page, { connections: { local: { baseURL: 'http://localhost:11434/v1' } }, ai: { localModels: ['phi4:14b', 'mystery:1b'] } });
   await page.goto('#/connections');
   await page.getByLabel('Writer model').selectOption('local|phi4:14b');
@@ -101,7 +101,9 @@ test('two models of no known family: no screen names a family', async ({ page })
   await expect(page.getByLabel('Verifier model')).toHaveValue('local|mystery:1b');
   await expect(page.getByText('Other family', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Same family as the writer', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Family not known', { exact: true })).toHaveCount(1);
   await expect(warning(page)).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'Knowsis does not know whether the verifier’s family differs from the writer’s.' })).toHaveCount(1);
   await expect(await factcheckLine(page)).toHaveText(NO_FAMILY);
 });
 
@@ -293,13 +295,13 @@ function handoutAnswers(all: string): unknown {
   if (all.includes('Return one verdict for every claim')) return { verdicts: [...all.matchAll(/^- claim ([\w.-]+)/gm)].map(([, claim]) => ({ claim, verdict: 'supported', rationale: 'The cited page states it.', quote: null, fix: null })) };
   return undefined;
 }
-async function planWithOne(page: Page, model: string, pictures: Array<{ model: string; picture: boolean }>) {
+async function planWithOne(page: Page, model: string | string[], pictures: Array<{ model: string; picture: boolean }>) {
   await page.route('http://127.0.0.1:8780/**', (route) => {
     const { pathname } = new URL(route.request().url());
     const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
     if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
     if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
-    if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: model, visibility: 'list' }] });
+    if (pathname === '/chatgpt/v1/models') return json({ models: [model].flat().map((slug) => ({ slug, visibility: 'list' })) });
     return json({ gpus: [], auto: null, whisperCpp: [] });
   });
   const writer = anthropicRouter();
@@ -328,6 +330,18 @@ test('a plan that lists only a model the catalog does not know, whose model chec
   expect(sent.some((s) => s.picture)).toBe(true);
   const log = await page.evaluate(async () => (await (await import(/* @vite-ignore */ '/knowsis/src/jobs.ts')).listJobs())[0].log as Array<{ kind: string; model?: string }>);
   expect(new Set(log.filter((e) => e.kind === 'call').map((e) => e.model))).toEqual(new Set(['chatgpt:gpt-7-nova']));
+});
+
+test('a plan that lists a model its check saw only write before one it saw read a picture: the one that reads pictures makes the whole handout, pictures included', async ({ page, browser }) => {
+  await startWith(page, { ai: { checks: { ...checked('gpt-7-mini', 'text').checks, ...checked('gpt-7-nova', 'images').checks } } });
+  const sent: Array<{ model: string; picture: boolean }> = [];
+  await planWithOne(page, ['gpt-7-mini', 'gpt-7-nova'], sent);
+  await page.goto('#/handout');
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles({ name: 'heme_metabolism_2026.pdf', mimeType: 'application/pdf', buffer: await deckPdf(browser) });
+  await page.getByRole('button', { name: 'Start the handout' }).click();
+  await expect(page.locator('.step.done')).toHaveCount(6, { timeout: 60_000 });
+  expect(new Set(sent.map((s) => s.model))).toEqual(new Set(['gpt-7-nova']));
+  expect(sent.some((s) => s.picture)).toBe(true);
 });
 
 test('a plan whose only model the check saw write, but not read a picture, and a Claude key: the plan model plans and writes from the page text and is sent no picture, Claude reads the slides, and a page that is only a picture stops with why', async ({ page, browser }) => {
