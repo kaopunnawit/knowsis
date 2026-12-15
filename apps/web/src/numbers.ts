@@ -1,4 +1,5 @@
 import { findModel } from '@knowsis/ai/catalog';
+import type { Role } from '@knowsis/core';
 import { jobNumbers } from '@knowsis/pipelines/jobs';
 import type { AnyJob } from './job-zip.ts';
 import { JOB_KIND } from './jobs.ts';
@@ -10,7 +11,16 @@ export const label = (named: string) => {
   return findModel({ provider: named.slice(0, at) as never, model: named.slice(at + 1) })?.label ?? named.slice(at + 1);
 };
 
-/** The one line a finished Job shows: what it took, in the words of the issue, then each model that stood in for a Role's own. */
+/** What a model did in place of a Role's own: "GPT-6 Luna wrote for GPT-6.2 Sol". */
+const DID: Record<Role, string> = { planner: 'planned', writer: 'wrote', verifier: 'checked', transcriber: 'transcribed', vision: 'read pages', coder: 'wrote code', fast: 'answered' };
+const often = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+/** "GPT-6 Luna wrote for GPT-6.2 Sol 3 times, and checked for it twice". */
+const stoodInFor = ({ from, to, times }: ReturnType<typeof jobNumbers>['stoodIn'][number]) => {
+  const did = (Object.entries(times) as Array<[Role, number]>).map(([role, n], i) => `${DID[role]} for ${i ? 'it' : label(from)} ${often(n)}`);
+  return `${label(to)} ${did.length > 1 ? `${did.slice(0, -1).join(', ')}, and ${did.at(-1)}` : did[0]}`;
+};
+
+/** The one line a finished Job shows: what it took, in the words of the issue, then each model that answered in place of a Role's own. */
 export function numbersLine({ ms, checked, flags, cost, stoodIn }: ReturnType<typeof jobNumbers>): string {
   const price = cost.usd < 0.01 ? 'under $0.01' : `about $${cost.usd.toFixed(2)}`;
   return [
@@ -18,7 +28,7 @@ export function numbersLine({ ms, checked, flags, cost, stoodIn }: ReturnType<ty
     checked === undefined ? undefined : `${checked} ${checked === 1 ? 'claim' : 'claims'} checked`,
     flags === 0 ? 'no Flags' : `${flags} ${flags === 1 ? 'Flag' : 'Flags'}`,
     cost.unpriced.length ? `cost unknown for ${cost.unpriced.join(', ')}` : cost.usd === 0 ? 'no model cost' : `${price} at list prices`,
-    ...stoodIn.map(({ from, to, times }) => `${label(to)} stood in for ${label(from)} ${times === 1 ? 'once' : `${times} times`}`),
+    ...stoodIn.map(stoodInFor),
   ]
     .filter(Boolean)
     .join(' · ');

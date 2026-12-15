@@ -369,7 +369,7 @@ describe('a model that fails in a way another model of its Connection may get pa
     expect(error).toMatchObject({
       problem: 'bad-output',
       provider: 'chatgpt',
-      message: 'Knowsis tried GPT-6.2 Sol · high effort, GPT-6 Luna and GPT-6.2 Astra for this step. GPT-6.2 Astra returned an answer in the wrong shape twice. Try again, or pick another model for this Role.',
+      message: 'Knowsis tried GPT-6.2 Sol · high effort, GPT-6 Luna and GPT-6.2 Astra for this step. None of them gave a usable answer. Try again later, or connect another AI in AI connections.',
     });
     expect(seen.map(modelOf)).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.2-astra']);
     expect(seen.every((s) => s.url.startsWith(PLAN))).toBe(true);
@@ -439,6 +439,13 @@ describe('a model that fails in a way another model of its Connection may get pa
 
     expect(seen.map((s) => /models\/([^:]+):/.exec(s.url)![1])).toEqual(['gemini-4-neon', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-hydrogen']);
     expect(error).toMatchObject({ problem: 'bad-output', message: expect.stringMatching(/^Knowsis tried Gemini 4 Neon, Gemini 4 Carbon and Gemini 4 Hydrogen for this step/) });
+  });
+
+  it('keeps the words of a failure that is not the model’s when the next model meets it', async () => {
+    const { fetch } = fakeFetch((s) => (modelOf(s) === 'gpt-6.2-sol' ? { json: wrongShape } : { status: 429, json: { detail: 'Your ChatGPT plan has reached its usage limit.' } }));
+    const error = await plan({ writer: [luna] }, fetch).generate(request).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ problem: 'no-credit', message: 'Knowsis tried GPT-6.2 Sol · high effort and GPT-6 Luna for this step. Your ChatGPT plan has reached its usage limit.' });
   });
 
   it('asks only the Role’s model when the Role has no next model, as one picked by hand has none, and fails as before', async () => {

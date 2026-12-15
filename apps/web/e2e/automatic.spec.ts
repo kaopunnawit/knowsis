@@ -246,7 +246,7 @@ const planSays = (data: unknown) => ({
   usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
 });
 
-test('the ChatGPT plan: pages GPT-6.2 Sol answers in the wrong shape twice are written by GPT-6 Luna, the run says so, the handout finishes and names it, and the Claude key is never asked', async ({ page, browser }) => {
+test('the ChatGPT plan: once GPT-6.2 Sol answers a page in the wrong shape twice, GPT-6 Luna writes the run’s pages, the run says so, the handout finishes and names it, and the Claude key is never asked', async ({ page, browser }) => {
   await startWith(page, { connections: ANTHROPIC });
   const claudeAsked: string[] = [];
   await page.route('https://api.anthropic.com/**', (route) => (claudeAsked.push(route.request().url()), route.abort()));
@@ -261,6 +261,7 @@ test('the ChatGPT plan: pages GPT-6.2 Sol answers in the wrong shape twice are w
   // The plan's models answer as the Claude router does for these slides, but GPT-6.2 Sol's pages stop short of their shape,
   // and GPT-6 Luna's first page waits until the screen has said it moved.
   const writer = anthropicRouter();
+  let solWrote = 0;
   let release!: () => void;
   const said = new Promise<void>((resolve) => (release = resolve));
   await page.route('http://127.0.0.1:8780/chatgpt/v1/responses', async (route) => {
@@ -270,7 +271,7 @@ test('the ChatGPT plan: pages GPT-6.2 Sol answers in the wrong shape twice are w
     const say = (data: unknown) => route.fulfill({ json: planSays(data), headers: CORS });
     if (all.includes('You read printed slide numbers')) return say({ pages: [...all.matchAll(/^PDF page (\d+):$/gm)].map(([, n]) => ({ page: Number(n), printed: DECK[Number(n) - 1]!.printed })) });
     if (all.includes('Return one verdict for every claim')) return say({ verdicts: [...all.matchAll(/^- claim ([\w.-]+)/gm)].map(([, claim]) => ({ claim, verdict: 'supported', rationale: 'The cited page states it.', quote: null, fix: null })) });
-    if (all.includes('Write the page for topic') && body.model === 'gpt-6.2-sol') return say('{"sections":');
+    if (all.includes('Write the page for topic') && body.model === 'gpt-6.2-sol') return (solWrote++, say('{"sections":'));
     if (all.includes('Write the page for topic')) await said;
     return writer({ request: () => route.request(), fulfill: ({ json }: { json: { content: Array<{ text: string }> } }) => say(JSON.parse(json.content[0]!.text)) } as never);
   });
@@ -281,7 +282,9 @@ test('the ChatGPT plan: pages GPT-6.2 Sol answers in the wrong shape twice are w
   await expect(page.getByRole('heading', { name: 'GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.' })).toBeVisible({ timeout: 60_000 });
   release();
   await expect(page.locator('.step.done')).toHaveCount(6, { timeout: 60_000 });
-  await expect(page.locator('.lede').filter({ hasText: 'claims checked' })).toContainText('GPT-6 Luna stood in for GPT-6.2 Sol 3 times');
+  // The three pages, the summary and the hooks: once GPT-6 Luna has answered, the run's later writer requests start there.
+  await expect(page.locator('.lede').filter({ hasText: 'claims checked' })).toContainText('GPT-6 Luna wrote for GPT-6.2 Sol 5 times');
+  expect(solWrote).toBe(2);
   const log = await page.evaluate(async () => (await (await import(/* @vite-ignore */ '/knowsis/src/jobs.ts')).listJobs())[0].log as Array<{ kind: string; unit?: string; model?: string }>);
   expect(log.filter((e) => e.kind === 'call' && e.unit?.startsWith('t')).map((e) => e.model)).toEqual(['chatgpt:gpt-6-luna', 'chatgpt:gpt-6-luna', 'chatgpt:gpt-6-luna']);
   expect(claudeAsked).toEqual([]);

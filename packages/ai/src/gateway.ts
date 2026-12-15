@@ -239,11 +239,15 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
 const sameModel = (a: ModelChoice, b: ModelChoice) => a.provider === b.provider && a.model === b.model;
 const named = (c: ModelChoice) => `${c.provider}:${c.model}`;
 
-/** The last model's failure, after the names of every model asked for the step. */
+/**
+ * The names of every model asked for the step, then the last one's failure; when that failure would have moved to a next
+ * model, there was none left, so what a person can do instead.
+ */
 function tried(models: ModelChoice[], error: GatewayError): GatewayError {
   const names = models.map(describeChoice);
   const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-  return new GatewayError(error.problem, `Knowsis tried ${list} for this step. ${error.message}`, error.provider);
+  const said = MOVES.has(error.problem) ? 'None of them gave a usable answer. Try again later, or connect another AI in AI connections.' : error.message;
+  return new GatewayError(error.problem, `Knowsis tried ${list} for this step. ${said}`, error.provider);
 }
 
 /** The models of none of these families, in order, each model once. */
