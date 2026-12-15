@@ -79,7 +79,7 @@ const done = computed(() => {
 });
 const and = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]);
 // The screen's own notes point at its Roles table; inside the dialog, the table is behind it.
-const planLine = computed(() => plan.note ?? (unplacedNote(roles.value) && 'Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, close this and pick one of its models for each Role in the Roles table.'));
+const planLine = computed(() => plan.note ?? (unplacedNote(roles.value) && 'Knowsis does not know whether this plan’s models read images, so Automatic gives none of them the verifier or vision. If one of them reads images, close this and pick it for those Roles in the Roles table.'));
 const doneLine = computed(() =>
   missing.value.length
     ? `Connected, but your Roles also run on ${and(missing.value)}, which ${missing.value.length > 1 ? 'are' : 'is'} not connected. Close this and connect ${missing.value.length > 1 ? 'them' : 'it'}, or pick another Preset.`

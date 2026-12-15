@@ -236,13 +236,13 @@ test('the ChatGPT way signs in through the Companion and ends connected, storing
   expect(kept).not.toMatch(/gpt-6-luna|student@example\.com|chatgpt\/v1/);
 });
 
-test('a plan whose models Knowsis does not know ends connected, and says to pick its models in the Roles table', async ({ page }) => {
+test('a plan whose models Knowsis does not know ends connected, and says why the verifier and vision are left to pick in the Roles table', async ({ page }) => {
   await companion(page, { signedIn: true, email: 'student@example.com', planUsage: true }, [{ slug: 'a-model-of-tomorrow' }]);
   await page.goto('#/connections');
   await page.getByRole('button', { name: 'Choose how to connect' }).click();
   await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
-  await expect(dialog(page).locator('.done')).toHaveText(/^Connected, but nothing you connected can fill the planner, writer, .*vision yet\. Close this and pick a model in the Roles table, or connect another AI\.$/);
-  await expect(dialog(page).getByRole('status').first()).toHaveText('Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, close this and pick one of its models for each Role in the Roles table.');
+  await expect(dialog(page).locator('.done')).toHaveText('Connected, but nothing you connected can fill the verifier and vision yet. Close this and pick a model in the Roles table, or connect another AI.');
+  await expect(dialog(page).getByRole('status').first()).toHaveText('Knowsis does not know whether this plan’s models read images, so Automatic gives none of them the verifier or vision. If one of them reads images, close this and pick it for those Roles in the Roles table.');
 });
 
 test('a ChatGPT sign-in without plan usage says so in the dialog, and offers to sign out', async ({ page }) => {
@@ -571,21 +571,17 @@ test.describe('a tab that has not chosen to look around', () => {
     await expect(side(tab).getByText('Nothing connected can write yet')).toBeAttached();
   });
 
-  test('a ChatGPT plan whose models Knowsis does not know fills no writer, so the question asks', async ({ page }) => {
+  test('a ChatGPT plan whose models Knowsis does not know fills the writer, so the question does not ask, and Home names the Roles still empty', async ({ page }) => {
     await companion(page, { signedIn: true, email: 'student@example.com', planUsage: true }, [{ slug: 'a-model-of-tomorrow' }]);
+    const asked = await recordQuestions(page);
     await page.goto('#/library');
-    await expect(dialog(page)).toBeVisible();
-    await expect(side(page).getByText('Nothing connected can write yet')).toBeAttached();
-    // The question's done line says so too, and its button closes rather than says Done, since closing warns.
-    await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
-    await expect(dialog(page).locator('.done')).toHaveText(/^Connected, but nothing you connected can fill the planner, writer, .*vision yet\./);
-    await expect(dialog(page).getByRole('button', { name: 'Done' })).toHaveCount(0);
-    await dialog(page).getByRole('button', { name: 'Close' }).click();
-    await expect(warning(page)).toBeVisible();
-    await warning(page).getByRole('button', { name: 'Look around without an AI' }).click();
-    // Home is not Ready either.
+    await expect(side(page).getByText('a-model-of-tomorrow writes')).toBeAttached();
+    await settled(page);
+    expect(await askingNow(page)).toBe(false);
+    expect(await asked()).toEqual([]);
+    // A handout also needs the verifier and vision, which a model Knowsis does not know is never given.
     await page.goto('#/');
-    await expect(page.locator('.hero .status')).toContainText('One more step');
+    await expect(page.locator('.hero .status')).toContainText(/One more step\s*Nothing you connected can fill the verifier and vision\./);
   });
 
   test('a ChatGPT plan whose models fill the writer is never asked', async ({ page }) => {

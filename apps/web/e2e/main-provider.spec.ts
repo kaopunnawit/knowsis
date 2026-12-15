@@ -89,7 +89,7 @@ test('a person on the plan who adds a Claude key in the question is told Automat
   await expect(picker(page)).toHaveValue('anthropic');
 });
 
-test('a person with a Claude key who connects a model server that lists a model Knowsis does not know is not moved, and Roles stay on the main provider', async ({ page }) => {
+test('a person with keys who connects a model server that lists only a model Knowsis does not know runs on it, as on any way just connected, and its keys keep the Roles that read images', async ({ page }) => {
   await noCompanion(page);
   await startWith(page, { connections: KEYS, ai: { main: 'google' } });
   await page.route('http://localhost:11434/**', (route) => {
@@ -101,13 +101,15 @@ test('a person with a Claude key who connects a model server that lists a model 
   });
   await page.goto('#/connections');
   await expect(page.getByLabel('Writer model')).toHaveValue('google|gemini-4-neon');
-  const before = await shown(page);
   await page.getByRole('button', { name: 'Save and test' }).click();
   await expect(page.locator('.row', { hasText: 'Models on your computer' }).getByText('Connected', { exact: true })).toBeVisible();
-  expect(await shown(page)).toEqual(before);
-  await expect(picker(page)).toHaveValue('google');
+  await expect(picker(page)).toHaveValue('local');
+  await expect(page.getByLabel('Writer model')).toHaveValue('local|a-model-of-tomorrow');
+  // What a model Knowsis does not know reads is not known, so the verifier stays on a key.
+  await expect(page.getByLabel('Verifier model')).not.toHaveValue(/^local\|/);
+  await expect(page.getByLabel('Verifier model')).not.toHaveValue('');
   await page.reload();
-  expect(await shown(page)).toEqual(before);
+  await expect(page.getByLabel('Writer model')).toHaveValue('local|a-model-of-tomorrow');
 });
 
 test('a Gemini key that is refused and then passes a later Test becomes the one Automatic runs on, and AI connections says so beside the keys', async ({ page }) => {
@@ -167,13 +169,14 @@ test('the picker is not there with one key and no plan', async ({ page }) => {
   await expect(picker(page)).toHaveCount(0);
 });
 
-test('the picker is not there when the plan beside a key cannot write, since the key is the only way Automatic can run on', async ({ page }) => {
+test('the picker is there when the plan beside a key lists only a model Knowsis does not know, since the plan can write too', async ({ page }) => {
   await companion(page, [{ slug: 'a-model-of-tomorrow' }]);
   await startWith(page, { connections: { anthropic: KEYS.anthropic } });
   await page.goto('#/connections');
   await expect(page.getByRole('region', { name: 'Sign in with ChatGPT' }).getByText('Connected', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Writer model')).toHaveValue('anthropic|claude-sonnet-5-5');
-  await expect(picker(page)).toHaveCount(0);
+  await expect(page.getByLabel('Writer model')).toHaveValue('chatgpt|a-model-of-tomorrow');
+  await expect(page.getByLabel('Verifier model')).toHaveValue('anthropic|claude-sonnet-5-5');
+  await expect(picker(page)).toHaveValue('chatgpt');
 });
 
 test('a named Preset ignores the picker and says so, and a Role picked by hand stays put', async ({ page }) => {

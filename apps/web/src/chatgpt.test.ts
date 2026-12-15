@@ -70,17 +70,23 @@ describe('the ChatGPT sign-in', () => {
     expect(ai.choices.main).toBe('chatgpt');
   });
 
-  it('leaves the main provider alone when the signed-in plan lists no model Knowsis knows, since Automatic cannot run on it', async () => {
+  it('takes the main provider when the signed-in plan lists only a model Knowsis does not know, which writes, and leaves it alone when the plan lists none', async () => {
     Object.assign(ai.connections, { anthropic: { apiKey: 'sk-ant-test' }, google: { apiKey: 'AIza-test' } });
     ai.choices.main = 'google';
     companion['GET /chatgpt'] = { json: IN };
+    companion['GET /chatgpt/v1/models'] = { json: { models: [] } };
+    const none = signInPlan();
+    await vi.advanceTimersByTimeAsync(2000);
+    await none;
+    expect(plan).toMatchObject({ state: 'in', usable: true });
+    expect(ai.choices.main).toBe('google');
+
     companion['GET /chatgpt/v1/models'] = { json: { models: [{ slug: 'a-model-of-tomorrow' }] } };
     const done = signInPlan();
     await vi.advanceTimersByTimeAsync(2000);
     await done;
-    expect(plan).toMatchObject({ state: 'in', usable: true });
     expect(ai.choices.planModels).toEqual(['a-model-of-tomorrow']);
-    expect(ai.choices.main).toBe('google');
+    expect(ai.choices.main).toBe('chatgpt');
   });
 
   it('leaves the main provider alone when the plan is only read, as the screen does each time it opens', async () => {
@@ -212,22 +218,23 @@ describe('the ChatGPT sign-in', () => {
   });
 });
 
-describe('a plan that fills no Role', () => {
+describe('a plan whose models Knowsis does not know', () => {
   const tomorrow = { provider: 'chatgpt' as const, model: 'a-model-of-tomorrow' };
-  const claude = { provider: 'anthropic' as const, model: 'claude-sonnet-5-5' };
+  const gemini = { provider: 'google' as const, model: 'gemini-4-hydrogen' };
+  const NOTE = 'Knowsis does not know whether this plan’s models read images, so Automatic gives none of them the verifier or vision. If one of them reads images, pick it for those Roles in the Roles table below.';
 
-  it('says to pick a plan model for each Role when Automatic fills none with the plan and no Role names one', () => {
+  it('says why the verifier or vision is empty when only the plan could fill it', () => {
     Object.assign(plan, { state: 'in', usable: true });
     ai.choices.planModels = ['a-model-of-tomorrow'];
-    expect(unplacedNote({})).toBe('Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.');
-    // Another Connection filling the Roles does not make the plan used.
-    expect(unplacedNote({ writer: claude })).toBe(unplacedNote({}));
+    expect(unplacedNote({ writer: tomorrow })).toBe(NOTE);
+    // A key that fills one of them leaves the other empty.
+    expect(unplacedNote({ writer: tomorrow, verifier: gemini })).toBe(NOTE);
   });
 
-  it('says nothing once a Role names a plan model, when Automatic can fill a Role with the plan, or when no Role can use it', () => {
+  it('says nothing once both name a model, when the plan lists a model Knowsis knows, or when no Role can use the plan', () => {
     Object.assign(plan, { state: 'in', usable: true });
     ai.choices.planModels = ['a-model-of-tomorrow'];
-    expect(unplacedNote({ writer: claude, verifier: tomorrow })).toBeUndefined();
+    expect(unplacedNote({ writer: tomorrow, verifier: tomorrow, vision: gemini })).toBeUndefined();
     ai.choices.planModels = ['a-model-of-tomorrow', 'gpt-6-luna'];
     expect(unplacedNote({})).toBeUndefined();
     // An empty list and a sign-in without plan usage have notes of their own.

@@ -1,7 +1,7 @@
 import { Role } from '@knowsis/core';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { MODELS, type ModelInfo, PRESETS, ProviderId, type Roles, familyOf, findModel } from './catalog.ts';
+import { MODELS, type ModelChoice, type ModelInfo, PRESETS, ProviderId, type Roles, familyOf, findModel } from './catalog.ts';
 import { SAME_FAMILY_WARNING, automaticRoles } from './automatic.ts';
 import { createGateway } from './gateway.ts';
 
@@ -13,6 +13,12 @@ const auto = (connected: ReadonlySet<Provider>) => automaticRoles(connected, { l
 /** What a Role needs, read from the catalog: the transcriber hears audio, vision and the verifier read images, the Companion only transcribes. */
 const fits = (m: ModelInfo, role: Role) =>
   role === 'transcriber' ? m.inputs.includes('audio') : m.provider !== 'companion' && ((role !== 'vision' && role !== 'verifier') || m.inputs.includes('image'));
+/** The Roles whose requests need no image or audio read: the only ones a model Knowsis does not know may fill. */
+const TEXT = ['planner', 'writer', 'coder', 'fast'] as const;
+const readsEnough = (c: ModelChoice, role: Role) => {
+  const known = findModel(c);
+  return known ? fits(known, role) : (TEXT as readonly Role[]).includes(role);
+};
 /** The catalogued models the connected providers offer for a Role. */
 const offered = (connected: ReadonlySet<Provider>, role: Role) => MODELS.filter((m) => connected.has(m.provider) && fits(m, role));
 
@@ -191,9 +197,10 @@ describe('automaticRoles: named cases', () => {
     expect(automaticRoles(new Set<Provider>())).toMatchObject({ mains: [], main: undefined });
   });
 
-  it('counts the plan and a model server only when they list a model that writes', () => {
+  it('counts the plan and a model server when they list any model, known to Knowsis or not, and not before', () => {
     const both = new Set<Provider>(['chatgpt', 'local', 'anthropic']);
-    expect(automaticRoles(both, { planModels: ['a-model-of-tomorrow'], localModels: [] }).mains).toEqual(['anthropic']);
+    expect(automaticRoles(both, { planModels: [], localModels: [] }).mains).toEqual(['anthropic']);
+    expect(automaticRoles(both, { planModels: ['a-model-of-tomorrow'], localModels: ['phi4:14b'] }).mains).toEqual(['chatgpt', 'anthropic', 'local']);
     expect(automaticRoles(both, { planModels: ['gpt-6-luna'], localModels: ['gpt-oss:20b'] }).mains).toEqual(['chatgpt', 'anthropic', 'local']);
   });
 
@@ -341,11 +348,26 @@ describe('automaticRoles: a model on your computer only when the server has it',
     }
   });
 
-  it.each(lists)('%s: in every combination each Role and each fallback reads what its Role needs', (_n, localModels) => {
+  it.each(lists)('%s: in every combination each Role, fallback and next model reads what its Role needs, and one Knowsis does not know fills only a Role that sends text', (_n, localModels) => {
     for (const connected of COMBINATIONS) {
-      const { roles, fallbacks } = automaticRoles(connected, localModels ? { localModels } : {});
-      for (const role of Role.options) for (const c of [roles[role], fallbacks[role]]) if (c) expect(fits(findModel(c)!, role), `${name(connected)} ${role}`).toBe(true);
+      const { roles, fallbacks, spares } = automaticRoles(connected, localModels ? { localModels } : {});
+      for (const role of Role.options) {
+        for (const c of [roles[role], fallbacks[role], ...(spares[role] ?? [])]) if (c) expect(readsEnough(c, role), `${name(connected)} ${role} ${c.model}`).toBe(true);
+      }
     }
+  });
+
+  it('a server that lists only models Knowsis does not know: the first it lists plans, writes, codes and does small jobs, and none checks or reads images', () => {
+    const r = automaticRoles(new Set(['local']), { localModels: ['llama3.2:3b', 'phi4:14b'] });
+    for (const role of TEXT) expect(r.roles[role], role).toEqual({ provider: 'local', model: 'llama3.2:3b' });
+    expect(r.spares.writer).toEqual([{ provider: 'local', model: 'phi4:14b' }]);
+    expect(missing(r)).toEqual(['verifier', 'transcriber', 'vision']);
+  });
+
+  it('a server with a model Knowsis knows after one it does not: the known one writes, and the other is next', () => {
+    const r = automaticRoles(new Set(['local']), { localModels: ['phi4:14b', 'gpt-oss:20b'] });
+    expect(r.roles.writer).toEqual({ provider: 'local', model: 'gpt-oss:20b' });
+    expect(r.spares.writer).toEqual([{ provider: 'local', model: 'phi4:14b' }]);
   });
 
   const cloud = ['anthropic', 'google', 'openai'] as const;
@@ -547,9 +569,27 @@ describe('automaticRoles: the ChatGPT plan', () => {
     }
   });
 
-  it.each(WITH_PLAN)('%s: a plan that lists no model Knowsis knows changes nothing for the other providers', (_n, connected) => {
-    for (const planModels of [[], ['a-model-of-tomorrow']]) {
-      expect(automaticRoles(connected, { localModels: LOCAL, planModels })).toEqual(auto(without(connected)));
+  it.each(WITH_PLAN)('%s: a plan that lists no model changes nothing for the other providers', (_n, connected) => {
+    expect(automaticRoles(connected, { localModels: LOCAL, planModels: [] })).toEqual(auto(without(connected)));
+  });
+
+  it.each(WITH_PLAN)('%s: a plan that lists only a model Knowsis does not know fills the Roles that send text with it, and no Role that reads images or hears audio', (_n, connected) => {
+    const r = automaticRoles(connected, { localModels: LOCAL, planModels: ['a-model-of-tomorrow'] });
+    const before = auto(without(connected));
+    for (const role of Role.options) {
+      if ((TEXT as readonly Role[]).includes(role)) expect(r.roles[role], role).toEqual({ provider: 'chatgpt', model: 'a-model-of-tomorrow' });
+      else {
+        expect(r.roles[role]?.provider, role).not.toBe('chatgpt');
+        expect(Boolean(r.roles[role]), role).toBe(Boolean(before.roles[role]));
+      }
     }
+  });
+
+  it('a plan that lists models Knowsis does not know before one it knows: the known one fills every Role it can, and the others are next for the Roles that send text', () => {
+    const r = automaticRoles(new Set<Provider>(['chatgpt']), { planModels: ['gpt-7-nova', 'gpt-6-luna', 'gpt-7-mini'] });
+    expect(r.roles.writer).toEqual({ provider: 'chatgpt', model: 'gpt-6-luna' });
+    expect(r.roles.verifier).toEqual({ provider: 'chatgpt', model: 'gpt-6-luna' });
+    expect(r.spares.writer).toEqual([{ provider: 'chatgpt', model: 'gpt-7-nova' }, { provider: 'chatgpt', model: 'gpt-7-mini' }]);
+    expect(r.spares.verifier).toBeUndefined();
   });
 });

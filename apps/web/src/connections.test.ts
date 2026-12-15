@@ -236,15 +236,16 @@ describe('the main provider, which Automatic runs on', () => {
     expect(ai.choices.main).toBe('google');
   });
 
-  it('is not taken by a model server that lists no model Knowsis knows, since Automatic cannot run on it and every Role would move to another way', async () => {
+  it('is taken by a model server that lists only a model Knowsis does not know, which writes, while a key keeps the verifier', async () => {
     Object.assign(ai.connections, { anthropic: { apiKey: 'sk-ant-unit' }, google: { apiKey: 'AIza-unit' } });
     ai.choices.main = 'google';
     testConnection.mockResolvedValueOnce({ ...ok, models: ['a-model-of-tomorrow'] });
     drafts.local = 'http://localhost:11434/v1';
     await saveLocal();
     expect(status('local')).toMatchObject({ text: 'Connected' });
-    expect(ai.choices.main).toBe('google');
-    expect(automatic.value.roles.writer?.provider).toBe('google');
+    expect(ai.choices.main).toBe('local');
+    expect(automatic.value.roles.writer).toEqual({ provider: 'local', model: 'a-model-of-tomorrow' });
+    expect(automatic.value.roles.verifier?.provider).not.toBe('local');
   });
 
   it('is taken by a key that failed its test and passes a later one, and by a model server that does so once it has the models', async () => {

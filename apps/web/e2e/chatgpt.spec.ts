@@ -81,13 +81,17 @@ test('a sign-in that does not allow plan usage is shown as one no Role can use',
   expect(await saved(page)).not.toHaveProperty('chatgpt');
 });
 
-test('a plan whose models Knowsis does not know says to pick one for each Role, until a Role names one', async ({ page }) => {
+test('a plan whose models Knowsis does not know writes with the first it lists, and says why the verifier and vision are empty until each names a model', async ({ page }) => {
   await companion(page, { ...IN }, { models: [{ slug: 'a-model-of-tomorrow', display_name: 'A model of tomorrow', visibility: 'list' }] });
   await page.goto('#/connections');
   await expect(card(page).getByText('Connected', { exact: true })).toBeVisible();
-  await expect(card(page).getByRole('status')).toHaveText('Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, pick one of its models for each Role in the Roles table below.');
-  await expect(page.getByLabel('Writer model')).toHaveValue('');
-  await page.getByLabel('Writer model').selectOption('chatgpt|a-model-of-tomorrow');
+  const note = 'Knowsis does not know whether this plan’s models read images, so Automatic gives none of them the verifier or vision. If one of them reads images, pick it for those Roles in the Roles table below.';
+  await expect(card(page).getByRole('status')).toHaveText(note);
+  await expect(page.getByLabel('Writer model')).toHaveValue('chatgpt|a-model-of-tomorrow');
+  await expect(page.getByLabel('Verifier model')).toHaveValue('');
+  await page.getByLabel('Verifier model').selectOption('chatgpt|a-model-of-tomorrow');
+  await expect(card(page).getByRole('status')).toHaveText(note);
+  await page.getByLabel('Vision model').selectOption('chatgpt|a-model-of-tomorrow');
   await expect(card(page).getByRole('status')).toHaveCount(0);
 });
 

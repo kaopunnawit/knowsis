@@ -1,5 +1,5 @@
 import { Role } from '@knowsis/core';
-import { MODELS, type ModelChoice, type ModelInfo, PRESETS, ProviderId, type Roles, type Spares, canRead, familyOf } from './catalog.ts';
+import { MODELS, type ModelChoice, type ModelInfo, PRESETS, ProviderId, type Roles, type Spares, canRead, familyOf, findModel } from './catalog.ts';
 
 /** ADR 0004: shown when the verifier shares the writer's family. */
 export const SAME_FAMILY_WARNING = 'Checks use the same family as the writer. A verifier from another family gives a stronger check.';
@@ -19,9 +19,13 @@ export type Automatic = Check & { main: ProviderId | undefined; mains: readonly 
 const FAMILY_RANK: Record<string, number> = { claude: 0, gpt: 1, gemini: 2 };
 /** Within one family, a direct key before a gateway service. A Record, so a new provider must be ranked. */
 const PROVIDER_RANK: Record<ProviderId, number> = { anthropic: 0, openai: 0, google: 0, local: 0, companion: 0, openrouter: 1, chatgpt: 1 };
-/** The main provider's models first, since Automatic does not mix providers, then by family, then direct before gateway. */
+/**
+ * The main provider's models first, since Automatic does not mix providers; then a model the catalog knows before one it
+ * does not, which keeps the order its Connection listed it in; then by family, then direct before gateway.
+ */
 const byRank = (main?: ProviderId) => (a: ModelChoice, b: ModelChoice) =>
   Number(b.provider === main) - Number(a.provider === main) ||
+  Number(!!findModel(b)) - Number(!!findModel(a)) ||
   (FAMILY_RANK[familyOf(a)] ?? 3) - (FAMILY_RANK[familyOf(b)] ?? 3) ||
   PROVIDER_RANK[a.provider] - PROVIDER_RANK[b.provider];
 /** Which provider runs Automatic when the person names none, or names one that cannot write: the ChatGPT plan, then a key in this order, then the computer. */
@@ -52,7 +56,8 @@ function candidates(role: Role, provider: ProviderId): ModelChoice[] {
  * Fills each Role from the connected providers. `localModels` are the ids the local server listed at its connection
  * test, tag included as the catalog writes them; a local model is offered only when it is named there, so with `local`
  * connected and an empty or missing list Automatic names no local model. `planModels` does the same for the ChatGPT plan.
- * Automatic runs on one provider: the `main` the person chose, or else the first of MAIN_ORDER that serves a writer. A
+ * A listed model the catalog does not know may fill only a Role that needs no image or audio read, since what it reads is
+ * not known. Automatic runs on one provider: the `main` the person chose, or else the first of MAIN_ORDER that serves a writer. A
  * Role goes to another provider only when the main one has no model for it, and the verifier leaves the writer's
  * family only for another model of the writer's own provider.
  */
@@ -61,8 +66,10 @@ export function automaticRoles(
   { localModels = [], planModels = [], main: wanted }: { localModels?: readonly string[]; planModels?: readonly string[]; main?: ProviderId | undefined } = {},
 ): Automatic {
   const providers = ProviderId.options.filter((p) => connected.has(p));
-  const served = (c: ModelChoice) => (c.provider === 'local' ? localModels : c.provider === 'chatgpt' ? planModels : [c.model]).includes(c.model);
-  const offered = (role: Role) => providers.flatMap((p) => candidates(role, p)).filter(served);
+  const listed = (p: ProviderId) => (p === 'local' ? localModels : p === 'chatgpt' ? planModels : undefined);
+  const served = (c: ModelChoice) => (listed(c.provider) ?? [c.model]).includes(c.model);
+  const unknown = (role: Role, provider: ProviderId) => (NEEDS[role] ? [] : (listed(provider) ?? []).filter((model) => !findModel({ provider, model })).map((model) => ({ provider, model })));
+  const offered = (role: Role) => providers.flatMap((p) => [...candidates(role, p), ...unknown(role, p)]).filter(served);
   const writers = offered('writer');
   const mains = MAIN_ORDER.filter((p) => writers.some((c) => c.provider === p));
   const main = wanted && mains.includes(wanted) ? wanted : mains[0];
