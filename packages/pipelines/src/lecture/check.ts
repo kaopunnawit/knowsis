@@ -106,7 +106,7 @@ export interface CheckDeps extends Halt {
   save: (job: LectureJob) => Promise<void>;
   /** A handout page as JPEG for the verifier; without it the verifier reads the page's text layer alone. */
   image?: (page: number) => Promise<Uint8Array>;
-  progress?: (text: string, fraction: number) => void;
+  progress?: (text: string, fraction?: number) => void;
   now?: () => Date;
 }
 

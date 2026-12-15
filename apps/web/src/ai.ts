@@ -1,6 +1,6 @@
 import type { Gateway } from '@knowsis/ai';
 import { automaticRoles } from '@knowsis/ai/automatic';
-import { Connections, ModelChoice, PRESETS, PROVIDERS, ProviderId, type Roles, describeChoice, findModel } from '@knowsis/ai/catalog';
+import { Connections, ModelChoice, PRESETS, PROVIDERS, ProviderId, type Roles, type Spares, describeChoice, findModel } from '@knowsis/ai/catalog';
 import { Role } from '@knowsis/core';
 import { computed, reactive, ref, toRaw, watch } from 'vue';
 import { z } from 'zod';
@@ -88,6 +88,14 @@ export const automaticRunsOn = computed(() => {
   return preset.value.id === AUTOMATIC_ID && mains.length > 1 && main ? PROVIDERS[main] : undefined;
 });
 export const roles = computed<Partial<Roles>>(() => ({ ...preset.value.roles, ...(judging.value ? {} : ai.choices.overrides) }));
+/**
+ * The models each of Automatic's own Roles may move to after a failure another model of its Connection may get past. A
+ * model the person picked by hand, and a named Preset's, are theirs: the Job stops with the model's own error instead.
+ */
+export const spares = computed<Spares>(() => {
+  if (judging.value || preset.value.id !== AUTOMATIC_ID) return {};
+  return Object.fromEntries(Object.entries(automatic.value.spares).filter(([role]) => !(role in ai.choices.overrides)));
+});
 /** Whether the Knowsis App, while it answers, transcribes: a lecture link is then fetched and transcribed on this computer (#61). */
 export const appTranscribes = computed(() => roles.value.transcriber?.provider === 'companion' && !!local.version);
 /** The Roles no model fills, in Role order. Worked out from `roles`, so it cannot disagree with it. */
@@ -144,12 +152,13 @@ export function choosePreset(id: string) {
   ai.choices.overrides = {};
 }
 
-/** A gateway for one Job, built from the current Connections and Roles. Loads the AI SDK on first use. */
+/** A gateway for one run of a Job, built from the current Connections and Roles. Loads the AI SDK on first use. */
 export async function gateway(): Promise<Gateway> {
   const { createGateway } = await import('@knowsis/ai');
   return createGateway({
     connections: judging.value ? HOSTED : structuredClone(toRaw(ai.connections)),
     roles: JSON.parse(JSON.stringify(roles.value)) as Partial<Roles>,
     fallbacks: preset.value.fallbacks,
+    spares: JSON.parse(JSON.stringify(spares.value)) as Spares,
   });
 }

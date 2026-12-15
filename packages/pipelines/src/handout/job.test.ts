@@ -102,13 +102,13 @@ describe('the numbers of a Job', () => {
   const base = newHandoutJob('h-1', source);
 
   it('has no time for a Job that kept none, and no cost for one with no logged calls', () => {
-    expect(jobNumbers(base)).toEqual({ ms: undefined, checked: 0, flags: 0, cost: { usd: 0, unpriced: [] } });
+    expect(jobNumbers(base)).toEqual({ ms: undefined, checked: 0, flags: 0, cost: { usd: 0, unpriced: [] }, stoodIn: [] });
   });
 
   it('adds the Stages up, counts the fact-check report and prices the logged calls', () => {
     const call = { at: '2026-12-05T10:00:00.000Z', stage: 'plan' as const, kind: 'call' as const, message: 'answered', model: 'local:llama3', tokens: { input: 9, output: 9 } };
     const odd = { ...call, model: 'openai:no-such-model' };
     const job = { ...base, spent: { inventory: 3000, plan: 5000 }, flags: [flag('a'), flag('b')], log: [call, odd] };
-    expect(jobNumbers(job)).toEqual({ ms: 8000, checked: 0, flags: 2, cost: { usd: 0, unpriced: ['openai:no-such-model'] } });
+    expect(jobNumbers(job)).toEqual({ ms: 8000, checked: 0, flags: 2, cost: { usd: 0, unpriced: ['openai:no-such-model'] }, stoodIn: [] });
   });
 });

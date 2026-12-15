@@ -25,6 +25,24 @@ export function download(name: string, content: Blob | string, type = 'text/plai
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+/**
+ * Opens a page the Studio made, a deck or a case to try, in a new tab. The Knowsis App's window opens no tabs, so there
+ * it covers the Studio until its Close button.
+ */
+export function openPage(url: string): void {
+  if (!IN_APP) {
+    window.open(url, '_blank');
+    return;
+  }
+  const over = document.createElement('dialog');
+  over.className = 'page-over';
+  over.innerHTML = '<form method="dialog"><button class="btn">Close</button></form><iframe title="The page"></iframe>';
+  over.querySelector('iframe')!.src = url;
+  over.addEventListener('close', () => over.remove());
+  document.body.append(over);
+  over.showModal();
+}
+
 export const fileStem = (job: HandoutJob) => slug(job.plan?.lecture?.title ?? job.title) || 'handout';
 
 async function dataUrl(blob: Blob): Promise<string> {
