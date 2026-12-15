@@ -7,7 +7,7 @@ import { CORS, SIGNED_OUT, advanced, openAdvanced, test } from './fixtures.ts';
 
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
 const QUESTION = 'How do you want to connect an AI?';
-const WAY = 'For most people. Uses your paid ChatGPT plan from OpenAI, such as Plus or Pro. It is your plan, not an API key. Needs the Knowsis App on this computer.';
+const WAY = 'For most people. Uses your paid ChatGPT plan from OpenAI, such as Plus or Pro. It is your plan, not an API key. The sign-in happens in the Knowsis App, which you download and open.';
 const STEPS_FOR = 'To let macOS open Knowsis App:';
 const SUMMARY = 'Advanced: API keys, local models, Presets and Roles';
 

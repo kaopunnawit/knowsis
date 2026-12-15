@@ -31,12 +31,12 @@ describe('a Windows visitor', () => {
 });
 
 describe('a Mac visitor', () => {
-  it.each([MAC_SAFARI, MAC_CHROME])('is offered the .dmg and the Mac steps, which say the Studio does not reach the App from Safari yet', (nav) => {
+  it.each([MAC_SAFARI, MAC_CHROME])('is offered the .dmg and the Mac steps, whichever browser it came from, since the Studio then runs in the App', (nav) => {
     const app = appDownload(nav);
     expect(app.href).toBe(`${RELEASE}/KnowsisApp-mac.dmg`);
     expect(app.words).toBe('Download it for Mac and open it');
     expect(app.button).toBe('Download the Knowsis App');
-    expect(app.firstRun).toContain('Chrome, Edge or Firefox, not from Safari yet');
+    expect(app.firstRun).not.toContain('Safari');
     expect(app.firstRun).toContain('Apple silicon');
     expect(app.firstRun).toContain('not notarized by Apple');
     // companion/README.md: the speech-to-text extra does not install on an Intel Mac, so the Studio does not send one to the source.

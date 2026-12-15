@@ -59,7 +59,6 @@ const BY_SYSTEM: Record<System, AppDownload> = {
     button: DOWNLOAD,
     firstRun:
       'It needs a Mac with Apple silicon (M1 or newer) and macOS 14 Sonoma or newer; an Intel Mac has no download yet. ' +
-      'On a Mac, Knowsis Studio reaches the Knowsis App from Chrome, Edge or Firefox, not from Safari yet. ' +
       'The download is not notarized by Apple, so the first time macOS says it cannot open Knowsis App.',
     stepsTitle: 'To let macOS open Knowsis App:',
     steps: [

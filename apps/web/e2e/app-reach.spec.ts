@@ -10,6 +10,8 @@ const BLOCKED = 'Your browser is blocking this page from reaching the Knowsis Ap
 const HOW = 'To allow it in Chrome, click the icon at the left of the address bar, choose Site settings, and set Apps on device (Local network access in an older Chrome) to Allow.';
 const ASKING = 'Your browser is asking whether this page may reach apps on this computer. Choose Allow so this page can reach the Knowsis App.';
 const NOT_RUNNING = 'The Knowsis App is not running on this computer.';
+// Where no App answers, the ChatGPT card and question send a person to the App, where the sign-in happens (ADR 0007).
+const GET_APP = 'The ChatGPT sign-in happens in the Knowsis App';
 
 const card = (page: Page) => page.getByRole('region', { name: 'Sign in with ChatGPT' });
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'How do you want to connect an AI?' });
@@ -42,7 +44,7 @@ test('a browser that blocks the page is named on AI connections and in the quest
   await page.goto('#/connections');
   await expect(card(page)).toContainText(BLOCKED);
   await expect(card(page)).toContainText(HOW);
-  await expect(card(page)).not.toContainText(NOT_RUNNING);
+  await expect(card(page)).not.toContainText(GET_APP);
   // The App may well be on this computer, so the card offers no download.
   await expect(card(page).locator('a.btn')).toHaveCount(0);
   await expect(card(page).getByRole('button', { name: 'Continue with ChatGPT' })).toBeDisabled();
@@ -52,7 +54,7 @@ test('a browser that blocks the page is named on AI connections and in the quest
   await page.getByRole('button', { name: 'Choose how to connect' }).click();
   await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
   await expect(dialog(page)).toContainText(`${BLOCKED} ${HOW}`);
-  await expect(dialog(page)).not.toContainText(NOT_RUNNING);
+  await expect(dialog(page)).not.toContainText(GET_APP);
   await expect(dialog(page).locator('a.btn')).toHaveCount(0);
 
   // The person chooses Allow in Site settings: the page finds the App with no reload.
@@ -78,14 +80,14 @@ test('a browser asking whether the page may reach this computer says so, not tha
   await page.route(COMPANION, () => {});
   await page.goto('#/connections');
   await expect(card(page)).toContainText(ASKING);
-  await expect(card(page)).not.toContainText(NOT_RUNNING);
+  await expect(card(page)).not.toContainText(GET_APP);
   await expect(card(page).locator('a.btn')).toHaveCount(0);
 
   // The question about how to connect, and the Lecture screen, say the same and offer no download.
   await page.getByRole('button', { name: 'Choose how to connect' }).click();
   await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
   await expect(dialog(page)).toContainText(ASKING);
-  await expect(dialog(page)).not.toContainText(NOT_RUNNING);
+  await expect(dialog(page)).not.toContainText(GET_APP);
   await expect(dialog(page).locator('a.btn')).toHaveCount(0);
   await dialog(page).getByRole('button', { name: 'Close' }).click();
   await expect(dialog(page)).toBeHidden();
@@ -109,7 +111,7 @@ test.describe('a browser that allows the page', () => {
   test('says the App is not running when none answers, as before', async ({ page }) => {
     await page.route(COMPANION, (route) => route.abort('connectionrefused'));
     await page.goto('#/connections');
-    await expect(card(page)).toContainText(NOT_RUNNING);
+    await expect(card(page)).toContainText(GET_APP);
     await expect(card(page).locator('a.btn')).toHaveCount(1);
   });
 });

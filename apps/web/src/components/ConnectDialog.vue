@@ -5,7 +5,7 @@ import LocalReport from './LocalReport.vue';
 import { automaticRunsOn, canWrite, missing, roles, stuck, unlisted } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
-import { REACH, detectCompanion, local, oldApp, oldAppCause } from '../companion.ts';
+import { GET_THE_APP, REACH, detectCompanion, local, oldApp, oldAppCause } from '../companion.ts';
 import { KEY_ROWS, type KeyProvider, OLLAMA_ADDRESS, drafts, report, save, saveLocal, setup, tests } from '../connections.ts';
 
 // `warn`: closing the question with nothing connected warns first, as it does until the tab chooses to look around.
@@ -109,7 +109,7 @@ const doneLine = computed(() =>
           <p v-if="local.reach">{{ REACH[local.reach] }}</p>
           <template v-else-if="local.checked && (!local.version || oldApp)">
             <p v-if="oldApp">{{ oldApp }}</p>
-            <p v-else>The Knowsis App is not running on this computer. {{ APP_DOWNLOAD.words }}, then come back to this page. {{ APP_DOWNLOAD.firstRun }}</p>
+            <p v-else>{{ GET_THE_APP }}</p>
             <template v-if="APP_DOWNLOAD.steps.length">
               <b>{{ APP_DOWNLOAD.stepsTitle }}</b>
               <ol class="first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>

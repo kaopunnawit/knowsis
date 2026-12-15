@@ -18,7 +18,7 @@ test.describe('a Windows visitor', () => {
     await noCompanion(page);
     await page.goto('#/connections');
     await expect(card(page).getByRole('link', { name: 'Download the Knowsis App' })).toHaveAttribute('href', `${RELEASE}/KnowsisApp.exe`);
-    await expect(card(page)).toContainText('Download it for Windows and open it, then reload this page.');
+    await expect(card(page)).toContainText('The ChatGPT sign-in happens in the Knowsis App, which shows Knowsis Studio in a window of its own. Download it for Windows and open it, then sign in there.');
     await expect(card(page)).toContainText('choose More info, then Run anyway');
     await expect(card(page)).not.toContainText('macOS');
     await expect(card(page).getByRole('listitem')).toHaveCount(0);
@@ -30,13 +30,13 @@ test.describe('a Windows visitor', () => {
 test.describe('a Mac visitor', () => {
   test.use({ userAgent: MAC });
 
-  test('is offered the .dmg and the Mac steps on AI connections, and told Safari does not reach the App yet', async ({ page }) => {
+  test('is offered the .dmg and the Mac steps on AI connections, with nothing about browsers', async ({ page }) => {
     await noCompanion(page);
     await page.goto('#/connections');
     await expect(card(page).getByRole('link', { name: 'Download the Knowsis App' })).toHaveAttribute('href', `${RELEASE}/KnowsisApp-mac.dmg`);
-    await expect(card(page)).toContainText('Download it for Mac and open it, then reload this page.');
+    await expect(card(page)).toContainText('The ChatGPT sign-in happens in the Knowsis App, which shows Knowsis Studio in a window of its own. Download it for Mac and open it, then sign in there.');
     await expect(card(page)).toContainText('Apple silicon');
-    await expect(card(page)).toContainText('Chrome, Edge or Firefox, not from Safari yet');
+    await expect(card(page)).not.toContainText('Safari');
     await expect(card(page).locator('b', { hasText: 'To let macOS open Knowsis App:' })).toBeVisible();
     await expect(card(page).getByRole('listitem')).toContainText([/Applications folder/, /System Settings/, /Privacy & Security/, /Open Anyway/, /Touch ID/]);
     await expect(card(page)).not.toContainText('Windows');
@@ -59,7 +59,8 @@ test.describe('a Mac visitor', () => {
     await noCompanion(page);
     await page.goto('#/lecture');
     await expect(page.getByRole('link', { name: 'Download it for Mac and open it' })).toHaveAttribute('href', `${RELEASE}/KnowsisApp-mac.dmg`);
-    await expect(page.getByText('not from Safari yet')).toBeVisible();
+    await expect(page.getByText('Apple silicon')).toBeVisible();
+    await expect(page.getByText('not from Safari yet')).toHaveCount(0);
     await expect(page.locator('b', { hasText: 'To let macOS open Knowsis App:' })).toBeVisible();
     await expect(page.getByRole('listitem').filter({ hasText: 'Open Anyway' })).toBeVisible();
   });

@@ -16,7 +16,7 @@ import LocalReport from '../components/LocalReport.vue';
 import { AUTOMATIC, ai, asking, automatic, automaticRunsOn, choosePreset, preset, roles } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, readPlan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
-import { REACH, local, oldApp } from '../companion.ts';
+import { GET_THE_APP, REACH, local, oldApp } from '../companion.ts';
 import { KEY_ROWS, type KeyProvider, connected, drafts, editing, remove, report, save, saveLocal, setup, status, test, tests } from '../connections.ts';
 import { judge, judging, signIn, signOut } from '../judge.ts';
 import { PROFILES, profileId } from '../profiles.ts';
@@ -116,7 +116,7 @@ const planStatus = computed(() =>
 );
 
 // The row's words when no App answers: what the browser said, when it stands in the way (#61), else how to get the App.
-const NO_APP = computed(() => (local.reach ? REACH[local.reach] : `The Knowsis App is not running on this computer. ${APP_DOWNLOAD.words}, then reload this page. ${APP_DOWNLOAD.firstRun}`));
+const NO_APP = computed(() => (local.reach ? REACH[local.reach] : GET_THE_APP));
 
 // The App is to be got, or got again: none answers, or the one that does is too old for the plan (companion.ts). Signing in waits for one that is not.
 const getApp = computed(() => local.checked && !local.reach && (!local.version || !!oldApp.value));
