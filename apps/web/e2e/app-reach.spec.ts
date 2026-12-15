@@ -23,7 +23,7 @@ async function app(page: Page) {
   await page.unroute(COMPANION);
   await page.route(COMPANION, (route) => {
     const path = new URL(route.request().url()).pathname;
-    const body = path === '/health' ? { ok: true, name: 'knowsis-companion', version: '0.1.0', runMode: 'Knowsis App' } : path === '/chatgpt' ? SIGNED_OUT : { gpus: [], auto: null, whisperCpp: [] };
+    const body = path === '/health' ? { ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' } : path === '/chatgpt' ? SIGNED_OUT : { gpus: [], auto: null, whisperCpp: [] };
     return route.fulfill({ json: body, headers: CORS });
   });
 }

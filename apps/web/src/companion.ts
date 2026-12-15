@@ -1,6 +1,7 @@
 import type { Segment } from '@knowsis/pipelines';
 import { COMPANION, runCompanionJob } from '@knowsis/pipelines/companion';
-import { reactive } from 'vue';
+import { computed, reactive } from 'vue';
+import { APP_DOWNLOAD } from './app-download.ts';
 
 export interface Capabilities {
   gpus: string[];
@@ -15,6 +16,26 @@ export interface Capabilities {
 type Reach = 'asking' | 'blocked';
 
 export const local = reactive<{ checked: boolean; version?: string; capabilities?: Capabilities; reach?: Reach }>({ checked: false });
+
+/**
+ * The first Knowsis App that answers a ChatGPT plan's request in full: 0.1.2 returns an empty answer for it (fixed in
+ * 0.1.3, #449), which a Stage reads as an answer in the wrong shape. Only the plan needs it; transcribing on this
+ * computer works with any App. Compared number by number, so 0.1.10 is newer than 0.1.3. A version that is not three
+ * numbers, such as a Companion run from source, is not called old.
+ */
+const PLAN_MIN_VERSION = '0.1.3';
+const numbers = (version: string) => (/^(\d+)\.(\d+)\.(\d+)/.exec(version) ?? []).slice(1).map(Number);
+
+/** What to tell a person whose Knowsis App is too old for the plan; absent while it is new enough, and while none answers. */
+export const oldApp = computed(() => {
+  const [have, need] = [numbers(local.version ?? ''), numbers(PLAN_MIN_VERSION)];
+  const at = have.findIndex((n, i) => n !== need[i]);
+  if (at < 0 || have[at]! > need[at]!) return undefined;
+  return (
+    `The Knowsis App on this computer is version ${local.version}, and making material on a ChatGPT plan needs ${PLAN_MIN_VERSION} or newer. ` +
+    `${APP_DOWNLOAD.words}, then reload this page. If an older copy of the App is still on this computer, quit it and remove it, so the new one is the one that opens.`
+  );
+});
 
 /** What every screen says in place of how to get the Knowsis App while the browser stands in the way. */
 export const REACH: Record<Reach, string> = {
