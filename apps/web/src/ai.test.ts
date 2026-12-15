@@ -165,3 +165,13 @@ it('runs Automatic on the main provider the person chose, falls back to the firs
   ai.choices.main = 'anthropic';
   expect(roles.value).toEqual(budget);
 });
+
+it('drops a stored model check it cannot read, and keeps every other choice, hand picks included', async () => {
+  const picked = { writer: { provider: 'local', model: 'llava:13b' } };
+  const kept = { 'local:phi4:14b': { reads: 'text', on: '2026-12-15', v: 1 } };
+  stored.set('synapse.ai', JSON.stringify({ preset: 'automatic', main: 'local', localModels: ['llava:13b'], overrides: picked, checks: { ...kept, 'local:llava:13b': { reads: 'images', on: 'yesterday', v: 1 } } }));
+  vi.resetModules();
+  const { ai: loaded } = await import('./ai.ts');
+  expect(loaded.choices).toMatchObject({ main: 'local', localModels: ['llava:13b'], overrides: picked });
+  expect(loaded.choices.checks).toEqual(kept);
+});

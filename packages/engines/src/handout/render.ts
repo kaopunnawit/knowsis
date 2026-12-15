@@ -93,7 +93,7 @@ export const inline = (text: string) => escapeHtml(text.trim()).replace(/\[\[(.+
 // letters only, and it comes after Arial, so Latin text keeps the template's faces. Semibold text (600) uses the bold file.
 const THAI = 'IBM Plex Sans Thai';
 const THAI_RANGE = 'U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC';
-const THAI_FACES = `/* ${THAI}: Copyright © 2017 IBM Corp. with Reserved Font Name "Plex", under the SIL Open Font License 1.1 (https://openfontlicense.org) */\n${([[400, thai400], [700, thai700]] as const)
+export const THAI_FACES = `/* ${THAI}: Copyright © 2017 IBM Corp. with Reserved Font Name "Plex", under the SIL Open Font License 1.1 (https://openfontlicense.org) */\n${([[400, thai400], [700, thai700]] as const)
   .map(([weight, url]) => `@font-face { font-family: "${THAI}"; font-weight: ${weight}; src: url("${url}") format("woff2"); unicode-range: ${THAI_RANGE} }\n`)
   .join('')}`;
 

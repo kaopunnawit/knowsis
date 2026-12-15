@@ -1,5 +1,5 @@
 import type { Answer, Gateway } from '@knowsis/ai';
-import { ModelChoice, describeChoice, familyOf } from '@knowsis/ai/catalog';
+import { ModelChoice, apart, describeChoice, familyOf } from '@knowsis/ai/catalog';
 import { JobEvent, SpecialtyProfile } from '@knowsis/core';
 import { type AnkiDeck, type QuestionBank, ankiDeck, questionBank, renderHandout } from '@knowsis/engines';
 import { CheckedVerdict, type ClaimGroup, doseFlag, noOtherFamily, verdictFlag, verifyClaims } from '@knowsis/factcheck';
@@ -105,12 +105,12 @@ const familyNamed = (named: string) => {
 
 /**
  * Whether a Verdict an earlier run made stands on a Claim no model of `families` may check. Older code let any family
- * check what a fallback wrote, so a Verdict by those families, or by a model the Job cannot name, does not; nor a
- * stand-in for a Claim no model of another family could check.
+ * check what a fallback wrote, so a Verdict by a family not known to differ from those, or by a model the Job cannot
+ * name, does not; nor a stand-in for a Claim no model of another family could check.
  */
 export function stillStands(verdict: CheckedVerdict, families: readonly string[] | undefined): boolean {
   const family = familyNamed(verdict.model);
-  return !noOtherFamily(verdict) && (!families?.length || (family !== undefined && !families.includes(family)));
+  return !noOtherFamily(verdict) && (!families?.length || (family !== undefined && families.every((f) => apart(family, f))));
 }
 
 const withIssues = (job: HandoutJob, stage: Stage, issues: Issue[]): HandoutJob => ({
