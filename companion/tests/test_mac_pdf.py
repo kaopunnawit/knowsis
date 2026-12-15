@@ -256,5 +256,21 @@ def test_every_page_box_s_large_picture_is_in_the_pdf(mac):
         return f"data:image/jpeg;base64,{base64.b64encode(bytes(picture.representationUsingType_properties_(AppKit.NSBitmapImageFileTypeJPEG, {}))).decode()}"
 
     pages = "".join(f'<div class="page"><img src="{red(2400, 1600)}" style="width: 100%"></div>' for _ in range(3))
-    pdf = on_the_main_loop(lambda: make_pdf(f"<style>@page {{ size: A4; margin: 0 }} .page {{ height: 297mm }}</style>{pages}", "http://127.0.0.1:9/"))
-    assert [colored_dots(pdf, page) > 1000 for page in range(3)] == [True, True, True]
+    page = f"<style>@page {{ size: A4; margin: 0 }} .page {{ height: 297mm }}</style>{pages}"
+    # In the App the window's web view has started WebKit before any PDF; a process's very first web view lost them all.
+    pdfs = on_the_main_loop(lambda: [make_pdf(page, "http://127.0.0.1:9/") for page in ("<p>x", page, page, page)][1:])
+    assert [[colored_dots(pdf, n) > 1000 for n in range(3)] for pdf in pdfs] == [[True] * 3] * 3
+
+
+def test_a_page_box_as_wide_as_its_page_stays_inside_the_page_rule_s_margins(mac):
+    """Chrome lays a page out as wide as the paper inside its @page margins, so a box of width 100% ends at the right one."""
+    import Foundation
+    import Quartz
+
+    from knowsis_companion.mac_pdf import make_pdf
+
+    page = '<style>@page { size: A4; margin: 20mm } .page { height: 50mm; text-align: right; font: 12pt Helvetica }</style><div class="page">END</div>'
+    pdf = on_the_main_loop(lambda: make_pdf(page, "http://127.0.0.1:9/"))
+    first = Quartz.PDFDocument.alloc().initWithData_(Foundation.NSData.dataWithBytes_length_(pdf, len(pdf))).pageAtIndex_(0)
+    end = first.selectionForRange_((first.string().index("END"), 3)).boundsForPage_(first)
+    assert 595.3 - 20 * 72 / 25.4 - 30 < end.origin.x + end.size.width <= 595.3 - 20 * 72 / 25.4 + 1
