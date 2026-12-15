@@ -1,6 +1,6 @@
-import { generateText } from 'ai';
-import { type Connections, PRESETS, type ProviderId } from './catalog.ts';
-import { type Problem, explain, languageModel, ollamaContext, sliderLabel, widenContext, widerContext } from './gateway.ts';
+import { type UserContent, generateText } from 'ai';
+import { CHECK_VERSION, type Connections, type ModelCheck, type ModelChoice, PRESETS, type ProviderId } from './catalog.ts';
+import { type Problem, explain, languageModel, ollamaContext, providerOptions, sliderLabel, widenContext, widerContext } from './gateway.ts';
 
 export type ConnectionTest =
   | { ok: true; model: string; ms: number; models?: string[] }
@@ -52,6 +52,71 @@ export async function testConnection(
     // The server did list its models, so what it lacks can still be named.
     return { ok: false, problem, message, ...(models ? { models } : {}) };
   }
+}
+
+/** The most models one round of model checks asks on a Connection, so a long list costs a bounded few requests. */
+export const CHECK_MAX = 6;
+/** How long each question of a model check may take: a model on the computer may first load from disk. */
+const CHECK_WAIT = 90_000;
+const CHECK_SYSTEM = 'Answer in as few words as you are asked for.';
+/** Colours no one names two ways, so a model that reads the picture names them as asked. */
+const COLOURS = ['red', 'green', 'blue', 'yellow', 'black', 'white'] as const;
+type Colour = (typeof COLOURS)[number];
+
+/** A 64 by 32 PNG whose left half is one plain colour and right half another, drawn by the browser. */
+async function twoHalves(left: Colour, right: Colour): Promise<Uint8Array> {
+  const canvas = new OffscreenCanvas(64, 32);
+  const pen = canvas.getContext('2d')!;
+  pen.fillStyle = left;
+  pen.fillRect(0, 0, 32, 32);
+  pen.fillStyle = right;
+  pen.fillRect(32, 0, 32, 32);
+  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+}
+
+/**
+ * Asks a model the catalog does not know the two questions of its model check (ADR 0004), once each and the way a Job's
+ * request goes (the plan through the Knowsis App): one word of text, then, only if it gave that word, the colours of a
+ * picture's two halves. Two colours of six, in order, are guessed one time in thirty. A question with no answer in time,
+ * or an error, is not passed. A cancel throws.
+ */
+export async function checkModel(
+  choice: ModelChoice,
+  connections: Connections,
+  { fetch, signal, picture = twoHalves, random = Math.random, today = new Date() }: { fetch?: typeof globalThis.fetch; signal?: AbortSignal; picture?: typeof twoHalves; random?: () => number; today?: Date } = {},
+): Promise<ModelCheck> {
+  const saw = (reads: ModelCheck['reads']): ModelCheck => ({ reads, on: today.toISOString().slice(0, 10), v: CHECK_VERSION });
+  const ask = async (content: UserContent): Promise<string | undefined> => {
+    signal?.throwIfAborted();
+    const wait = AbortSignal.timeout(CHECK_WAIT);
+    try {
+      const { text } = await generateText({
+        model: languageModel(choice, connections, fetch),
+        ...(choice.provider === 'chatgpt' ? {} : { system: CHECK_SYSTEM }),
+        messages: [{ role: 'user', content }],
+        providerOptions: providerOptions(choice, CHECK_SYSTEM),
+        maxOutputTokens: 2048,
+        maxRetries: 0,
+        abortSignal: signal ? AbortSignal.any([signal, wait]) : wait,
+      });
+      return text.toLowerCase();
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return undefined;
+    }
+  };
+  if (!/\bready\b/.test((await ask('Reply with the single word: ready')) ?? '')) return saw('nothing');
+  const left = COLOURS[Math.floor(random() * COLOURS.length)]!;
+  const others = COLOURS.filter((c) => c !== left);
+  const right = others[Math.floor(random() * others.length)]!;
+  const data = await picture(left, right).catch(() => undefined);
+  if (!data) return saw('text');
+  const said = await ask([
+    { type: 'text', text: 'This picture is two halves of plain colour. Name the colour of the left half, then of the right half: two words.' },
+    { type: 'file', data, mediaType: 'image/png' },
+  ]);
+  const named = said?.match(new RegExp(`\\b(${COLOURS.join('|')})\\b`, 'g')) ?? [];
+  return saw(named.length === 2 && named[0] === left && named[1] === right ? 'images' : 'text');
 }
 
 // What widenContext asks for: the text of a long lecture runs past 16,000 tokens.

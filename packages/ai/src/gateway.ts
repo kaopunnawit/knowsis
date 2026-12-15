@@ -469,7 +469,7 @@ export function languageModel(choice: ModelChoice, connections: Connections, fet
   }
 }
 
-function providerOptions(choice: ModelChoice, system?: string) {
+export function providerOptions(choice: ModelChoice, system?: string) {
   const { effort } = choice;
   switch (choice.provider) {
     case 'chatgpt':
