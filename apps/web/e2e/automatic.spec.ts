@@ -1,5 +1,5 @@
 import { type Page, expect } from '@playwright/test';
-import { CORS, DECK, HEME_PLAN, anthropicRouter, claudeJson, deckPdf, geminiJson, geminiRouter, openAdvanced, test } from './fixtures.ts';
+import { CORS, DECK, HEME_PLAN, anthropicRouter, claudeJson, deckPdf, geminiJson, geminiRouter, openAdvanced, planSays, test } from './fixtures.ts';
 
 const SAME_FAMILY = 'Checks use the same family as the writer. A verifier from another family gives a stronger check.';
 /** The Fact-check Stage's line when a Role is unfilled or a family is unknown. */
@@ -241,12 +241,6 @@ test('two keys: a plan Claude declines goes to Gemini, Automatic’s fallback, t
   expect(log).toContain('Claude Sonnet 5.5 declined; Knowsis retried it on Gemini 4 Neon.');
 });
 
-/** OpenAI's reply to a plan request, as the Companion passes it on. */
-const planSays = (data: unknown) => ({
-  id: 'resp_1', object: 'response', created_at: 1, status: 'completed', model: 'm',
-  output: [{ type: 'message', id: 'm1', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: typeof data === 'string' ? data : JSON.stringify(data), annotations: [] }] }],
-  usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
-});
 
 test('the ChatGPT plan: when GPT-6.2 Sol answers pages in the wrong shape, GPT-6 Luna writes them, the run says so, leaves GPT-6.2 Sol after its second failure, the handout finishes and names it, and the Claude key is never asked', async ({ page, browser }) => {
   await startWith(page, { connections: ANTHROPIC });
@@ -322,7 +316,7 @@ async function planWithOne(page: Page, model: string | string[], pictures: Array
     return writer({ request: () => route.request(), fulfill: ({ json }: { json: { content: Array<{ text: string }> } }) => say(JSON.parse(json.content[0]!.text)) } as never);
   });
 }
-const checked = (model: string, reads: 'text' | 'images') => ({ checks: { [`chatgpt:${model}`]: { reads, on: '2026-12-15', v: 1 } } });
+const checked = (model: string, reads: 'text' | 'images') => ({ checks: { [`chatgpt:${model}`]: { reads, on: '2026-12-15T09:00:00.000Z', v: 2 } } });
 
 test('a plan that lists only a model the catalog does not know, whose model check saw it name a picture’s colours: that model makes the whole handout, pictures included, and the handout names it', async ({ page, browser }) => {
   await startWith(page, { ai: checked('gpt-7-nova', 'images') });

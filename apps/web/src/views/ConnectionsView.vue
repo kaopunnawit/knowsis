@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  CHECK_VERSION,
   MODELS,
   type ModelChoice,
   PRESETS,
@@ -9,6 +10,7 @@ import {
   UNKNOWN_FAMILY_WARNING,
   describeChoice,
   findModel,
+  inputsOf,
   verifierFamily,
 } from '@knowsis/ai';
 import type { Role } from '@knowsis/core';
@@ -18,7 +20,7 @@ import { AUTOMATIC, ai, asking, automatic, automaticRunsOn, choosePreset, preset
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, readPlan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
 import { REACH, local, oldApp } from '../companion.ts';
-import { KEY_ROWS, type KeyProvider, connected, drafts, editing, remove, report, save, saveLocal, setup, status, test, tests } from '../connections.ts';
+import { CAVEAT, KEY_ROWS, type KeyProvider, checkModels, connected, drafts, editing, found, remove, report, save, saveLocal, setup, status, test, tests } from '../connections.ts';
 import { judge, judging, signIn, signOut } from '../judge.ts';
 import { PROFILES, profileId } from '../profiles.ts';
 import { TOKEN_URL, githubLogin, publishing } from '../publish.ts';
@@ -105,7 +107,30 @@ const githubStatus = computed(() =>
 
 // The ChatGPT sign-in is the Companion's, so the row has something to ask only once a Companion answers.
 watch(() => local.version, (version) => version && void readPlan().catch(() => undefined), { immediate: true });
-const planNote = computed(() => plan.note ?? unplacedNote(roles.value));
+// What the plan's model check found says why a Role is empty better than the general note does.
+const planNote = computed(() => plan.note ?? (found.chatgpt ? undefined : unplacedNote(roles.value)));
+/** The plan lists a model Knowsis does not know, so the card offers to check its models (again). */
+const planUnknown = computed(() => plan.usable && ai.choices.planModels.some((model) => !findModel({ provider: 'chatgpt', model })));
+/** "Checked by Knowsis on 15 Dec", on the person's own day, for a model only its check vouches for: the catalog's are not checked. */
+function checkedOn(choice: ModelChoice | undefined): string | undefined {
+  const check = choice && !findModel(choice) ? ai.choices.checks[`${choice.provider}:${choice.model}`] : undefined;
+  if (check?.v !== CHECK_VERSION || check.reads === 'nothing') return undefined;
+  return `Checked by Knowsis on ${new Date(check.on).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}${check.reads === 'text' ? ': text only' : ''}`;
+}
+/** A model picked by hand on a plan or server that the catalog does not know and no check has seen write: its Role offers to check it. */
+function unchecked(role: Role) {
+  const choice = roles.value[role];
+  // A check never makes a model a transcriber, so that Role is not offered one.
+  return role !== 'transcriber' && choice && (choice.provider === 'chatgpt' || choice.provider === 'local') && !findModel(choice) && !inputsOf(choice, ai.choices.checks) ? { ...choice, provider: choice.provider } : undefined;
+}
+/** The plan or server whose model a Role's Check this model asked, so the table says what it found. */
+const checkedHere = ref<'chatgpt' | 'local'>();
+function checkPick(role: Role) {
+  const choice = unchecked(role);
+  if (!choice) return;
+  checkedHere.value = choice.provider;
+  void checkModels(choice.provider, true, [choice.model]);
+}
 const planStatus = computed(() =>
   !local.version
     ? { cls: 'tag', text: 'Not connected' }
@@ -193,6 +218,7 @@ const ask = () => (asking.value = true);
         <p>{{ CHATGPT_WAY.who }}</p>
         <span v-if="plan.state === 'in'" class="meta">Signed in as {{ plan.email ?? 'your ChatGPT account' }}</span>
         <span v-if="planNote" class="meta" role="status">{{ planNote }}</span>
+        <span v-if="found.chatgpt" class="meta" role="status">{{ found.chatgpt.said }}</span>
         <p v-if="local.checked && !local.version">{{ NO_APP }}</p>
         <p v-else-if="oldApp">{{ oldApp }}</p>
         <template v-if="getApp && APP_DOWNLOAD.steps.length">
@@ -202,6 +228,7 @@ const ask = () => (asking.value = true);
       </div>
       <span :class="planStatus.cls">{{ planStatus.text }}</span>
       <a v-if="getApp" class="btn btn-primary" :href="APP_DOWNLOAD.href">{{ APP_DOWNLOAD.button }}</a>
+      <button v-if="planUnknown" class="btn" type="button" :disabled="found.chatgpt?.busy" @click="checkModels('chatgpt', true)">Check models</button>
       <button v-if="plan.state === 'in'" class="btn" type="button" aria-label="Sign out of ChatGPT" @click="signOutPlan">Sign out</button>
       <button v-else class="btn" :class="{ 'btn-primary': canSignIn }" type="button" :disabled="!canSignIn || plan.state === 'waiting'" @click="signInPlan">Continue with ChatGPT</button>
     </div>
@@ -277,6 +304,8 @@ const ask = () => (asking.value = true);
                     </option>
                   </optgroup>
                 </select>
+                <span v-if="checkedOn(roles[row.role])" class="tag">{{ checkedOn(roles[row.role]) }}</span>
+                <button v-else-if="unchecked(row.role)" class="btn" type="button" :disabled="found.chatgpt?.busy || found.local?.busy" @click="checkPick(row.role)">Check this model</button>
                 <template v-if="row.role === 'verifier'">
                   <span v-if="family === 'same'" class="v v-warn">Same family as the writer</span>
                   <span v-else-if="family === 'other'" class="v v-ok">Other family</span>
@@ -289,6 +318,9 @@ const ask = () => (asking.value = true);
         </tbody>
       </table>
     </div>
+    <p v-if="checkedHere && found[checkedHere]" class="meta" role="status">{{ found[checkedHere]?.said }}</p>
+    <p v-else-if="ROLE_ROWS.some((r) => unchecked(r.role))" class="meta">Knowsis has not checked a model picked here, so it is sent no picture. Check this model asks it a few tiny questions to see whether it reads images.</p>
+    <p v-if="ROLE_ROWS.some((r) => checkedOn(roles[r.role])) && !(checkedHere && found[checkedHere]?.said.includes(CAVEAT))" class="meta">{{ CAVEAT }}</p>
     <p v-if="familyWarning" class="inset" role="status">{{ familyWarning }}</p>
   </section>
 
@@ -340,6 +372,7 @@ const ask = () => (asking.value = true);
               <button class="btn" type="submit">Save and test</button>
             </form>
             <LocalReport :report="report('local')" :setup="setup" />
+            <span v-if="found.local" class="meta" role="status">{{ found.local.said }}</span>
           </div>
           <span :class="status('local').cls">{{ status('local').text }}</span>
           <button v-if="ai.connections.local" class="btn" type="button" @click="remove('local')">Forget</button>

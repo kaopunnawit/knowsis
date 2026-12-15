@@ -123,15 +123,16 @@ export function describeChoice(choice: ModelChoice): string {
 }
 
 /**
- * What a model the catalog does not know showed when Knowsis asked it two tiny questions once (probe.ts): no usable
- * answer, one word of text, or also the colours of a small picture. `on` is the day it was asked; `v` the questions' version.
+ * What a model the catalog does not know showed at its last model check (probe.ts): no usable answer, one word of text, or
+ * also the colours of test pictures. `on` is when it was asked; `late`, how many checks in a row got no answer in time,
+ * which is not a wrong answer; `v` the questions' version.
  */
-export const ModelCheck = z.object({ reads: z.enum(['nothing', 'text', 'images']), on: z.iso.date(), v: z.number().int() });
+export const ModelCheck = z.object({ reads: z.enum(['nothing', 'text', 'images']), on: z.iso.datetime(), late: z.number().int().positive().optional(), v: z.number().int() });
 export type ModelCheck = z.infer<typeof ModelCheck>;
 /** Each model's check, by "provider:model". */
 export type ModelChecks = Partial<Record<string, ModelCheck>>;
 /** The version of the check's questions. Raising it asks every model again; until then an older check counts for nothing. */
-export const CHECK_VERSION = 1;
+export const CHECK_VERSION = 2;
 
 /**
  * What a model reads: the catalog's inputs, else what its current check showed (`images`: images, `text`: text only);
