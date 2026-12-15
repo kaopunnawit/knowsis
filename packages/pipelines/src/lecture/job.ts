@@ -77,7 +77,7 @@ export async function runLecture(job: LectureJob, given: LectureDeps): Promise<L
         } catch (error) {
           // A video Gemini cannot open (unlisted, private, removed) fails on the first window.
           if (i === 0 && error instanceof GatewayError && CANNOT_READ.has(error.problem)) {
-            throw new GatewayError(error.problem, `${error.message} ${NOT_PUBLIC}`, error.provider);
+            throw Object.assign(new GatewayError(error.problem, `${error.message} ${NOT_PUBLIC}`, error.provider), { asked: error.asked });
           }
           throw error;
         }

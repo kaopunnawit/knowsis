@@ -207,4 +207,37 @@ describe('a Stage whose model fails in a way another model of its Connection may
     expect(answer.model.model).toBe('gpt-6.2-astra');
     expect(jobNumbers({ spent: {}, flags: [], reviews: [], log: logAnswers('pages', [answer], new Date(), 't1') }).cost.usd).toBeCloseTo(0.72 + 1.44);
   });
+
+  it('on an OpenAI key, counts in the Job what a page every model failed cost before the Stage stops, and a Continue adds only what it cost', async () => {
+    const automatic = automaticRoles(new Set(['openai']));
+    let broken = true;
+    const asked: string[] = [];
+    const fetch = (async (_: RequestInfo | URL, init?: RequestInit) => {
+      const body = String(init?.body);
+      asked.push((JSON.parse(body) as { model: string }).model);
+      const usage = { input_tokens: 20_000, output_tokens: 8_000, total_tokens: 28_000 };
+      return new Response(JSON.stringify({ ...planSays(broken && writing(body) ? '{"sections":' : JSON.stringify(reply(body))), usage }), { headers: { 'content-type': 'application/json' } });
+    }) as typeof globalThis.fetch;
+    let saved = toWrite();
+    const deps = () => ({
+      gateway: createGateway({ connections: { openai: { apiKey: 'sk-test' } }, roles: automatic.roles, spares: automatic.spares, fetch }),
+      pdf: async () => new Uint8Array(),
+      image: async () => new Uint8Array([1]),
+      save: async (job: HandoutJob) => void (saved = job),
+      measure: async () => ({ overflow: [], diagramErrors: [] }),
+    });
+    // An ask at 20k tokens in and 8k out, at a model's list price in dollars per million tokens in and out.
+    const ask = (input: number, output: number) => (20_000 * input + 8_000 * output) / 1e6;
+
+    await expect(runHandout(toWrite(), deps())).rejects.toMatchObject({ problem: 'bad-output' });
+    expect(asked).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.2-astra', 'gpt-6-luna', 'gpt-6-luna']);
+    const failed = 2 * (ask(2, 10) + ask(8, 40) + ask(0.1, 0.5));
+    expect(jobNumbers(saved).cost.usd).toBeCloseTo(failed);
+
+    broken = false;
+    asked.length = 0;
+    const done = await runHandout(saved, deps());
+    expect(new Set(asked)).toEqual(new Set(['gpt-6.2-sol']));
+    expect(jobNumbers(done).cost.usd).toBeCloseTo(failed + asked.length * ask(2, 10));
+  });
 });

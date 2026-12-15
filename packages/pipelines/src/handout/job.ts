@@ -14,7 +14,7 @@ import { planTopics } from './plan.ts';
 import { HandoutJob, Issue, type RunStage, type Stage, nextStage } from './schema.ts';
 import { LectureSource } from './source.ts';
 import { type Halt, halting } from '../halt.ts';
-import { timeStage } from '../spent.ts';
+import { leftLines, timeStage } from '../spent.ts';
 import { isMock, placeStations, splitStations, spotLabel, stationId } from './spots.ts';
 
 // The Job's schema and what it waits for are in schema.ts, which a list of Jobs imports without this Stage code.
@@ -70,7 +70,7 @@ export function logAnswers(stage: Stage, answers: Answer<unknown>[], now: Date, 
     const model = named(answer.model);
     const event = (kind: JobEvent['kind'], message: string, more: Partial<JobEvent> = {}): JobEvent => ({ at, stage, kind, message, model, ...more, ...(unit ? { unit } : {}) });
     const own = answer.moved && { from: named(answer.moved.own), role: answer.moved.role };
-    const moves = (answer.moved?.left ?? []).map((m) => event('fallback', m.note, { ...own, model: named(m.from), ...(m.usage ? { tokens: m.usage } : {}) }));
+    const moves = answer.moved ? leftLines(answer.moved, stage, at, unit) : [];
     const call = event('call', `${describeChoice(answer.model)} answered`, { tokens: answer.usage, ...(own && !answer.fellBack && own.from !== model ? own : {}) });
     if (!answer.fellBack) return [...moves, call];
     const why = answer.fellBack.by === 'provider' ? 'the provider retried it on' : 'Knowsis retried it on';

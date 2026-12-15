@@ -1,4 +1,5 @@
-import { listCost } from '@knowsis/ai/catalog';
+import { type ModelChoice, listCost } from '@knowsis/ai/catalog';
+import { GatewayError, type Moved } from '@knowsis/ai/contract';
 import { type Flag, type JobEvent, type Review, type Role } from '@knowsis/core';
 import { type CheckedVerdict, factcheckReport } from '@knowsis/factcheck';
 import { z } from 'zod';
@@ -9,9 +10,10 @@ export const spentField = <S extends string>(stages: readonly [S, ...S[]]) =>
 
 /**
  * Runs one Stage and stamps its time on the Job. Every save inside the Stage carries the time so far, so a turn that
- * ends partway keeps what it ran up to its last save, and a resumed turn adds to it.
+ * ends partway keeps what it ran up to its last save, and a resumed turn adds to it. A request that got no answer still
+ * cost what its models billed: their lines go on the Stage's last save before the error goes on.
  */
-export async function timeStage<S extends string, J extends { spent: Partial<Record<S, number>> }, D extends { save: (job: J) => Promise<void>; now?: () => Date }>(
+export async function timeStage<S extends string, J extends { spent: Partial<Record<S, number>>; log: JobEvent[] }, D extends { save: (job: J) => Promise<void>; now?: () => Date }>(
   job: J,
   stage: S,
   deps: D,
@@ -21,8 +23,21 @@ export async function timeStage<S extends string, J extends { spent: Partial<Rec
   const began = clock();
   const had = job.spent[stage] ?? 0;
   const stamp = (j: J): J => ({ ...j, spent: { ...j.spent, [stage]: had + Math.max(0, clock() - began) } });
-  return stamp(await run({ ...deps, save: (j) => deps.save(stamp(j)) }));
+  let saved = job;
+  try {
+    return stamp(await run({ ...deps, save: (j) => deps.save(stamp((saved = j))) }));
+  } catch (error) {
+    const billed = error instanceof GatewayError && error.asked ? leftLines(error.asked, stage, new Date(clock()).toISOString()).filter((e) => e.tokens) : [];
+    if (billed.length) await deps.save(stamp({ ...saved, log: [...saved.log, ...billed] }));
+    throw error;
+  }
 }
+
+const named = (c: ModelChoice) => `${c.provider}:${c.model}`;
+
+/** The log lines of the models a request left (gateway.ts), each with what its asks cost, `from` the Role's own model. */
+export const leftLines = ({ own, role, left }: Moved, stage: string, at: string, unit?: string): JobEvent[] =>
+  left.map((m) => ({ at, stage, kind: 'fallback', message: m.note, model: named(m.from), from: named(own), role, ...(m.usage ? { tokens: m.usage } : {}), ...(unit ? { unit } : {}) }));
 
 /**
  * What a finished Job took: time in Stages, claims checked (none for a Job without Verdicts), Flags raised, the model
