@@ -50,3 +50,14 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - Repository: KAOPUNnawit/knowsis.
 - Besides the triage labels, every ticket carries one machine label: `mac-ok` (no GPU needed) or `pc-only` (needs the RX 9070 XT PC).
 - Specs carry the `spec` label; the pitch work sits in the milestone "Pitch MVP (13 Dec)".
+
+## Share requests
+
+A student asks to be listed on the Examples screen with the "Share study material" form (`.github/ISSUE_TEMPLATE/share.yml`). The Studio links to it after a publish and from "Shared by students". Nothing is listed until the owner does these steps:
+
+1. Open the request and its page link (and its PDF link, if it has one). Check that the page opens, matches its kind and title, and shows no patient or personal details. If not, say so in the request and stop.
+2. Add an entry to `shared` in `data/gallery.json`: the form's answers as `id` (lower-case letters, digits and hyphens), `kind`, `title`, `line`, `url`, optional `pdf`, `term` and `course`, plus `by` (the name to show) and `added` (today, as `2026-12-14`).
+3. Run `pnpm build:gallery <id>` (it needs the network and Playwright's Chromium) and commit the new `apps/web/public/gallery/<id>.jpg`.
+4. Open a PR that says `Closes #<request>`. `pnpm check` fails when the entry is malformed, its id is used twice or its thumbnail is missing.
+
+To take an entry down, delete it from `shared` and delete its thumbnail. A listed page is the student's own and can change after it was approved.
