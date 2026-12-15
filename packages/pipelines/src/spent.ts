@@ -38,8 +38,8 @@ export function jobNumbers(job: { spent: Partial<Record<string, number>>; verdic
   const times = Object.values(job.spent);
   const { checked, flags } = factcheckReport(job.verdicts ?? [], job.flags, job.reviews);
   const stoodIn = new Map<string, { from: string; to: string; times: number }>();
-  for (const { from, model: to } of job.log) {
-    if (!from || !to) continue;
+  for (const { kind, from, model: to } of job.log) {
+    if (kind !== 'call' || !from || !to) continue;
     const pair = stoodIn.get(`${from} ${to}`) ?? { from, to, times: 0 };
     stoodIn.set(`${from} ${to}`, { ...pair, times: pair.times + 1 });
   }

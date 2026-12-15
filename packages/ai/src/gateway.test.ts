@@ -318,8 +318,11 @@ describe('gateway', () => {
     const replies = [claude('{"title": "Heme"}'), claude(json(topic))];
     const { fetch } = fakeFetch(() => ({ json: replies.shift() ?? claude('not json') }));
     const gateway = createGateway({ connections, roles: best.roles, fetch });
-    expect((await gateway.generate(request)).data).toEqual(topic);
-    await expect(gateway.generate(request)).rejects.toMatchObject({ problem: 'bad-output' });
+    const answer = await gateway.generate(request);
+    expect(answer.data).toEqual(topic);
+    // Both asks were billed, so the answer counts both.
+    expect(answer.usage).toEqual({ input: 20, output: 10 });
+    await expect(gateway.generate(request)).rejects.toMatchObject({ problem: 'bad-output', usage: { input: 20, output: 10 } });
   });
 
   it('asks for a key when the Role’s provider is not connected', async () => {
@@ -353,7 +356,7 @@ describe('a model that fails in a way another model of its Connection may get pa
     const answer = await plan({ writer: [luna] }, fetch).generate({ ...request, moving: (note) => heard.push(note) });
 
     const note = 'GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.';
-    expect(answer).toMatchObject({ data: topic, model: luna, moved: [{ from: sol, note }] });
+    expect(answer).toMatchObject({ data: topic, model: luna, moved: { own: sol, role: 'writer', left: [{ from: sol, note, usage: { input: 10, output: 2 } }] } });
     expect(heard).toEqual(['asked gpt-6.2-sol', 'asked gpt-6.2-sol', note, 'asked gpt-6-luna']);
     expect(seen.every((s) => s.url.startsWith(PLAN))).toBe(true);
   });
@@ -388,7 +391,8 @@ describe('a model that fails in a way another model of its Connection may get pa
     );
     const answer = await createGateway({ connections, roles: { writer: own }, spares: { writer: [next] }, fetch }).generate(request);
 
-    expect(answer).toMatchObject({ model: next, moved: [{ from: own, note: 'GPT-6.2 Astra was not found, so Knowsis asked GPT-6 Luna.' }] });
+    expect(answer).toMatchObject({ model: next, moved: { own, left: [{ from: own, note: 'GPT-6.2 Astra was not found, so Knowsis asked GPT-6 Luna.' }] } });
+    expect(answer.moved!.left[0]!.usage).toBeUndefined();
     expect(seen.map((s) => new URL(s.url).host)).toEqual(['api.openai.com', 'api.openai.com']);
   });
 

@@ -67,7 +67,7 @@ function builtSlides(job: CaseJob): [CaseSlide, CaseSlide] {
   const name = (source: string) => job.sources.find((s) => s.id === source)?.name ?? (job.opened.find((o) => o.url === source)?.title.trim() || source);
   const link = (s: string) => { const u = new URL(s); return u.protocol === 'https:' ? `<a>${u.href}</a>` : u.href; };
   const pages = (source: string) => cited.filter((r) => r.source === source).map((r) => r.page).sort((a, b) => a - b).join(', ');
-  const model = job.log.find((e) => e.stage === 'slides')?.model?.split(':')[1] ?? 'AI';
+  const model = job.log.find((e) => e.stage === 'slides' && e.kind === 'call')?.model?.split(':')[1] ?? 'AI';
   return [
     {
       id: 'sources',

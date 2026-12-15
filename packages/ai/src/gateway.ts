@@ -4,10 +4,10 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { delay } from '@ai-sdk/provider-utils';
 import type { Role } from '@knowsis/core';
-import { APICallError, NoObjectGeneratedError, Output, generateText, type LanguageModel, type UserContent } from 'ai';
+import { APICallError, NoObjectGeneratedError, Output, generateText, type LanguageModel, type LanguageModelUsage, type UserContent } from 'ai';
 import { z } from 'zod';
 import { type Connections, MODELS, type ModelChoice, PROVIDERS, type ProviderId, type Roles, type Spares, canRead, describeChoice, familyOf, findModel } from './catalog.ts';
-import { type Answer, type BrowseRequest, type Gateway, GatewayError, type GenerateRequest, type Move, OpenedPage, type Part, type PdfPage, type Problem } from './contract.ts';
+import { type Answer, type BrowseRequest, type Gateway, GatewayError, type GenerateRequest, type Move, OpenedPage, type Part, type PdfPage, type Problem, type Usage } from './contract.ts';
 
 export * from './contract.ts';
 
@@ -63,7 +63,22 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
   const ranOut = (choice: ModelChoice) =>
     new GatewayError('bad-output', `${describeChoice(choice)} ran out of room before it finished its answer. Try a smaller request, or pick another model for this Role.`, choice.provider);
 
+  /** Asks one model, twice when its first answer has the wrong shape. A failure carries what the asks cost, as the answer does. */
   async function call<T>(choice: ModelChoice, request: GenerateRequest<T>): Promise<Answer<T>> {
+    const usage: Usage = { input: 0, output: 0 };
+    const bill = (used?: LanguageModelUsage) => {
+      usage.input += used?.inputTokens ?? 0;
+      usage.output += used?.outputTokens ?? 0;
+    };
+    try {
+      return { ...(await ask(choice, request, bill)), usage };
+    } catch (error) {
+      if (error instanceof GatewayError && usage.input + usage.output) error.usage = usage;
+      throw error;
+    }
+  }
+
+  async function ask<T>(choice: ModelChoice, request: GenerateRequest<T>, bill: (used?: LanguageModelUsage) => void): Promise<Omit<Answer<T>, 'usage'>> {
     const content = toContent(request.content, choice, await sees(choice, request.content, request.signal));
     // Asked at most once per request, however often the answer is read back.
     let asked: Promise<number | undefined> | undefined;
@@ -90,6 +105,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
         break;
       } catch (error) {
         if (!NoObjectGeneratedError.isInstance(error)) throw explain(error, choice);
+        bill(error.usage);
         await refuseCut(choice, request.system, content, error.usage?.inputTokens, whole, request.signal);
         if (error.finishReason === 'content-filter') {
           throw new GatewayError('refused', `${describeChoice(choice)} declined this request.`, choice.provider);
@@ -105,6 +121,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
         throw new GatewayError('bad-output', `${describeChoice(choice)} returned an answer in the wrong shape twice.${cut} Try again, or pick another model for this Role.`, choice.provider);
       }
     }
+    bill(result.usage);
     if (result.finishReason === 'content-filter') {
       throw new GatewayError('refused', `${describeChoice(choice)} declined this request.`, choice.provider);
     }
@@ -121,7 +138,6 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       data,
       model: served ? { provider: choice.provider, model: served } : choice,
       ...(served ? { fellBack: { from: choice, by: 'provider' as const } } : {}),
-      usage: { input: result.usage.inputTokens ?? 0, output: result.usage.outputTokens ?? 0 },
     };
   }
 
@@ -179,7 +195,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       if (!primary) throw new GatewayError('same-family', `No model in this Preset comes from a family other than ${avoid?.join(' or ')}.`, own.provider);
       // Only the Role's own model moves, and never to a model of a family the request avoids.
       const next = sameModel(primary, own) ? (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c))) : [];
-      const moved: Move[] = [];
+      const left: Move[] = [];
       for (let choice = primary; ; ) {
         let answer: Answer<T>;
         try {
@@ -190,14 +206,14 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
           if (to) {
             const note = `${describeChoice(choice)} ${error.problem === 'no-model' ? 'was not found' : 'did not give a usable answer'}, so Knowsis asked ${describeChoice(to)}.`;
             request.moving?.(note);
-            moved.push({ from: choice, note });
+            left.push({ from: choice, note, ...(error.usage ? { usage: error.usage } : {}) });
             choice = to;
             continue;
           }
-          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice)) throw moved.length ? tried([...moved.map((m) => m.from), choice], error) : error;
+          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice)) throw left.length ? tried([...left.map((m) => m.from), choice], error) : error;
           answer = { ...(await call(fallback, request)), fellBack: { from: choice, by: 'knowsis' } };
         }
-        return moved.length ? { ...answer, moved } : answer;
+        return left.length ? { ...answer, moved: { own, role, left } } : answer;
       }
     },
   };

@@ -59,18 +59,19 @@ export function newHandoutJob(
 const named = (choice: ModelChoice) => `${choice.provider}:${choice.model}`;
 
 /**
- * Turns gateway Answers into log lines, so the Job shows every model that answered and every fallback. The moves an
- * answer took to other models of the Role's Connection are one fallback line, `from` the Role's own model. A writer's
- * Answers name the `unit` they became, such as "t2", so the fact-check knows who wrote it.
+ * Turns gateway Answers into log lines, so the Job shows every model that answered, every fallback and what each cost.
+ * Each model a request left for another of the Role's Connection is a fallback line with what its asks cost, `from` the
+ * Role's own model; so is the call line of a model that answered in its place. A writer's Answers name the `unit` they
+ * became, such as "t2", so the fact-check knows who wrote it.
  */
 export function logAnswers(stage: Stage, answers: Answer<unknown>[], now: Date, unit?: string): JobEvent[] {
   return answers.flatMap((answer) => {
     const at = now.toISOString();
     const model = named(answer.model);
     const event = (kind: JobEvent['kind'], message: string, more: Partial<JobEvent> = {}): JobEvent => ({ at, stage, kind, message, model, ...more, ...(unit ? { unit } : {}) });
-    const [first] = answer.moved ?? [];
-    const moves = first ? [event('fallback', answer.moved!.map((m) => m.note).join(' '), { from: named(first.from) })] : [];
-    const call = event('call', `${describeChoice(answer.model)} answered`, { tokens: answer.usage });
+    const own = answer.moved && { from: named(answer.moved.own), role: answer.moved.role };
+    const moves = (answer.moved?.left ?? []).map((m) => event('fallback', m.note, { ...own, model: named(m.from), ...(m.usage ? { tokens: m.usage } : {}) }));
+    const call = event('call', `${describeChoice(answer.model)} answered`, { tokens: answer.usage, ...(own && !answer.fellBack && own.from !== model ? own : {}) });
     if (!answer.fellBack) return [...moves, call];
     const why = answer.fellBack.by === 'provider' ? 'the provider retried it on' : 'Knowsis retried it on';
     return [...moves, event('fallback', `${describeChoice(answer.fellBack.from)} declined; ${why} ${describeChoice(answer.model)}.`), call];
@@ -79,15 +80,15 @@ export function logAnswers(stage: Stage, answers: Answer<unknown>[], now: Date, 
 
 /**
  * The model families that wrote a Claim's units, read from the Job's log, when a fallback wrote any of them; undefined
- * when only the Roles' own models did. A move to another model of the Role's family changes no family that wrote, so it
- * is no such fallback. A Claim names its own unit and every unit its text was written from, so a summary
+ * when only the Roles' own models did. A model that answered in place of the Role's own (`from`) is such a fallback only
+ * when its family is another. A Claim names its own unit and every unit its text was written from, so a summary
  * names the pages it condensed. The fact-check asks a verifier of none of these families (ADR 0004).
  * Every answer outside the fact-check names its unit, so one that names none was logged before units existed and may
  * have written any unit.
  */
 export function fallbackWriters(log: JobEvent[]): (units: readonly string[]) => string[] | undefined {
   const writes = log.filter((e) => e.stage !== 'factcheck');
-  const another = (e: JobEvent) => e.kind === 'fallback' && !(e.from && e.model && familyNamed(e.from) === familyNamed(e.model));
+  const another = (e: JobEvent) => (e.kind === 'fallback' && !e.from) || (e.kind === 'call' && !!e.from && !!e.model && familyNamed(e.from) !== familyNamed(e.model));
   return (units) => {
     const wrote = writes.filter((e) => e.unit === undefined || units.includes(e.unit));
     if (!wrote.some(another)) return undefined;

@@ -5,6 +5,7 @@ import { factcheckReport } from '@knowsis/factcheck';
 import { describe, expect, it } from 'vitest';
 import { FIXTURE } from '../../../engines/src/case/case.fixture.ts';
 import { GOOGLE, bestCloud, checking, claimsIn, supportedIn } from '../cloud.fixture.ts';
+import { logAnswers } from '../handout/job.ts';
 import type { LectureSource } from '../handout/source.ts';
 import { caseDoc as build } from './doc.ts';
 import { applyCaseReview, caseClaims, caseRawText } from './factcheck.ts';
@@ -89,6 +90,15 @@ describe('case Pipeline', () => {
     for (const view of ['student', 'tutor'] as const) expect(renderCase(doc, view)).toContain('Cardiac Biochemistry.pdf');
     expect(checkPublishGate(job.flags, job.reviews).ok).toBe(true);
     expect(factcheckReport(job.verdicts, job.flags, job.reviews)).toMatchObject({ checked: claims.length, supported: claims.length, flags: 0, openHigh: 0 });
+  });
+
+  it('names in the Sources slide the model that wrote the slides, not a model Knowsis left for it', async () => {
+    const job = await run(gatewayWith({}, [web]));
+    const opus = { provider: 'anthropic', model: 'claude-opus-5-5' } as const;
+    const note = 'Claude Opus 5.5 did not give a usable answer, so Knowsis asked Claude Sonnet 5.5.';
+    const answer = { data: null, model: { provider: 'anthropic', model: 'claude-sonnet-5-5' } as const, moved: { own: opus, role: 'writer' as const, left: [{ from: opus, note }] }, usage: { input: 1, output: 1 } };
+    const log = [...logAnswers('pages', [answer], new Date(), 'tap').map((e) => ({ ...e, stage: 'slides' })), ...job.log.filter((e) => e.stage !== 'slides')];
+    expect(JSON.stringify(caseDoc({ ...job, log }).slides[0])).toContain('ใช้ AI (claude-sonnet-5-5)');
   });
 
   it('tells the planner, the flow and the slide writers the one-fact rule', async () => {

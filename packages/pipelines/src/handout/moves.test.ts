@@ -1,7 +1,8 @@
 import { type Connections, type ProviderId, automaticRoles, createGateway } from '@knowsis/ai';
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { jobNumbers } from '../spent.ts';
-import { HandoutJob, newHandoutJob, runHandout } from './job.ts';
+import { HandoutJob, logAnswers, newHandoutJob, runHandout } from './job.ts';
 import { decideNumbering } from './numbering.ts';
 import type { TopicPage } from './pages.ts';
 import type { TopicPlan } from './plan.ts';
@@ -124,10 +125,27 @@ describe('a Stage whose model fails in a way another model of its Connection may
 
     // Claude and then Gemini fail, so GPT, the verifier's own family, writes the page, and Gemini, which wrote none of it, checks it.
     expect(job.log.find((e) => e.unit === 't1' && e.kind === 'call')?.model).toBe('openrouter:openai/gpt-6.2-sol');
-    expect(job.log.find((e) => e.unit === 't1' && e.kind === 'fallback')?.message).toBe(
-      'Claude Sonnet 5.5 via OpenRouter did not give a usable answer, so Knowsis asked Gemini 4 Hydrogen via OpenRouter. Gemini 4 Hydrogen via OpenRouter did not give a usable answer, so Knowsis asked GPT-6.2 Sol via OpenRouter.',
-    );
+    // Each model left is a line of its own, named with what its two asks cost, for the writer's own model.
+    expect(job.log.filter((e) => e.unit === 't1' && e.kind === 'fallback').map(({ message, model, from, tokens }) => ({ message, model, from, tokens }))).toEqual([
+      { message: 'Claude Sonnet 5.5 via OpenRouter did not give a usable answer, so Knowsis asked Gemini 4 Hydrogen via OpenRouter.', model: 'openrouter:anthropic/claude-sonnet-5.5', from: 'openrouter:anthropic/claude-sonnet-5.5', tokens: { input: 10, output: 2 } },
+      { message: 'Gemini 4 Hydrogen via OpenRouter did not give a usable answer, so Knowsis asked GPT-6.2 Sol via OpenRouter.', model: 'openrouter:google/gemini-4-hydrogen', from: 'openrouter:anthropic/claude-sonnet-5.5', tokens: { input: 10, output: 2 } },
+    ]);
     expect(jobNumbers(job).stoodIn).toEqual([{ from: 'openrouter:anthropic/claude-sonnet-5.5', to: 'openrouter:openai/gpt-6.2-sol', times: 1 }]);
     expect(job.verdicts.filter((v) => v.claimId.startsWith('t1.')).map((v) => v.model)).not.toContain('openrouter:openai/gpt-6.2-sol');
+  });
+
+  it('on an OpenAI key, counts in the Job’s cost the asks of the model it left as well as the answer', async () => {
+    const automatic = automaticRoles(new Set(['openai']));
+    const billed = { input_tokens: 20_000, output_tokens: 32_000, total_tokens: 52_000 };
+    const fetch = (async (_: RequestInfo | URL, init?: RequestInit) => {
+      const { model } = JSON.parse(String(init?.body)) as { model: string };
+      return new Response(JSON.stringify({ ...planSays(model === 'gpt-6.2-sol' ? '{"sections":' : JSON.stringify(page)), usage: billed }), { headers: { 'content-type': 'application/json' } });
+    }) as typeof globalThis.fetch;
+    const gateway = createGateway({ connections: { openai: { apiKey: 'sk-test' } }, roles: automatic.roles, spares: automatic.spares, fetch });
+    const answer = await gateway.generate({ role: 'writer', task: 'handout.page', schema: z.object({ sections: z.array(z.unknown()) }), system: 'Write the page for topic 1.', content: [] });
+
+    // GPT-6.2 Sol at $2 and $10 per million tokens in and out, asked twice, then GPT-6.2 Astra at $8 and $40, asked once.
+    expect(answer.model.model).toBe('gpt-6.2-astra');
+    expect(jobNumbers({ spent: {}, flags: [], reviews: [], log: logAnswers('pages', [answer], new Date(), 't1') }).cost.usd).toBeCloseTo(0.72 + 1.44);
   });
 });
