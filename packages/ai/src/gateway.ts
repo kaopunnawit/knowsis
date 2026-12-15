@@ -493,7 +493,7 @@ export function toContent(parts: Part[], choice: ModelChoice, sees: boolean): Ex
   // A model the catalog does not know is not said to be unable: Knowsis has only not seen it read an image (its check).
   const unseen = !findModel(choice);
   const cannot = unseen ? `Knowsis has not seen ${choice.model} read an image` : `${describeChoice(choice)} cannot read images`;
-  const pick = unseen ? `Pick a model that reads images for this Role, or let Knowsis check ${choice.model} in AI connections.` : 'Pick a model that can for this Role.';
+  const pick = unseen ? 'Pick a model that reads images for this Role in AI connections.' : 'Pick a model that can for this Role.';
   return parts.flatMap((part): Exclude<UserContent, string> => {
     switch (part.type) {
       case 'text':

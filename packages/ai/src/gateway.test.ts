@@ -770,7 +770,7 @@ describe('PDF input', () => {
     await unknown.generate({ ...ask, content: [text, picture] });
     expect(contentOf(chats()[1]!.body)).toBe(text.text);
     await expect(unknown.generate({ ...ask, content: [text, { ...picture, needed: true }] })).rejects.toThrow(
-      'Knowsis has not seen qwen9-vl:8b read an image, and this step needs one. Pick a model that reads images for this Role, or let Knowsis check qwen9-vl:8b in AI connections.',
+      'Knowsis has not seen qwen9-vl:8b read an image, and this step needs one. Pick a model that reads images for this Role in AI connections.',
     );
     expect(chats()).toHaveLength(2);
   });

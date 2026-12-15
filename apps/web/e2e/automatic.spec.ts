@@ -290,6 +290,82 @@ test('the ChatGPT plan: when GPT-6.2 Sol answers pages in the wrong shape, GPT-6
   expect(claudeAsked).toEqual([]);
 });
 
+/**
+ * Answers the handout's requests from their text, as the plan's models would: slide numbers, Verdicts, the plan and the
+ * pages. `pictures` hears, for each request, its model and whether it carried a picture.
+ */
+function handoutAnswers(all: string): unknown {
+  if (all.includes('You read printed slide numbers')) return { pages: [...all.matchAll(/^PDF page (\d+):$/gm)].map(([, n]) => ({ page: Number(n), printed: DECK[Number(n) - 1]!.printed })) };
+  if (all.includes('Return one verdict for every claim')) return { verdicts: [...all.matchAll(/^- claim ([\w.-]+)/gm)].map(([, claim]) => ({ claim, verdict: 'supported', rationale: 'The cited page states it.', quote: null, fix: null })) };
+  return undefined;
+}
+async function planWithOne(page: Page, model: string, pictures: Array<{ model: string; picture: boolean }>) {
+  await page.route('http://127.0.0.1:8780/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body: unknown) => route.fulfill({ json: body, headers: CORS });
+    if (pathname === '/health') return json({ ok: true, name: 'knowsis-companion', version: '0.1.3', runMode: 'Knowsis App' });
+    if (pathname === '/chatgpt') return json({ signedIn: true, email: 'student@example.com', planUsage: true });
+    if (pathname === '/chatgpt/v1/models') return json({ models: [{ slug: model, visibility: 'list' }] });
+    return json({ gpus: [], auto: null, whisperCpp: [] });
+  });
+  const writer = anthropicRouter();
+  await page.route('http://127.0.0.1:8780/chatgpt/v1/responses', async (route) => {
+    const raw = route.request().postData() ?? '';
+    const body = JSON.parse(raw) as { model: string; instructions: string; input: Array<{ content: Array<{ text?: string }> }> };
+    pictures.push({ model: body.model, picture: raw.includes('"input_image"') });
+    const all = [body.instructions, ...body.input.flatMap((i) => i.content.flatMap((c) => (c.text ? [c.text] : [])))].join('\n');
+    const say = (data: unknown) => route.fulfill({ json: planSays(data), headers: CORS });
+    const known = handoutAnswers(all);
+    if (known) return say(known);
+    return writer({ request: () => route.request(), fulfill: ({ json }: { json: { content: Array<{ text: string }> } }) => say(JSON.parse(json.content[0]!.text)) } as never);
+  });
+}
+const checked = (model: string, reads: 'text' | 'images') => ({ checks: { [`chatgpt:${model}`]: { reads, on: '2026-12-15', v: 1 } } });
+
+test('a plan that lists only a model the catalog does not know, whose model check saw it name a picture’s colours: that model makes the whole handout, pictures included, and the handout names it', async ({ page, browser }) => {
+  await startWith(page, { ai: checked('gpt-7-nova', 'images') });
+  const sent: Array<{ model: string; picture: boolean }> = [];
+  await planWithOne(page, 'gpt-7-nova', sent);
+  await page.goto('#/handout');
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles({ name: 'heme_metabolism_2026.pdf', mimeType: 'application/pdf', buffer: await deckPdf(browser) });
+  await page.getByRole('button', { name: 'Start the handout' }).click();
+  await expect(page.locator('.step.done')).toHaveCount(6, { timeout: 60_000 });
+  expect(new Set(sent.map((s) => s.model))).toEqual(new Set(['gpt-7-nova']));
+  expect(sent.some((s) => s.picture)).toBe(true);
+  const log = await page.evaluate(async () => (await (await import(/* @vite-ignore */ '/knowsis/src/jobs.ts')).listJobs())[0].log as Array<{ kind: string; model?: string }>);
+  expect(new Set(log.filter((e) => e.kind === 'call').map((e) => e.model))).toEqual(new Set(['chatgpt:gpt-7-nova']));
+});
+
+test('a plan whose only model the check saw write, but not read a picture, and a Claude key: the plan model plans and writes from the page text and is sent no picture, Claude reads the slides, and a page that is only a picture stops with why', async ({ page, browser }) => {
+  await startWith(page, { connections: ANTHROPIC, ai: checked('gpt-7-mini', 'text') });
+  const sent: Array<{ model: string; picture: boolean }> = [];
+  await planWithOne(page, 'gpt-7-mini', sent);
+  const claude: string[] = [];
+  const writer = anthropicRouter();
+  await page.route('https://api.anthropic.com/**', async (route) => {
+    const raw = route.request().postData() ?? '';
+    const body = JSON.parse(raw) as { system?: Array<{ text: string }> | string; messages: Array<{ content: Array<{ text?: string }> | string }> };
+    const all = [JSON.stringify(body.system ?? ''), ...body.messages.flatMap((m) => (typeof m.content === 'string' ? [m.content] : m.content.flatMap((c) => (c.text ? [c.text] : []))))].join('\n');
+    const known = handoutAnswers(all);
+    claude.push(known ? 'reads or checks' : 'writes');
+    return known ? route.fulfill({ json: claudeJson(known), headers: CORS }) : writer(route);
+  });
+  await page.goto('#/connections');
+  await openAdvanced(page);
+  await expect(page.getByLabel('Writer model')).toHaveValue('chatgpt|gpt-7-mini');
+  await expect(page.getByLabel('Verifier model')).toHaveValue(/^anthropic\|/);
+  await expect(page.getByLabel('Vision model')).toHaveValue(/^anthropic\|/);
+  await page.goto('#/handout');
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles({ name: 'heme_metabolism_2026.pdf', mimeType: 'application/pdf', buffer: await deckPdf(browser) });
+  await page.getByRole('button', { name: 'Start the handout' }).click();
+  // The deck has a page with no text, so writing its topic needs the page's picture.
+  await expect(page.getByRole('alert')).toHaveText('Knowsis has not seen gpt-7-mini read an image, and this step needs one. Pick a model that reads images for this Role in AI connections.', { timeout: 60_000 });
+  expect(sent.length).toBeGreaterThan(0);
+  expect(sent.filter((s) => s.picture)).toEqual([]);
+  expect(claude).toContain('reads or checks');
+  expect(claude).not.toContain('writes');
+});
+
 test('a local server with no known model: Playground says the coder needs a model, and Send stays off', async ({ page }) => {
   await startWith(page, { connections: { local: { baseURL: 'http://localhost:11434/v1' } } });
   await page.goto('#/playground');
