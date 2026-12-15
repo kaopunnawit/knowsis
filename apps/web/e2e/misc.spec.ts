@@ -2,6 +2,17 @@ import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
 import { openMenu, test } from './fixtures.ts';
 
+const SHARE = 'https://github.com/kaopunnawit/knowsis/issues/new?template=share.yml';
+const HEAD =
+  'Pages that students made with Knowsis and chose to share, each listed after the maintainer looked at its link; the student named says they reviewed its Flags, but Knowsis has not checked it fact by fact, so check any medical content yourself.';
+// Made-up students and pages. The Gallery is bundled, so a test that needs entries serves the data file with them added.
+const heart = { id: 'fx-heart', kind: 'handout', title: 'Heart handouts', line: 'Follow-along handouts for the heart block.', url: 'https://mali-example.github.io/heart/', term: 'Y1_1', course: '3000266 CVS SYS I', by: 'Mali Example', added: '2026-12-14', pdf: 'https://mali-example.github.io/heart/heart.pdf' };
+const SHARED = [
+  { ...heart, id: 'fx-nerve', kind: 'game', title: 'Nerve quiz', term: 'Y1_2', course: '3000278 NEUROSCIENCE', by: 'Chai Example', pdf: undefined, url: 'https://chai-example.github.io/nerve/' },
+  heart,
+  { ...heart, id: 'fx-valves', kind: 'deck', title: 'Valves deck', by: 'Chai Example', added: '2026-12-15', pdf: undefined, url: 'https://chai-example.github.io/valves/' },
+];
+
 type Example = { id: string; kind: string; title: string; url: string; term: string; course: string };
 const DATA = JSON.parse(readFileSync(new URL('../../../data/gallery.json', import.meta.url), 'utf8')) as { examples: Example[] };
 // What the screen holds, worked out here from the data file: cases, games and flashcards, by term, then by course.
@@ -14,7 +25,7 @@ test('Examples lists the cases, games and flashcards under their year and semest
   expect(terms.length).toBeGreaterThan(1);
   await page.goto('#/misc');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Examples');
-  await expect(page.getByRole('heading', { level: 2 })).toHaveText(terms.map(label));
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText([...terms.map(label), 'Shared by students']);
   await expect(page.getByRole('heading', { level: 3 })).toHaveText(terms.flatMap(courses));
   for (const term of terms) {
     const section = page.getByRole('region', { name: label(term) });
@@ -31,6 +42,47 @@ test('Examples lists the cases, games and flashcards under their year and semest
   await expect(cards.locator('.tag')).toHaveText('Flashcards');
   await expect(page.locator('a.shot .tag')).not.toContainText(['Handout']);
   await expect(page.locator('a.shot .tag')).not.toContainText(['Deck']);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test('Shared by students says what it holds and, with nothing listed yet, how to share one, in place of an empty box', async ({ page }) => {
+  expect(DATA).not.toHaveProperty('shared.0');
+  await page.goto('#/misc');
+  const shared = page.getByRole('region', { name: 'Shared by students' });
+  await expect(shared.getByRole('heading', { level: 2 })).toHaveText('Shared by students');
+  await expect(shared).toContainText(HEAD);
+  await expect(shared).toContainText('No student has shared anything yet.');
+  await expect(shared.locator('a.shot')).toHaveCount(0);
+  const ask = shared.getByRole('link', { name: 'Share with other students' });
+  await expect(ask).toHaveAttribute('href', SHARE);
+  await expect(ask).toHaveAttribute('target', '_blank');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test('Shared by students lists what students shared by year, semester and subject, with who shared it and a PDF where there is one', async ({ page }) => {
+  await page.route('**/data/gallery.json?import*', (route) => route.fulfill({ contentType: 'text/javascript', body: `export default ${JSON.stringify({ ...DATA, shared: SHARED })}` }));
+  await page.route('**/gallery/fx-*.jpg', (route) => route.fulfill({ contentType: 'image/jpeg', body: readFileSync(new URL('../public/gallery/cvs-peer-tutoring.jpg', import.meta.url)) }));
+  await page.goto('#/misc');
+  const shared = page.getByRole('region', { name: 'Shared by students' });
+  await expect(shared).toContainText(HEAD);
+  await expect(shared).not.toContainText('No student has shared anything yet.');
+  await expect(shared.getByRole('heading', { level: 3 })).toHaveText(['Year 1 · Semester 1 · 3000266 CVS SYS I', 'Year 1 · Semester 2 · 3000278 NEUROSCIENCE']);
+  const cvs = shared.getByRole('group', { name: 'Year 1 · Semester 1 · 3000266 CVS SYS I' });
+  await expect(cvs.locator('a.shot h4')).toHaveText(['Heart handouts', 'Valves deck']);
+  const card = (title: string) => shared.getByRole('listitem').filter({ has: page.getByRole('heading', { name: title }) });
+  const heartCard = card('Heart handouts');
+  await expect(heartCard.locator('a.shot')).toHaveAttribute('href', heart.url);
+  await expect(heartCard.locator('a.shot')).toHaveAttribute('target', '_blank');
+  await expect(heartCard).toContainText('Shared by Mali Example, 2026-12-14');
+  const pdf = heartCard.getByRole('link', { name: /^PDF/ });
+  await expect(pdf).toHaveAttribute('href', heart.pdf);
+  await expect(pdf).toHaveAttribute('target', '_blank');
+  await expect(card('Valves deck')).toContainText('Shared by Chai Example, 2026-12-15');
+  await expect(card('Valves deck').getByRole('link', { name: /^PDF/ })).toHaveCount(0);
+  await expect(shared.locator('a.shot')).toHaveCount(3);
+  await expect(shared.getByRole('link', { name: 'Share with other students' })).toHaveAttribute('href', SHARE);
+  // The owner's own examples above are untouched, and the shared entries are not among them.
+  await expect(page.locator('a.shot')).toHaveCount(MISC.length + 3);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
 
