@@ -159,23 +159,25 @@ test('a learner who comes back reopens the slide they were on, a scanned slide s
   expect(back.url()).toMatch(/#q2$/);
   await expect(back.locator('#stage .explain.on')).toContainText('Answer C · Left atrial appendage');
 
-  // A slide's QR code opens that slide, whatever was saved.
-  await back.goto(url('student', '#refs'));
-  await expect(back.locator('#stage')).toContainText('Start over');
-  expect(back.url()).toMatch(/#refs$/);
+  // A slide's QR code opens that slide, whatever was saved. A scan opens a new page, so this one does too: a page that is
+  // already on the address would only move to the slide, without reading what was saved.
+  const scanned = await context.newPage();
+  await scanned.goto(url('student', '#refs'));
+  await expect(scanned.locator('#stage')).toContainText('Start over');
+  expect(scanned.url()).toMatch(/#refs$/);
 
   // The tutor view opens on its own cover; a slide this case no longer has opens the cover too.
   const tutor = await context.newPage();
   await tutor.goto(url('tutor'));
   expect(tutor.url()).toMatch(/#start$/);
   await back.evaluate(() => localStorage.setItem('ali-case4:pos', JSON.stringify('gone')));
-  await back.goto(url('student'));
-  expect(back.url()).toMatch(/#start$/);
+  const gone = await context.newPage();
+  await gone.goto(url('student'));
+  expect(gone.url()).toMatch(/#start$/);
 
   // Start over clears the answers and the saved place.
-  await back.goto(url('student', '#refs'));
-  await back.locator('#startOver').click();
-  expect(back.url()).toMatch(/#start$/);
+  await scanned.locator('#startOver').click();
+  expect(scanned.url()).toMatch(/#start$/);
   const again = await context.newPage();
   await again.goto(url('student'));
   expect(again.url()).toMatch(/#start$/);
