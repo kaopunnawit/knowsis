@@ -304,3 +304,31 @@ test('an Import error stays on screen through a delete and its Undo', async ({ p
   await expect(page.locator('.row b')).toHaveText(['Heme', 'Excitability']);
   await expect(error).toContainText('Nothing was imported.');
 });
+
+test('a deck or case that was previewed leaves no saved progress behind when its Job is deleted, and no other Job loses any', async ({ page }) => {
+  const source = { id: 'src', name: 'heme.pdf', pageCount: 1, pages: [{ page: 1, text: 'Heme', landscape: true }] };
+  const at = '2026-12-08T10:00:00.000Z';
+  const deck = { id: 'd-del1', kind: 'deck', createdAt: at, done: ['plan'], course: 'Heme deck', brand: 'Peer support', sources: [source] };
+  const other = { ...deck, id: 'd-del10', createdAt: '2026-12-08T09:00:00.000Z', course: 'Other deck' };
+  const kase = { id: 'c-del1', kind: 'case', createdAt: '2026-12-08T08:00:00.000Z', done: ['web'], course: 'Heme case', text: 'A case.', sources: [source] };
+  await page.goto('#/library');
+  await expect(page.getByRole('heading', { name: 'Library' })).toBeVisible();
+  await page.evaluate(async ({ deck, other, kase }) => {
+    const { saveDeck, saveCase } = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
+    await saveDeck(deck as never);
+    await saveDeck(other as never);
+    await saveCase(kase as never);
+    // What a previewed deck or case writes, by its key (`deck-<id>`, `case-<id>`), and what is not a Job's.
+    for (const key of ['deck-d-del1:deck:state', 'deck-d-del1:deck:flows', 'deck-d-del1:deck:pos', 'deck-d-del1:tutor:sel', 'case-c-del1:pos', 'case-c-del1:rev', 'deck-d-del10:deck:state', 'knowsis.profile']) localStorage.setItem(key, '{}');
+  }, { deck, other, kase });
+  await page.reload();
+  await expect(page.locator('.row')).toHaveCount(3);
+  const keys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => /^(deck-|case-|knowsis\.profile$)/.test(k)).sort());
+
+  await remove(page, 'Heme deck');
+  await expect(page.locator('.row')).toHaveCount(2);
+  expect(await keys()).toEqual(['case-c-del1:pos', 'case-c-del1:rev', 'deck-d-del10:deck:state', 'knowsis.profile']);
+  await remove(page, 'Heme case');
+  await expect(page.locator('.row')).toHaveCount(1);
+  expect(await keys()).toEqual(['deck-d-del10:deck:state', 'knowsis.profile']);
+});
