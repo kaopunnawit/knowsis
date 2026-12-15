@@ -5,7 +5,7 @@ import LocalReport from './LocalReport.vue';
 import { automaticRunsOn, canWrite, missing, roles, stuck, unlisted } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
-import { REACH, detectCompanion, local } from '../companion.ts';
+import { REACH, detectCompanion, local, oldApp } from '../companion.ts';
 import { KEY_ROWS, type KeyProvider, OLLAMA_ADDRESS, drafts, report, save, saveLocal, setup, tests } from '../connections.ts';
 
 // `warn`: closing the question with nothing connected warns first, as it does until the tab chooses to look around.
@@ -68,7 +68,7 @@ async function step(to: Way | undefined) {
   connectEl.value?.querySelector<HTMLElement>(to ? 'h3' : `[data-way="${left?.id}"]`)?.focus();
 }
 // The Knowsis App started while the ChatGPT way waits for it is noticed when the person comes back to this page.
-const askAgain = () => way.value?.id === 'chatgpt' && !local.version && void detectCompanion();
+const askAgain = () => way.value?.id === 'chatgpt' && (!local.version || oldApp.value) && void detectCompanion();
 window.addEventListener('focus', askAgain);
 onUnmounted(() => window.removeEventListener('focus', askAgain));
 
@@ -107,8 +107,9 @@ const doneLine = computed(() =>
         <h3 tabindex="-1">{{ way.name }}</h3>
         <template v-if="way.id === 'chatgpt'">
           <p v-if="local.reach">{{ REACH[local.reach] }}</p>
-          <template v-else-if="local.checked && !local.version">
-            <p>The Knowsis App is not running on this computer. {{ APP_DOWNLOAD.words }}, then come back to this page. {{ APP_DOWNLOAD.firstRun }}</p>
+          <template v-else-if="local.checked && (!local.version || oldApp)">
+            <p v-if="oldApp">{{ oldApp }}</p>
+            <p v-else>The Knowsis App is not running on this computer. {{ APP_DOWNLOAD.words }}, then come back to this page. {{ APP_DOWNLOAD.firstRun }}</p>
             <template v-if="APP_DOWNLOAD.steps.length">
               <b>{{ APP_DOWNLOAD.stepsTitle }}</b>
               <ol class="first-run"><li v-for="step in APP_DOWNLOAD.steps" :key="step">{{ step }}</li></ol>
@@ -118,7 +119,7 @@ const doneLine = computed(() =>
           <p v-if="planLine" class="meta" role="status">{{ planLine }}</p>
           <div class="actions">
             <button v-if="plan.state === 'in'" class="btn" type="button" aria-label="Sign out of ChatGPT" @click="signOutPlan">Sign out</button>
-            <button v-else class="btn" type="button" :disabled="!local.version || plan.state === 'waiting'" @click="signInPlan">Continue with ChatGPT</button>
+            <button v-else class="btn" type="button" :disabled="!local.version || !!oldApp || plan.state === 'waiting'" @click="signInPlan">Continue with ChatGPT</button>
           </div>
         </template>
         <form v-else-if="way.id === 'local'" @submit.prevent="saveLocal">
