@@ -13,7 +13,7 @@ import SampleDecks from '../components/SampleDecks.vue';
 import { gateway } from '../ai.ts';
 import { checkDeckPdfName, deckPage, deckPdfHtml, deckRepoName, deckSiteFiles, deckUrl } from '../decks.ts';
 import { errorText } from '../errors.ts';
-import { SLIDES_NOTICE, download, printDeckPdf } from '../files.ts';
+import { SLIDES_NOTICE, download, openPage, printDeckPdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listDecks, opened, putFile, saveDeck, showing, updateJob } from '../jobs.ts';
 import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
@@ -229,7 +229,7 @@ async function downloadPage(view: 'student' | 'tutor') {
 }
 
 async function preview(view: 'student' | 'tutor') {
-  if (job.value) window.open(await deckUrl(job.value, view), '_blank');
+  if (job.value) openPage(await deckUrl(job.value, view));
 }
 
 const publishDialog = ref<InstanceType<typeof PublishDialog>>();

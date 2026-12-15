@@ -351,16 +351,39 @@ def test_a_web_view_that_does_not_start_gives_way_to_the_browser_and_says_why(fr
     assert opened.companion.should_exit and consoles == ["Why: RuntimeError('no WebView2 environment')"]
 
 
-def test_on_a_mac_a_page_whose_web_process_ended_loads_again(monkeypatch):
+def mac_delegate(monkeypatch, panel=None):
+    """The Mac window's delegate, over a stand-in for pywebview's, whose file panel chooses files."""
     app = load()
 
-    class BrowserDelegate:  # pywebview's Cocoa delegate, as far as WebKit calls it here
-        pass
+    class BrowserDelegate:
+        def webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(self, webview, parameters, frame, handler):
+            handler(["pywebview's panel"])
 
     cocoa = SimpleNamespace(BrowserView=SimpleNamespace(BrowserDelegate=BrowserDelegate))
     monkeypatch.setitem(sys.modules, "webview.platforms.cocoa", cocoa)
+    monkeypatch.setitem(sys.modules, "AppKit", SimpleNamespace(NSOpenPanel=SimpleNamespace(openPanel=lambda: panel), NSModalResponseOK=1))
+    monkeypatch.setitem(sys.modules, "objc", SimpleNamespace(super=super))
     app.mac_delegate()
+    return cocoa.BrowserView.BrowserDelegate()
+
+
+def test_on_a_mac_a_page_whose_web_process_ended_loads_again(monkeypatch):
     view = SimpleNamespace(reloaded=0)
     view.reload = lambda: setattr(view, "reloaded", view.reloaded + 1)
-    cocoa.BrowserView.BrowserDelegate().webViewWebContentProcessDidTerminate_(view)
+    mac_delegate(monkeypatch).webViewWebContentProcessDidTerminate_(view)
     assert view.reloaded == 1
+
+
+def test_on_a_mac_choose_a_folder_chooses_a_folder_and_a_file_input_keeps_its_own_panel(monkeypatch):
+    panel = SimpleNamespace(runModal=lambda: 1, URLs=lambda: ["file:///Users/a/Lectures/"])
+    panel.setCanChooseDirectories_ = lambda on: setattr(panel, "folders", on)
+    panel.setCanChooseFiles_ = lambda on: setattr(panel, "files", on)
+    delegate, chosen = mac_delegate(monkeypatch, panel), []
+    run = delegate.webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_
+    run(None, SimpleNamespace(allowsDirectories=lambda: True), None, chosen.append)
+    assert chosen == [["file:///Users/a/Lectures/"]] and (panel.folders, panel.files) == (True, False)
+    run(None, SimpleNamespace(allowsDirectories=lambda: False), None, chosen.append)
+    assert chosen[-1] == ["pywebview's panel"]
+    panel.runModal = lambda: 0  # Cancel
+    run(None, SimpleNamespace(allowsDirectories=lambda: True), None, chosen.append)
+    assert chosen[-1] is None
