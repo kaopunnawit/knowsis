@@ -533,7 +533,7 @@ describe('a model that fails in a way another model of its Connection may get pa
 
     expect(error).toMatchObject({
       problem: 'bad-output',
-      message: 'Knowsis tried GPT-6.2 Sol · high effort, GPT-6 Luna and Claude Opus 5.5 · high effort for this step. None of them gave a usable answer. Try again later, or connect another AI in AI connections.',
+      message: 'Knowsis tried GPT-6.2 Sol · high effort, GPT-6 Luna and Claude Opus 5.5 · high effort for this step. One declined this request, and the rest did not give a usable answer. Try again later, or connect another AI in AI connections.',
     });
     expect((error as GatewayError).asked).toMatchObject({ own: sol, role: 'writer', left: [{ from: sol, usage: { input: 10, output: 2 } }, { from: luna, usage: { input: 5, output: 0 } }, { from: best.roles.writer, usage: { input: 20, output: 10 } }] });
   });
@@ -557,6 +557,24 @@ describe('a model that fails in a way another model of its Connection may get pa
 
       expect(error).toMatchObject({ problem: 'bad-output', message: 'GPT-6.2 Sol via OpenRouter returned an answer in the wrong shape twice. Try again, or pick another model for this Role.' });
       expect(seen.map(modelOf)).toEqual(['openai/gpt-6.2-sol', 'openai/gpt-6.2-sol']);
+    });
+
+    it.each([
+      ['OpenRouter, a writer', ['openrouter'], 'openrouter', { writer: router('google/gemini-4-hydrogen') }, 'GPT-6.2 Sol via OpenRouter'],
+      ['OpenRouter, a planner', ['openrouter'], 'openrouter', { planner: router('google/gemini-4-hydrogen') }, 'GPT-6.2 Sol via OpenRouter'],
+      ['Claude and Google keys, a writer', ['anthropic', 'google'], 'anthropic', { writer: { provider: 'google', model: 'gemini-4-hydrogen' } }, 'Claude Sonnet 5.5'],
+    ] as const)('stops with the refusal, asking no refusal fallback, when that is the model of a hand-picked writer or planner (%s)', async (_, keys, main, picked, name) => {
+      const auto = automaticRoles(new Set(keys), { main });
+      const roles = { ...auto.roles, ...picked };
+      const spares = Object.fromEntries(Object.entries(auto.spares).filter(([role]) => !(role in picked)));
+      const { fetch, seen } = fakeFetch((s) => {
+        const refuses = modelOf(s) === auto.roles.verifier!.model;
+        return { json: s.url.includes('anthropic') ? (refuses ? claudeRefusal : claude(json(topic))) : s.url.includes('googleapis') ? gemini(json(topic)) : refuses ? { ...chatCompletion('', modelOf(s)), choices: [{ index: 0, message: { role: 'assistant', content: '' }, finish_reason: 'content_filter' }] } : chatCompletion(json(topic), modelOf(s)) };
+      });
+      const error = await createGateway({ connections, roles, fallbacks: auto.fallbacks, spares, fetch }).generate({ ...request, role: 'verifier' }).catch((e: unknown) => e);
+
+      expect(error).toMatchObject({ problem: 'refused', message: `${name} declined this request.` });
+      expect(seen).toHaveLength(1);
     });
 
     it('moves the writing to the family of the check in use last, a check picked by hand included', async () => {

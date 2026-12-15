@@ -218,7 +218,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       /** The error of a request that got no answer: it names every model asked, and carries what each cost for the Job. */
       const fail = (asked: ModelChoice[], ...last: Array<[ModelChoice, GatewayError]>) => {
         const [, error] = last.at(-1)!;
-        const thrown = asked.length > 1 ? tried(asked, error, found || error.problem !== 'no-model') : error;
+        const thrown = asked.length > 1 ? tried(asked, error, found || error.problem !== 'no-model', last.some(([, e]) => e.problem === 'refused')) : error;
         thrown.asked = { own, role, left: [...left, ...last.map(([from, e]) => ({ from, note: e.message, ...(e.usage ? { usage: e.usage } : {}) }))] };
         return thrown;
       };
@@ -240,7 +240,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
             left.push({ from: choice, note, ...(error.usage ? { usage: error.usage } : {}) });
             continue;
           }
-          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice)) throw fail(order.slice(0, i + 1), [choice, error]);
+          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice) || (!avoid?.length && theirs.includes(familyOf(fallback)))) throw fail(order.slice(0, i + 1), [choice, error]);
           try {
             answer = { ...(await call(fallback, request)), fellBack: { from: choice, by: 'knowsis' } };
           } catch (other) {
@@ -261,13 +261,13 @@ const named = (c: ModelChoice) => `${c.provider}:${c.model}`;
  * The names of every model asked for the step, then the last one's failure; when that failure would have moved to a next
  * model, there was none left, so what a person can do instead: try again when any of them was `found`, else pick another.
  */
-function tried(models: ModelChoice[], error: GatewayError, found: boolean): GatewayError {
+function tried(models: ModelChoice[], error: GatewayError, found: boolean, declined: boolean): GatewayError {
   const names = models.map(describeChoice);
   const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
   const said = !MOVES.has(error.problem)
     ? error.message
     : found
-      ? 'None of them gave a usable answer. Try again later, or connect another AI in AI connections.'
+      ? `${declined ? 'One declined this request, and the rest did not give a usable answer.' : 'None of them gave a usable answer.'} Try again later, or connect another AI in AI connections.`
       : 'None of them was found. In AI connections, pick another model for this Role, or connect another AI.';
   return new GatewayError(error.problem, `Knowsis tried ${list} for this step. ${said}`, error.provider);
 }
