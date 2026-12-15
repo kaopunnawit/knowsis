@@ -327,7 +327,8 @@ def test_every_large_picture_is_in_the_pdf_every_time(mac, each):
     from knowsis_companion.mac_pdf import make_pdf
 
     page = "<style>@page { size: A4; margin: 0 } .page { height: 297mm }</style>"
-    page += "".join(each.format(f'<img src="{jpeg((220, 40, 40), 2400, 1600 + n)}" style="width: 100%">') for n in range(3))
+    pictures = [f'<img src="{jpeg((220, 40, 40), 2400, 1600 + n)}" style="width: 100%">' for n in range(3)]
+    page += "".join(each.format(picture * (2 if n == 0 else 1)) for n, picture in enumerate(pictures))  # one shown twice
     # In the App the window's web view has started WebKit before any PDF; a process's very first web view lost them all.
     pdfs = on_the_main_loop(lambda: [make_pdf(page, "http://127.0.0.1:9/") for page in ("<p>x", page, page, page)][1:])
     assert [[colored_dots(pdf, n) > 1000 for n in range(3)] for pdf in pdfs] == [[True] * 3] * 3
