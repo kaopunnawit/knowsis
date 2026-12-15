@@ -3,6 +3,7 @@
 It listens on 127.0.0.1 only and answers only Knowsis's own origins, so another website open in the same browser
 cannot use it. Requests without an Origin header (curl, scripts on this computer) are allowed, and only they may name a
 file on this computer. It answers only to this computer's own names, so a domain rebound to 127.0.0.1 cannot reach it.
+In the Knowsis App it also serves the built Studio at its root, and that Studio, at the App's own address, is Knowsis too.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.staticfiles import StaticFiles
 
 from . import __version__, chatgpt_api, hardware, sources
 from .asr import BACKENDS, AsrOptions, Segment, resolve_backend, whisper_cpp_variants
@@ -167,6 +169,22 @@ def origins() -> list[str]:
     return [*DEFAULT_ORIGINS, *extra]
 
 
+def own_origins(port: int) -> list[str]:
+    """The Companion's own address: the Studio it serves sends requests from there. Only the address it listens on, by
+    number; another program could listen under "localhost" or [::1] on the same port."""
+    return [f"http://127.0.0.1:{port}"]
+
+
+class StudioFiles(StaticFiles):
+    """The built Studio. Each file is asked for again on every load (no-cache, answered 304 while unchanged), so the web
+    view never keeps a page of a Studio that an update has replaced."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 # The one page the browser lands on after OpenAI's sign-in. It repeats nothing from its own address.
 PAGE = '<!doctype html><meta charset="utf-8"><title>Knowsis</title><body style="font:16px/1.5 system-ui;max-width:32rem;margin:15vh auto;padding:0 1rem"><h1>Knowsis</h1><p>{}</p>'
 
@@ -187,12 +205,20 @@ HIDE_SIGN_IN_CODE = HideSignInCode()
 FETCH_SHARE = 0.2
 
 
-def create_app(transcriber: Transcriber = default_transcriber, fetcher: Fetcher = sources.fetch, chatgpt: ChatGPT | None = None, port: int = PORT) -> FastAPI:
-    app = FastAPI(title="Knowsis Companion", version=__version__, lifespan=lifespan)
+def create_app(
+    transcriber: Transcriber = default_transcriber,
+    fetcher: Fetcher = sources.fetch,
+    chatgpt: ChatGPT | None = None,
+    port: int = PORT,
+    studio: Path | None = None,
+) -> FastAPI:
+    """`studio`: a built Studio's folder (pnpm build:app), served at the root; without one the root answers 404."""
+    # No /docs, /redoc or /openapi.json: FastAPI's own pages load scripts from a CDN, and a page at this address is trusted.
+    app = FastAPI(title="Knowsis Companion", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     # OpenAI sends the browser back to 127.0.0.1 by number, never to "localhost".
     signin = chatgpt or ChatGPT(f"http://127.0.0.1:{port}/auth/callback")
     logging.getLogger("uvicorn.access").addFilter(HIDE_SIGN_IN_CODE)
-    allowed = origins()
+    allowed = [*origins(), *own_origins(port)]
     jobs: dict[str, Job] = {}
     # Starlette runs the middleware added last first, so this origin check wraps the CORS layer and also sees preflights.
     # Chrome asks before a public page (GitHub Pages, Vercel) reaches a server on this computer.
@@ -366,9 +392,13 @@ def create_app(transcriber: Transcriber = default_transcriber, fetcher: Fetcher 
     async def from_knowsis(request: Request) -> None:
         # The two routes below spend the person's ChatGPT plan, so they answer only a page of Knowsis. A request that
         # names no origin (a program on this computer, or an image or a link on any page) is refused here, unlike on
-        # the rest of the Companion. This check and the two routes are async: they never wait in the thread pool that
-        # /health and the other routes need.
-        if request.headers.get("origin") not in allowed:
+        # the rest of the Companion, unless the browser says it comes from a page at this same address: a browser
+        # names no origin on a GET to a page's own address, and Sec-Fetch-Site is a header no page can set. The Host
+        # check above keeps a rebound domain's pages out. This check and the two routes are async: they never wait in
+        # the thread pool that /health and the other routes need.
+        origin = request.headers.get("origin")
+        same_page = origin is None and request.headers.get("sec-fetch-site") == "same-origin"
+        if origin not in allowed and not same_page:
             raise chatgpt_api.Refused(403, "Only Knowsis Studio may use the ChatGPT sign-in for AI through the Companion.")
 
     @app.exception_handler(chatgpt_api.Refused)
@@ -401,18 +431,21 @@ def create_app(transcriber: Transcriber = default_transcriber, fetcher: Fetcher 
     async def chatgpt_models(request: Request) -> dict:
         return await chatgpt_api.models(signin, request)
 
+    if studio is not None:
+        # Last, so every route above answers first. StaticFiles answers no path that leads out of the folder.
+        app.mount("/", StudioFiles(directory=studio, html=True), name="studio")
     return app
 
 
-def server(port: int = PORT):
+def server(port: int = PORT, studio: Path | None = None):
     """What `serve` runs, as a uvicorn Server: the Knowsis App on macOS runs it on a thread beside its window, and
     setting its `should_exit` stops it. uvicorn listens for signals only on the main thread, so it leaves them alone."""
     import uvicorn
 
-    return uvicorn.Server(uvicorn.Config(create_app(port=port), host="127.0.0.1", port=port, log_level="info"))
+    return uvicorn.Server(uvicorn.Config(create_app(port=port, studio=studio), host="127.0.0.1", port=port, log_level="info"))
 
 
-def serve(host: str = "127.0.0.1", port: int = PORT) -> None:
+def serve(host: str = "127.0.0.1", port: int = PORT, studio: Path | None = None) -> None:
     import uvicorn
 
     if host not in ("127.0.0.1", "localhost", "::1"):
@@ -424,4 +457,4 @@ def serve(host: str = "127.0.0.1", port: int = PORT) -> None:
         global CONSOLE_HANDLER  # kept for as long as the process lives, since Windows may call it until the end
         CONSOLE_HANDLER = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(console_closed)
         ctypes.windll.kernel32.SetConsoleCtrlHandler(CONSOLE_HANDLER, True)
-    uvicorn.run(create_app(port=port), host=host, port=port, log_level="info")
+    uvicorn.run(create_app(port=port, studio=studio), host=host, port=port, log_level="info")

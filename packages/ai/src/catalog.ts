@@ -34,6 +34,8 @@ export const Preset = z.object({
 });
 export type Preset = z.infer<typeof Preset>;
 export type Roles = Preset['roles'];
+/** For each Role, the other models of its own Connection to ask, in order, when its model fails in a way another may get past. */
+export type Spares = Partial<Record<Role, ModelChoice[]>>;
 
 const Key = z.object({ apiKey: z.string().min(1) });
 /** Judge mode: Knowsis's /api functions call the provider with Knowsis's key. The Studio never saves it. */

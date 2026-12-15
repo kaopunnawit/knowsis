@@ -22,7 +22,11 @@ The FastAPI server that Knowsis Studio calls arrives with its ticket.
 
 ```sh
 uv run knowsis-companion serve          # http://127.0.0.1:8780
+pnpm build:app                          # in the repository's root: the Studio for the App, in apps/web/dist-app
+uv run knowsis-companion serve --studio ../apps/web/dist-app   # and that Studio at http://127.0.0.1:8780/
 ```
+
+With `--studio`, the Companion also serves that Studio at its own address, as the Knowsis App does with the Studio built into it (ADR 0007). That Studio asks the Companion at its own address, so no browser asks for permission, and Safari works too. The Companion counts its own address as Knowsis; on its GET requests, which name no origin, the two ChatGPT plan routes accept the browser's `Sec-Fetch-Site: same-origin` instead. Paths that lead out of the folder are refused.
 
 Knowsis Studio finds the Companion on its own and switches to the Knowsis App: lecture files are transcribed on this computer and never uploaded. The API listens on 127.0.0.1 only and answers only Knowsis's origins (`http://localhost:5173`, `https://knowsis.vercel.app`, `https://kaopunnawit.github.io`; add more with `KNOWSIS_ORIGINS`). Endpoints: `GET /health`, `GET /capabilities`, `POST /transcribe` (a file upload or a `path`), `GET /transcribe/{id}` for progress and the segments, `POST /transcribe/{id}/stop` to end one (from 0.1.2; 0.1.1 answers it 404). The Studio names each transcription itself (an `id` field), so its Stop reaches one whose upload has not been answered yet. A Stop that reaches the Companion while it still takes in the upload (reading or copying the file) keeps that transcription from running. A later one ends it at the end of its current step: the audio extraction, a downloaded chunk or a faster-whisper step; whisper.cpp's program is ended at once. An id the Companion already has gives 409, except for the one upload that follows a Stop for its id. On a Mac, the Studio reaches it from Chrome, Edge or Firefox, not from Safari yet: Safari blocks the Studio's https page from `http://127.0.0.1` as mixed content (#435).
 

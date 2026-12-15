@@ -123,6 +123,23 @@ def test_on_a_mac_the_console_also_names_the_browsers_that_reach_the_app(monkeyp
     assert timers == [(2, module.studio)]
 
 
+def test_the_built_app_serves_the_studio_built_into_it_and_from_source_the_one_knowsis_studio_names(frozen, monkeypatch, tmp_path):
+    app = load()
+    assert app.bundled() is None  # a build without the Studio, as the workflow made before
+    (tmp_path / "studio").mkdir()
+    (tmp_path / "studio" / "index.html").write_text("<title>Knowsis Studio</title>")
+    assert app.bundled() == tmp_path / "studio"
+    served = []
+    monkeypatch.setattr(app.threading, "Timer", lambda *a: type("T", (), {"start": lambda self: None})())
+    monkeypatch.setattr(app, "main", lambda arguments: served.append(arguments) or 0)
+    app.console()
+    assert served == [["serve", "--studio", str(tmp_path / "studio")]]
+    monkeypatch.setattr(sys, "frozen", False)
+    assert app.bundled() is None
+    monkeypatch.setenv("KNOWSIS_STUDIO", str(tmp_path / "studio"))
+    assert app.bundled() == tmp_path / "studio"
+
+
 def browsers(monkeypatch, app, installed, default=SAFARI):
     """Stands in for macOS: osascript answers the default browser; open succeeds for an installed app only."""
     asked = []
@@ -266,7 +283,7 @@ def window(monkeypatch, starts=True, browser=True, answer=False, update=False, c
                 command(*args)
 
     class Companion:
-        def __init__(self):
+        def __init__(self, studio=None):
             self.started = self.should_exit = False
 
         def run(self):
@@ -368,9 +385,10 @@ def latest(monkeypatch):
 
 
 @pytest.fixture
-def frozen(monkeypatch):
-    """The built App, as PyInstaller makes it, at version 0.1.3."""
+def frozen(monkeypatch, tmp_path):
+    """The built App, as PyInstaller makes it, at version 0.1.3, with no Studio in it."""
     monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     monkeypatch.setattr(knowsis_companion, "__version__", "0.1.3")
 
 

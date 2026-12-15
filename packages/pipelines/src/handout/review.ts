@@ -269,11 +269,14 @@ export function openFlags(job: HandoutJob): Flag[] {
 const cell = (text: string) => text.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
 
 /**
- * The fact-check report that goes out with the handout: what was checked and by which models, named by `label`, every
- * Flag, and every Review's decision.
+ * The fact-check report that goes out with the handout: what was written and checked by which models, named by `label`,
+ * every Flag, and every Review's decision. `writer` names the writer of a Job whose log names none.
  */
 export function reviewReport(job: HandoutJob, models: { writer: string; label: (model: string) => string }): string {
   const report = factcheckReport(job.verdicts, job.flags, job.reviews);
+  // The models that answered for the writer, pages and their shortening, as the log has them: a move or a fallback may have written a page.
+  const wrote = [...new Set(job.log.flatMap((e) => (e.kind === 'call' && e.model && (e.stage === 'pages' || e.stage === 'build') ? [e.model] : [])))];
+  const writer = wrote.length ? wrote.map(models.label).join(', ') : models.writer;
   const verifier = report.model ? report.model.split(', ').map(models.label).join(', ') : 'Code checks';
   const claims = new Map(jobClaims(job).map((c) => [c.claim.id, c]));
   const decision = (flag: Flag): [string, string, string] => {
@@ -298,7 +301,7 @@ export function reviewReport(job: HandoutJob, models: { writer: string; label: (
   return [
     `# Fact-check report: ${job.plan?.lecture?.title ?? job.title}`,
     '',
-    `Source: ${job.source.name} (${job.source.pageCount} pages). Writer: ${models.writer}. Verifier: ${verifier}.`,
+    `Source: ${job.source.name} (${job.source.pageCount} pages). Writer: ${writer}. Verifier: ${verifier}.`,
     `Claims checked: ${report.checked}. Supported ${report.supported}, contradicted ${report.contradicted}, unsupported ${report.unsupported}, uncertain ${report.uncertain}.`,
     ...(report.unchecked ? [`Not checked by any model: ${report.unchecked}. A person must review ${report.unchecked === 1 ? 'its' : 'each one’s'} Flag.`] : []),
     `Flags: ${report.flags}, of which ${report.flags - report.open} reviewed. Publish gate: ${gate.ok ? 'open' : `closed (${gate.blocking.length} high-severity Flag${gate.blocking.length === 1 ? '' : 's'} without a Review)`}.`,

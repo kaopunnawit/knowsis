@@ -6,7 +6,7 @@ import ExampleCard from '../components/ExampleCard.vue';
 import PillarArt from '../components/PillarArt.vue';
 import { CONNECT, anyConnection, appTranscribes, doing, missing, stuck, unfilled, unlisted } from '../ai.ts';
 import { DIGESTED, KNOWSIS, PROMAX } from '../brand.ts';
-import { oldAppCause } from '../companion.ts';
+import { IN_APP, oldAppCause } from '../companion.ts';
 import { GALLERY, type Kind } from '../gallery.ts';
 import type { AnyJob } from '../job-zip.ts';
 import { judge, judging } from '../judge.ts';
@@ -22,6 +22,15 @@ const stop = computed(() =>
 
 // A Role pinned to the plan is "not connected" while the Knowsis App is too old for it (companion.ts), and that is why.
 const oldPlan = computed(() => (missing.value.includes(PROVIDERS.chatgpt) ? oldAppCause.value : undefined));
+
+// The Knowsis App's Studio is at an address of its own, so what a person saved on the website is not here (ADR 0007).
+// Home says so until they close the note.
+const FROM_WEBSITE = 'knowsis.fromWebsiteSeen';
+const fromWebsite = ref(IN_APP && localStorage.getItem(FROM_WEBSITE) === null);
+function seen() {
+  localStorage.setItem(FROM_WEBSITE, '1');
+  fromWebsite.value = false;
+}
 
 const example = (kind: Kind) => GALLERY.examples.find((e) => e.kind === kind);
 // The three ways to start from a lecture, in the README's order. Each accent is one of the handout template's subject colours.
@@ -73,6 +82,12 @@ watch(
       <template v-else><span class="v v-ok">Ready</span><span>{{ doing('writer') }}, {{ doing('verifier') }}.<template v-if="noTranscriber"> No transcriber yet: a Lecture link needs a Google Gemini key, or the Knowsis App, which transcribes on this computer.</template><template v-else-if="appTranscribes"> The Knowsis App transcribes a lecture on this computer.</template></span></template>
     </p>
     <p class="meta"><RouterLink to="/guide">New here? See how Knowsis works</RouterLink></p>
+    <p v-if="fromWebsite" class="inset">
+      Used Knowsis on the website before? What you saved there stays in that browser: Jobs, API keys and settings. To bring a Job here,
+      use Export ZIP on the website’s All Jobs, then Import ZIP on <RouterLink to="/library">All Jobs</RouterLink> here. Type keys again on
+      AI connections. A ChatGPT sign-in belongs to the Knowsis App, so it is here already.
+      <button class="btn btn-quiet" type="button" @click="seen">Got it</button>
+    </p>
     <p v-if="judge.state !== 'checking' && !stop" class="try">
       <span>Try a sample handout:</span>
       <RouterLink v-for="s in SAMPLES" :key="s.id" class="btn" :to="{ path: '/handout', query: { sample: s.id } }" :aria-label="`Try the ${s.label} sample handout`">{{ s.label }}</RouterLink>

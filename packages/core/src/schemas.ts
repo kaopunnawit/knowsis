@@ -195,6 +195,12 @@ export const JobEvent = z.object({
   kind: z.enum(['call', 'fallback', 'note']),
   message: z.string().min(1),
   model: z.string().optional(),
+  /**
+   * On the lines of a request that went to another model of the `role`'s own Connection, the Role's own model, named as
+   * `model` is: each model it left (`fallback`), and the model that answered in its place (`call`).
+   */
+  from: z.string().optional(),
+  role: Role.optional(),
   tokens: z.object({ input: z.number().int().nonnegative(), output: z.number().int().nonnegative() }).optional(),
   /** The part of the Material a writer's answer became, such as "t2" for a handout's topic 2, so the fact-check knows who wrote it. */
   unit: z.string().min(1).optional(),

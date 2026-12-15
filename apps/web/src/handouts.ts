@@ -246,7 +246,8 @@ export async function runJob(
       const done = await runStages(
         fresh,
         {
-          progress: (text, fraction) => Object.assign(entry, { step: text, fraction }),
+          // A note with no fraction, such as a move to another model, keeps the bar where it is.
+          progress: (text, fraction = entry.fraction) => Object.assign(entry, { step: text, fraction }),
           // A saved state ends the step in flight; a screen then names what comes next from the Job.
           show: (j) => {
             // A save that ends a Stage ends its step; a screen then names what comes next from the Job. A save inside a

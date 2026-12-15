@@ -1,16 +1,33 @@
+import { findModel } from '@knowsis/ai/catalog';
+import type { Role } from '@knowsis/core';
 import { jobNumbers } from '@knowsis/pipelines/jobs';
 import type { AnyJob } from './job-zip.ts';
 import { JOB_KIND } from './jobs.ts';
 import { jobStatus } from './status.ts';
 
-/** The one line a finished Job shows: what it took, in the words of the issue. */
-export function numbersLine({ ms, checked, flags, cost }: ReturnType<typeof jobNumbers>): string {
+/** A model as a Job's log names it, "provider:model", by the catalog's label, else by its id. */
+export const label = (named: string) => {
+  const at = named.indexOf(':');
+  return findModel({ provider: named.slice(0, at) as never, model: named.slice(at + 1) })?.label ?? named.slice(at + 1);
+};
+
+/** What a Role's requests are called, as in "3 writing requests". */
+const ASKS: Record<Role, string> = { planner: 'planning', writer: 'writing', verifier: 'checking', transcriber: 'transcribing', vision: 'page-reading', coder: 'coding', fast: 'small' };
+/** "GPT-6 Luna answered 3 writing requests for GPT-6.2 Sol, and 2 checking requests". */
+const stoodInFor = ({ from, to, times }: ReturnType<typeof jobNumbers>['stoodIn'][number]) => {
+  const asks = (Object.entries(times) as Array<[Role, number]>).map(([role, n], i) => `${n} ${ASKS[role]} request${n === 1 ? '' : 's'}${i ? '' : ` for ${label(from)}`}`);
+  return `${label(to)} answered ${asks.length > 1 ? `${asks.slice(0, -1).join(', ')}, and ${asks.at(-1)}` : asks[0]}`;
+};
+
+/** The one line a finished Job shows: what it took, in the words of the issue, then each model that answered in place of a Role's own. */
+export function numbersLine({ ms, checked, flags, cost, stoodIn }: ReturnType<typeof jobNumbers>): string {
   const price = cost.usd < 0.01 ? 'under $0.01' : `about $${cost.usd.toFixed(2)}`;
   return [
     ms === undefined ? undefined : ms < 60_000 ? 'Made in under a minute' : `Made in ${Math.round(ms / 60_000)} min`,
     checked === undefined ? undefined : `${checked} ${checked === 1 ? 'claim' : 'claims'} checked`,
     flags === 0 ? 'no Flags' : `${flags} ${flags === 1 ? 'Flag' : 'Flags'}`,
     cost.unpriced.length ? `cost unknown for ${cost.unpriced.join(', ')}` : cost.usd === 0 ? 'no model cost' : `${price} at list prices`,
+    ...stoodIn.map(stoodInFor),
   ]
     .filter(Boolean)
     .join(' · ');

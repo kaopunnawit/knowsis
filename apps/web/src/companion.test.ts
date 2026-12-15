@@ -35,6 +35,35 @@ it('reads the ChatGPT plan once a Companion answers, again once it is gone, and 
   expect(readPlan).toHaveBeenCalledTimes(2);
 });
 
+it('in the Knowsis App asks the App at the page’s own address, and a check that fails says nothing of getting the App and is tried again', async () => {
+  vi.useFakeTimers();
+  vi.stubEnv('MODE', 'app');
+  vi.stubGlobal('location', { origin: 'http://127.0.0.1:8795' });
+  vi.resetModules();
+  try {
+    const app = await import('./companion.ts');
+    const asked: string[] = [];
+    let up = false;
+    vi.stubGlobal('fetch', async (url: string) => {
+      asked.push(url);
+      if (!up) throw new TypeError('Failed to fetch');
+      return new Response(JSON.stringify(url.endsWith('/health') ? { version: '0.1.4' } : { gpus: [], auto: null, whisperCpp: [] }));
+    });
+    await app.detectCompanion();
+    expect(asked).toEqual(['http://127.0.0.1:8795/health']);
+    expect(app.local.checked).toBe(false);
+    expect(app.local.reach).toBeUndefined();
+    up = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(() => expect(app.local).toMatchObject({ checked: true, version: '0.1.4' }));
+    expect(asked.slice(0, 2)).toEqual(['http://127.0.0.1:8795/health', 'http://127.0.0.1:8795/health']);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
+
 it('ends once the Companion’s health and plan are read, and what it can transcribe with follows (#431)', async () => {
   readPlan.mockClear();
   // The Knowsis App's first answer about this computer's video card can take seconds.
