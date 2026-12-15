@@ -96,6 +96,7 @@ function pictureFrom(job: HandoutJob, name: number | string): string {
 
 /** Said beside a web page file made from lecturers' files, in the words of what the Publish dialog asks consent for. */
 export const SLIDES_NOTICE = 'A downloaded web page holds the lecturers’ slides. Share it only where that is permitted.';
+export const SPOT_NOTICE = 'A downloaded web page holds the lecturers’ slides and the answer key’s photos. Share it only where that is permitted.';
 export const COURSE_NOTICE = 'A downloaded web page is made from your course files. Share it only where that is permitted.';
 
 /** The Job and the page images its fact-check reads, as one file for the evals harness (evals/README.md). */

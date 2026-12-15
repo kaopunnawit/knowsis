@@ -6,7 +6,7 @@ import RunControls from '../components/RunControls.vue';
 import { gateway } from '../ai.ts';
 import RunProgress from '../components/RunProgress.vue';
 import { errorText } from '../errors.ts';
-import { SLIDES_NOTICE, download, printSpotTest } from '../files.ts';
+import { SPOT_NOTICE, download, printSpotTest } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listSpots, opened, putFile, saveSpot, showing, updateJob } from '../jobs.ts';
 import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
@@ -185,7 +185,7 @@ async function downloadPage() {
       <p class="crumbs"><span>Spot test</span></p>
       <h1>{{ job?.title ?? 'Spot test' }}</h1>
       <p class="lede">Turn a spot-test answer key and your lecture handouts into a printable PDF that alternates each station's question page and its answer page.</p>
-      <p v-if="job" class="lede">{{ SLIDES_NOTICE }}</p>
+      <p v-if="job" class="lede">{{ SPOT_NOTICE }}</p>
       <p v-if="numbers" class="lede">{{ numbers }}</p>
     </div>
     <div class="actions">

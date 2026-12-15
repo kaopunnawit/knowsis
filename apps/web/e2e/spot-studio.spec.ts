@@ -176,7 +176,7 @@ test('downloads the spot test as one web page file, with the key’s pictures an
   await fillForm(page, browser);
   await page.getByRole('button', { name: 'Build the test' }).click();
   await expect(page.locator('.step.done')).toHaveCount(2, BUILT);
-  await expect(page.getByText('holds the lecturers’ slides')).toBeVisible();
+  await expect(page.getByText('A downloaded web page holds the lecturers’ slides and the answer key’s photos. Share it only where that is permitted.')).toBeVisible();
   await noSideScroll(page);
 
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download web page' }).click()]);
