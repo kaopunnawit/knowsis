@@ -119,7 +119,7 @@ test('refuses to print a page that holds more than A4 fits, or whose page number
   });
   await buildDeck(page, browser);
   const tutor = page.getByRole('button', { name: 'Print Tutor PDF' });
-  for (const [fault, message] of [['overflow', 'A page of the PDF holds more than an A4 page fits, so nothing was printed.'], ['unsettled', 'The page numbers in the PDF did not settle, so nothing was printed.']]) {
+  for (const [fault, message] of [['overflow', 'A page of the PDF holds more than an A4 page fits, so nothing was printed. Shorten that page’s content, or print the deck from Knowsis Web in Chrome or Edge.'], ['unsettled', 'The page numbers in the PDF did not settle, so nothing was printed.']]) {
     await page.evaluate((f) => localStorage.setItem('e2e:fault', f!), fault);
     await tutor.click();
     await expect(page.getByRole('alert')).toHaveText(message!);

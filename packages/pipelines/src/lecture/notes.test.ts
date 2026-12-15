@@ -1,4 +1,5 @@
 import { LectureFormat } from '@knowsis/core';
+import { THAI_FACES } from '@knowsis/engines';
 import { describe, expect, it } from 'vitest';
 import { notesHtml, notesMarkdown } from './notes.ts';
 
@@ -74,5 +75,23 @@ describe('lecture notes', () => {
     expect(html).not.toMatch(/<script|<img/);
     expect(html).toContain('&#60;img src=x onerror=alert(2)&#62; &#38; &#34;quoted&#34;');
     expect(html).toContain("default-src 'none'");
+  });
+});
+
+// The Thai the notes drew with Thonburi in WebKit (Safari, the Knowsis App's PDF) printed to a PDF whose text layer was wrong:
+// a search for "เลือด" found nothing and a copied line came out as other characters.
+describe('Thai text in the printable notes', () => {
+  const html = notesHtml(lecture());
+
+  it('carries IBM Plex Sans Thai inside the page for WebKit only, for Thai letters only, and the policy lets the page read fonts held as data and nothing else', () => {
+    // The handout's own faces (its test pins their bytes to the font package), not a second copy, and nowhere but in the rule only WebKit applies.
+    expect(html).toContain(`@supports (font: -apple-system-body) { ${THAI_FACES}}`);
+    expect(html.split(THAI_FACES)).toHaveLength(2);
+    for (const [, range] of html.matchAll(/unicode-range: ([^}]+) \}/g)) expect(range!.trim()).toBe('U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC');
+    expect(html).toContain("content=\"default-src 'none'; style-src 'unsafe-inline'; font-src data:\"");
+  });
+
+  it('keeps the faces Latin text had, with the system Thai faces as fallbacks after the embedded one', () => {
+    expect(html).toContain('font: 11pt/1.55 "IBM Plex Sans", "IBM Plex Sans Thai", "Noto Sans Thai", Thonburi, system-ui, sans-serif;');
   });
 });
