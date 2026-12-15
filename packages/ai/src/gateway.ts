@@ -6,8 +6,8 @@ import { delay } from '@ai-sdk/provider-utils';
 import type { Role } from '@knowsis/core';
 import { APICallError, NoObjectGeneratedError, Output, generateText, type LanguageModel, type UserContent } from 'ai';
 import { z } from 'zod';
-import { type Connections, MODELS, type ModelChoice, PROVIDERS, type ProviderId, type Roles, canRead, describeChoice, familyOf, findModel } from './catalog.ts';
-import { type Answer, type BrowseRequest, type Gateway, GatewayError, type GenerateRequest, OpenedPage, type Part, type PdfPage, type Problem } from './contract.ts';
+import { type Connections, MODELS, type ModelChoice, PROVIDERS, type ProviderId, type Roles, type Spares, canRead, describeChoice, familyOf, findModel } from './catalog.ts';
+import { type Answer, type BrowseRequest, type Gateway, GatewayError, type GenerateRequest, type Move, OpenedPage, type Part, type PdfPage, type Problem } from './contract.ts';
 
 export * from './contract.ts';
 
@@ -36,10 +36,15 @@ export interface GatewayOptions {
   /** A Role absent here is one nothing connected could fill. A request for it throws `no-role`; the other Roles run. */
   roles: Partial<Roles>;
   fallbacks?: Partial<Roles>;
+  /** The models a Role's own model moves to, in order, after a failure another model may get past (MOVES). */
+  spares?: Spares;
   fetch?: typeof globalThis.fetch;
 }
 
-export function createGateway({ connections, roles, fallbacks = {}, fetch }: GatewayOptions): Gateway {
+/** Failures another model of the same Connection may get past: an answer in the wrong shape or cut short, and a model the Connection does not have. */
+const MOVES: ReadonlySet<Problem> = new Set(['bad-output', 'no-model']);
+
+export function createGateway({ connections, roles, fallbacks = {}, spares = {}, fetch }: GatewayOptions): Gateway {
   const sight = new Map<string, Promise<boolean | undefined>>();
   /** Whether a model reads images: the catalogue says, or for a local model it does not know, Ollama; undefined when neither does. */
   function sees(choice: ModelChoice, parts: Part[], signal?: AbortSignal): Promise<boolean | undefined> | boolean | undefined {
@@ -165,25 +170,47 @@ export function createGateway({ connections, roles, fallbacks = {}, fetch }: Gat
         throw explain(error, choice);
       }
     },
-    async generate(request) {
+    async generate<T>(request: GenerateRequest<T>): Promise<Answer<T>> {
       const { role, avoid } = request;
       const own = roles[role];
       // An unfilled Role has no model to ask, whichever families the request avoids.
       if (!own) throw noRole(role);
       const [primary, fallback] = avoid?.length ? otherFamilies(avoid, [own, fallbacks[role], roles.writer, fallbacks.writer, roles.planner]) : [own, fallbacks[role]];
       if (!primary) throw new GatewayError('same-family', `No model in this Preset comes from a family other than ${avoid?.join(' or ')}.`, own.provider);
-      try {
-        return await call(primary, request);
-      } catch (error) {
-        if (!(error instanceof GatewayError && error.problem === 'refused') || !fallback || sameModel(fallback, primary)) throw error;
-        const answer = await call(fallback, request);
-        return { ...answer, fellBack: { from: primary, by: 'knowsis' } };
+      // Only the Role's own model moves, and never to a model of a family the request avoids.
+      const next = sameModel(primary, own) ? (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c))) : [];
+      const moved: Move[] = [];
+      for (let choice = primary; ; ) {
+        let answer: Answer<T>;
+        try {
+          answer = await call(choice, request);
+        } catch (error) {
+          if (!(error instanceof GatewayError)) throw error;
+          const to = MOVES.has(error.problem) ? next.shift() : undefined;
+          if (to) {
+            const note = `${describeChoice(choice)} ${error.problem === 'no-model' ? 'was not found' : 'did not give a usable answer'}, so Knowsis asked ${describeChoice(to)}.`;
+            request.moving?.(note);
+            moved.push({ from: choice, note });
+            choice = to;
+            continue;
+          }
+          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice)) throw moved.length ? tried([...moved.map((m) => m.from), choice], error) : error;
+          answer = { ...(await call(fallback, request)), fellBack: { from: choice, by: 'knowsis' } };
+        }
+        return moved.length ? { ...answer, moved } : answer;
       }
     },
   };
 }
 
 const sameModel = (a: ModelChoice, b: ModelChoice) => a.provider === b.provider && a.model === b.model;
+
+/** The last model's failure, after the names of every model asked for the step. */
+function tried(models: ModelChoice[], error: GatewayError): GatewayError {
+  const names = models.map(describeChoice);
+  const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return new GatewayError(error.problem, `Knowsis tried ${list} for this step. ${error.message}`, error.provider);
+}
 
 /** The models of none of these families, in order, each model once. */
 const otherFamilies = (avoid: readonly string[], choices: Array<ModelChoice | undefined>): ModelChoice[] =>

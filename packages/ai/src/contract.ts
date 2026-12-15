@@ -31,7 +31,12 @@ export interface GenerateRequest<T> {
    * planner answers, and the next one is its fallback.
    */
   avoid?: readonly string[];
+  /** Hears, as it happens and before the next model is asked, each move to another model of the Role's own Connection. */
+  moving?: (note: string) => void;
 }
+
+/** A model of the Role's own Connection that Knowsis left for the next one, with the sentence that says so. */
+export type Move = { from: ModelChoice; note: string };
 
 export interface Answer<T> {
   data: T;
@@ -39,6 +44,8 @@ export interface Answer<T> {
   model: ModelChoice;
   /** Set when the Role's model declined and another model answered; the Job log records it. */
   fellBack?: { from: ModelChoice; by: 'provider' | 'knowsis' };
+  /** The models left, in order, before one of the same Connection answered (gateway.ts); the Job log records each. */
+  moved?: Move[];
   usage: { input: number; output: number };
 }
 

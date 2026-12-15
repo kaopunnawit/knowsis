@@ -114,6 +114,24 @@ describe('automaticRoles: every combination of connected providers', () => {
     expect(writing).not.toContain(familyOf(fallbacks.verifier!));
   });
 
+  it.each(COMBINATIONS.map((s) => [name(s), s] as const))("%s: a Role's next models are the other models its own provider offers for it, each once, and the verifier's keep another family than the writer's", (_n, connected) => {
+    const { roles, spares } = auto(connected);
+    for (const role of Role.options) {
+      const own = roles[role];
+      const next = spares[role] ?? [];
+      const expected = own && own.provider !== 'companion' ? offered(connected, role).filter((m) => m.provider === own.provider && m.id !== own.model) : [];
+      const crossFamily = role === 'verifier' && own && roles.writer && familyOf(own) !== familyOf(roles.writer);
+      const kept = crossFamily ? expected.filter((m) => m.family !== familyOf(roles.writer!)) : expected;
+      expect(new Set(next.map((c) => `${c.provider}:${c.model}`)), role).toEqual(new Set(kept.map((m) => `${m.provider}:${m.id}`)));
+      expect(next, role).toHaveLength(kept.length);
+      // What the planner and writer write is checked, so a model of the verifier's family comes after every other.
+      if ((role === 'planner' || role === 'writer') && roles.verifier) {
+        const checks = next.map((c) => familyOf(c) === familyOf(roles.verifier!));
+        expect(checks, role).toEqual([...checks].sort((a, b) => Number(a) - Number(b)));
+      }
+    }
+  });
+
   it.each(COMBINATIONS.map((s) => [name(s), s] as const))('%s: the transcriber is Gemini, else the Companion', (_n, connected) => {
     const { transcriber } = auto(connected).roles;
     if (connected.has('google')) expect(transcriber?.provider).toBe('google');
@@ -425,6 +443,25 @@ describe('automaticRoles: the result drives the gateway as it is', () => {
     return { wrote: await family(writes), checked: await family('verifier') };
   }
 
+  it('the ChatGPT plan and a Claude key: a page the plan’s writer answers in the wrong shape twice is answered by the plan’s next model, never by the key', async () => {
+    const r = automaticRoles(new Set<Provider>(['chatgpt', 'anthropic']), { planModels: ['gpt-6.2-sol', 'gpt-6-luna'] });
+    const asked: string[] = [];
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const model = url.host === 'api.anthropic.com' ? 'claude' : (JSON.parse(String(init?.body)) as { model: string }).model;
+      asked.push(model);
+      // GPT-6.2 Sol's answer stops short of the schema; the others answer whole.
+      const body = JSON.stringify(reply('openai', false)).replace('Heme\\"}', model === 'gpt-6.2-sol' ? '' : 'Heme\\"}');
+      return new Response(body, { headers: { 'content-type': 'application/json' } });
+    }) as typeof globalThis.fetch;
+    const connections = { anthropic: { apiKey: 'test' }, chatgpt: { baseURL: 'http://127.0.0.1:8780/chatgpt/v1' } };
+    const gateway = createGateway({ connections, roles: r.roles, fallbacks: r.fallbacks, spares: r.spares, fetch });
+
+    const answer = await gateway.generate(ask('writer'));
+    expect(answer.model).toEqual({ provider: 'chatgpt', model: 'gpt-6-luna' });
+    expect(asked).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna']);
+  });
+
   const refusals = COMBINATIONS.filter((s) => offered(s, 'writer').length > 0).flatMap((s) => (['planner', 'writer', 'verifier'] as const).map((refuser) => [name(s), refuser, s] as const));
 
   it.each(refusals)('%s, the %s refuses: another family answers, and checks come from a family that did not write whenever one is spare', async (_n, refuser, connected) => {
@@ -480,6 +517,16 @@ describe('automaticRoles: the ChatGPT plan', () => {
 
   it('a Gemini key too: Gemini still transcribes, as it does without the plan', () => {
     expect(withPlan('google').roles.transcriber).toEqual(choose('google').roles.transcriber);
+  });
+
+  it('each Role can move to the plan’s other listed models, in the catalog’s order, and never to a key', () => {
+    const r = automaticRoles(new Set<Provider>(['chatgpt', 'anthropic']), { planModels: listed });
+    expect(r.roles.writer).toEqual({ provider: 'chatgpt', model: 'gpt-6.2-sol', effort: 'high' });
+    expect(r.spares.writer).toEqual([
+      { provider: 'chatgpt', model: 'gpt-6.2-astra' },
+      { provider: 'chatgpt', model: 'gpt-6-luna' },
+    ]);
+    expect(automaticRoles(new Set<Provider>(['chatgpt']), { planModels: ['gpt-6.2-sol'] }).spares).toEqual({});
   });
 
   it('a key too: it answers what the plan refuses, when it is another family', () => {

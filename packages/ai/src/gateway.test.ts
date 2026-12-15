@@ -332,6 +332,86 @@ describe('gateway', () => {
   });
 });
 
+describe('a model that fails in a way another model of its Connection may get past', () => {
+  const PLAN = 'http://127.0.0.1:8780/chatgpt/v1';
+  const planned: Connections = { ...connections, chatgpt: { baseURL: PLAN } };
+  const sol = { provider: 'chatgpt', model: 'gpt-6.2-sol', effort: 'high' } as const;
+  const luna = { provider: 'chatgpt', model: 'gpt-6-luna' } as const;
+  const astra = { provider: 'chatgpt', model: 'gpt-6.2-astra' } as const;
+  const wrongShape = openaiResponse('{"title":');
+  const modelOf = (s: Seen) => (s.body as { model: string }).model;
+  // A Claude key is connected too, and is the writer's fallback for a refusal: no failure here may reach it.
+  const plan = (spares: Partial<Record<'writer' | 'verifier', ModelChoice[]>>, fetch: typeof globalThis.fetch) =>
+    createGateway({ connections: planned, roles: { writer: sol }, fallbacks: { writer: best.roles.writer }, spares, fetch });
+
+  it('asks the next model of the same plan after the Role’s model answers in the wrong shape twice, says so before it asks, and names the model that answered', async () => {
+    const heard: string[] = [];
+    const { fetch, seen } = fakeFetch((s) => {
+      heard.push(`asked ${modelOf(s)}`);
+      return { json: modelOf(s) === 'gpt-6.2-sol' ? wrongShape : openaiResponse(json(topic)) };
+    });
+    const answer = await plan({ writer: [luna] }, fetch).generate({ ...request, moving: (note) => heard.push(note) });
+
+    const note = 'GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.';
+    expect(answer).toMatchObject({ data: topic, model: luna, moved: [{ from: sol, note }] });
+    expect(heard).toEqual(['asked gpt-6.2-sol', 'asked gpt-6.2-sol', note, 'asked gpt-6-luna']);
+    expect(seen.every((s) => s.url.startsWith(PLAN))).toBe(true);
+  });
+
+  it('stops with an error that names every model it tried when each of them fails, and asks no other Connection', async () => {
+    const { fetch, seen } = fakeFetch(() => ({ json: wrongShape }));
+    const error = await plan({ writer: [luna, astra] }, fetch).generate(request).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(GatewayError);
+    expect(error).toMatchObject({
+      problem: 'bad-output',
+      provider: 'chatgpt',
+      message: 'Knowsis tried GPT-6.2 Sol · high effort, GPT-6 Luna and GPT-6.2 Astra for this step. GPT-6.2 Astra returned an answer in the wrong shape twice. Try again, or pick another model for this Role.',
+    });
+    expect(seen.map(modelOf)).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.2-astra']);
+    expect(seen.every((s) => s.url.startsWith(PLAN))).toBe(true);
+  });
+
+  it('asks only the Role’s model when the Role has no next model, as one picked by hand has none, and fails as before', async () => {
+    const { fetch, seen } = fakeFetch(() => ({ json: wrongShape }));
+    const error = await plan({ verifier: [luna] }, fetch).generate(request).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ problem: 'bad-output', message: 'GPT-6.2 Sol · high effort returned an answer in the wrong shape twice. Try again, or pick another model for this Role.' });
+    expect(seen.map(modelOf)).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol']);
+  });
+
+  it('asks the next model of the same key when the key has no model of that name', async () => {
+    const own = { provider: 'openai', model: 'gpt-6.2-astra' } as const;
+    const next = { provider: 'openai', model: 'gpt-6-luna' } as const;
+    const { fetch, seen } = fakeFetch((s) =>
+      modelOf(s) === own.model ? { status: 404, json: { error: { message: 'The model does not exist.', type: 'invalid_request_error', code: 'model_not_found' } } } : { json: openaiResponse(json(topic)) },
+    );
+    const answer = await createGateway({ connections, roles: { writer: own }, spares: { writer: [next] }, fetch }).generate(request);
+
+    expect(answer).toMatchObject({ model: next, moved: [{ from: own, note: 'GPT-6.2 Astra was not found, so Knowsis asked GPT-6 Luna.' }] });
+    expect(seen.map((s) => new URL(s.url).host)).toEqual(['api.openai.com', 'api.openai.com']);
+  });
+
+  it('does not move on a failure that is the person’s to fix, such as a key the provider refuses', async () => {
+    const { fetch, seen } = fakeFetch(() => ({ status: 401, json: { error: { message: 'Incorrect API key provided.', type: 'invalid_request_error' } } }));
+    const own = { provider: 'openai', model: 'gpt-6.2-astra' } as const;
+    const error = await createGateway({ connections, roles: { writer: own }, spares: { writer: [{ provider: 'openai', model: 'gpt-6-luna' }] }, fetch }).generate(request).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ problem: 'bad-key', provider: 'openai' });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('answers a refusal with the Role’s fallback of another family, as before, never with a next model of the same family', async () => {
+    const { fetch, seen } = fakeFetch((s) => (s.url.includes('anthropic') ? { json: claudeRefusal } : { json: gemini(json(topic)) }));
+    const haiku = { provider: 'anthropic', model: 'claude-haiku-5-5' } as const;
+    const answer = await createGateway({ connections, roles: best.roles, fallbacks: best.fallbacks, spares: { writer: [haiku] }, fetch }).generate(request);
+
+    expect(answer).toMatchObject({ model: best.fallbacks.writer, fellBack: { from: best.roles.writer, by: 'knowsis' } });
+    expect(answer.moved).toBeUndefined();
+    expect(seen.map((s) => new URL(s.url).host)).toEqual(['api.anthropic.com', 'generativelanguage.googleapis.com']);
+  });
+});
+
 describe('web tools', () => {
   const fetched = (url: string, title: string | null, source: object) => [
     { type: 'server_tool_use', id: `srv_${url}`, name: 'web_fetch', input: { url } },
