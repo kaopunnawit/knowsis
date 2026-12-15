@@ -271,7 +271,8 @@ def test_without_a_web_view_the_app_opens_the_studio_it_serves_in_the_browser_an
     assert served == [["serve", "--port", "8780", "--studio", str(studio)]]
     timers[0]()
     assert opened == ["http://127.0.0.1:8780/"]
-    assert capsys.readouterr().out.splitlines() == [app.IN_BROWSER.format("http://127.0.0.1:8780/"), app.STOP, ""]
+    # A Mac's fallback has no window to close and no event loop for the Dock's Quit: the line says what stops it.
+    assert capsys.readouterr().out.splitlines() == [app.IN_BROWSER.format("http://127.0.0.1:8780/"), app.STOP_MAC_BROWSER, ""]
     # KNOWSIS_PORT: a check beside the App a person uses, in the browser too.
     monkeypatch.setenv("KNOWSIS_PORT", "8891")
     assert app.run([]) == 0

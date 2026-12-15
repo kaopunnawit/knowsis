@@ -80,6 +80,9 @@ NOT_PUT_BACK = (
 KEPT = " The old App is kept in the hidden folder {}, in the folder that holds Knowsis App. In Finder, Command-Shift-Period shows hidden folders."
 RUNNING = f"The Knowsis App is running on this computer. Use it in Knowsis Studio: {STUDIO}"
 STOP = "Close this window to stop it."
+# A Mac that gave up its window has no event loop: the Dock's Quit and an update's Yes cannot reach the App. SIGINT and
+# SIGTERM still end it, with its transcriptions (uvicorn shuts down), and Force Quit ends it at once.
+STOP_MAC_BROWSER = "Press Control-C in this Terminal to stop it. The Dock's Quit does not work in this mode: Force Quit (Option-Command-Esc) does."
 TITLE = "Knowsis"
 # Where the App's own window could not start: Windows without WebView2 or with a broken one, or a Mac with no screen.
 IN_BROWSER = "The Knowsis App is running on this computer. It could not open its own window, so Knowsis Studio opens in your browser: {}"
@@ -526,7 +529,7 @@ def console(why: str = "") -> int:
             ctypes.windll.user32.ShowWindow(ctypes.windll.kernel32.GetConsoleWindow(), 5)  # SW_SHOW
     else:
         print(RUNNING)
-    print(STOP)
+    print(STOP_MAC_BROWSER if folder and sys.platform == "darwin" else STOP)
     if sys.platform == "darwin" and not folder:  # a Mac where the App cannot draw its window, as over ssh
         print(MAC)
     print(flush=True)
