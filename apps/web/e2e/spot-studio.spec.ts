@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { type Browser, type Page, type TestInfo, expect } from '@playwright/test';
 import { CORS, claudeJson, connect, everShown, geminiRouter, holdDatabase, lookAround, silenceModels, spotKeyPdf, test } from './fixtures.ts';
+import { openWebPage } from './web-page.ts';
 
 test.setTimeout(120_000);
 // Building reads the key and draws every handout page before the first reply: about 3 s on an idle PC, far longer on a busy one.
@@ -152,6 +153,8 @@ test('resumes a run the fact-check stopped, and keeps printing locked while a do
   await expect(page.locator('.step.done')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Print the PDF' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Print the PDF' })).toHaveAttribute('title', 'Printing waits for the fact-check.');
+  await expect(page.getByRole('button', { name: 'Download web page' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Download web page' })).toHaveAttribute('title', 'Printing waits for the fact-check.');
 
   await page.reload();
   checksFail.on = false;
@@ -162,8 +165,29 @@ test('resumes a run the fact-check stopped, and keeps printing locked while a do
   // Station 4's doubt is a high flag, and the two pages left out are medium ones.
   await expect(page.getByRole('status')).toHaveText('Printing stays locked until the high-severity flag is approved, edited or rejected.');
   await expect(page.getByRole('button', { name: 'Print the PDF' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Download web page' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Download web page' })).toHaveAttribute('title', 'Printing stays locked until the high-severity flag is approved, edited or rejected.');
   await expect(page.locator('.step.done .d').last()).toHaveText('3 flags, 1 high');
   await shot(page, info, 'locked');
+});
+
+test('downloads the spot test as one web page file, with the key’s pictures and the handout pages inside it', async ({ page, browser }) => {
+  await replies(page);
+  await fillForm(page, browser);
+  await page.getByRole('button', { name: 'Build the test' }).click();
+  await expect(page.locator('.step.done')).toHaveCount(2, BUILT);
+  await expect(page.getByText('A downloaded web page holds the lecturers’ slides and the answer key’s photos. Share it only where that is permitted.')).toBeVisible();
+  await noSideScroll(page);
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download web page' }).click()]);
+  expect(download.suggestedFilename()).toBe('mock-spot-82-spot-test.html');
+  const { page: opened } = await openWebPage(download, browser);
+  // The same pages as the PDF: a question page and an answer page for each station, and the nine pictures drawn from inside the file.
+  await expect(opened.locator('html')).toHaveAttribute('data-fitted', '');
+  await expect(opened.locator('.page .nth')).toHaveText(['Station 1 / 5', 'Station 1 / 5', 'Station 4 / 5', 'Station 4 / 5', 'Station 5 / 5', 'Station 5 / 5']);
+  await expect(opened.locator('.page.key').first()).toContainText('B marks the second branch');
+  expect(await opened.locator('img').evaluateAll((imgs) => (imgs as HTMLImageElement[]).map((img) => img.src.startsWith('data:') && img.naturalWidth > 0))).toEqual(Array(9).fill(true));
+  await opened.close();
 });
 
 test('names the page A4 cannot hold and prints nothing', async ({ page, browser }) => {

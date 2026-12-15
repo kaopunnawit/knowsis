@@ -8,9 +8,9 @@ import PublishDialog from '../components/PublishDialog.vue';
 import RunControls from '../components/RunControls.vue';
 import RunProgress from '../components/RunProgress.vue';
 import { gateway } from '../ai.ts';
-import { casePdfHtml, caseRepoName, caseSiteFiles, caseUrl, checkCasePdfSize } from '../cases.ts';
+import { casePage, casePdfHtml, caseRepoName, caseSiteFiles, caseUrl, checkCasePdfSize } from '../cases.ts';
 import { errorText } from '../errors.ts';
-import { download, openPage, printCasePdf } from '../files.ts';
+import { COURSE_NOTICE, download, openPage, printCasePdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listCases, opened, putFile, saveCase, showing, updateJob } from '../jobs.ts';
 import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
@@ -163,6 +163,22 @@ async function run() {
 
 const preview = (view: 'student' | 'tutor') => job.value && openPage(caseUrl(job.value, view));
 
+/** One web page file at a time. The page is made at once, so the guard holds for a moment after the save: a double click saves one file. */
+const saving = ref(false);
+async function downloadPage(view: 'student' | 'tutor') {
+  if (!job.value || printLock.value || saving.value) return;
+  saving.value = true;
+  error.value = undefined;
+  try {
+    download(`${caseRepoName(job.value)}${view === 'tutor' ? '-tutor' : ''}.html`, casePage(job.value, view), 'text/html');
+    await new Promise((done) => setTimeout(done, 1000));
+  } catch (e) {
+    error.value = errorText(e, 'Saving the web page');
+  } finally {
+    saving.value = false;
+  }
+}
+
 // Hand-in PDF dialog: presenter details live only in ephemeral component state, never saved into CaseJob or published.
 const pdfDialog = ref<HTMLDialogElement>();
 const presenterName = ref('');
@@ -257,6 +273,9 @@ function downloadZip() {
       <p class="crumbs"><span>Case presentation</span></p>
       <h1>{{ job?.plan?.title ?? 'Case presentation' }}</h1>
       <p class="lede">Turn a case and your course files into an interactive slide deck with a tutor view, per-slide QR codes and a checked sources list.</p>
+      <p v-if="job?.done.includes('slides')" class="lede">
+        {{ COURSE_NOTICE }}<template v-if="!job.published"> The QR codes and the address in the file work once the case is published, so publish before you save it.</template>
+      </p>
       <p v-if="numbers" class="lede">{{ numbers }}</p>
       <p v-if="job?.published" class="lede live" role="status">
         Published at <a :href="job.published.url" target="_blank" rel="noopener">{{ job.published.url }}</a> (<a :href="tutorLiveUrl" target="_blank" rel="noopener">tutor view</a>)<template v-if="stillBuilding">; GitHub Pages is still building, so the link works in a few minutes</template>.
@@ -266,6 +285,8 @@ function downloadZip() {
       <button v-if="job?.done.includes('slides')" class="btn" type="button" @click="preview('student')">Preview student deck</button>
       <button v-if="job?.done.includes('slides')" class="btn" type="button" @click="preview('tutor')">Preview tutor view</button>
       <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running || printing" :title="printLock" @click="openPdfDialog">Hand-in PDF</button>
+      <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running || saving" :title="printLock" @click="downloadPage('student')">Download student web page</button>
+      <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running || saving" :title="printLock" @click="downloadPage('tutor')">Download tutor web page</button>
       <button v-if="job?.done.includes('slides')" class="btn btn-primary" type="button" :disabled="Boolean(publishLock) || running || Boolean(publishBusy)" :title="publishLock" @click="openPublish">{{ publishBusy ?? 'Publish' }}</button>
       <RouterLink v-if="job?.done.includes('factcheck') && job.flags.length" class="btn" :to="{ path: '/case/review', query: { job: job.id } }">
         {{ openFlags ? `Review ${openFlags} flag${openFlags === 1 ? '' : 's'}` : 'See the Review' }}

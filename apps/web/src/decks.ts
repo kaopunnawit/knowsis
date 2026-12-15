@@ -1,5 +1,6 @@
 import { type DeckPdfKind, deckPdfFile, renderDeck, renderDeckPdf } from '@knowsis/engines';
 import { type DeckJob, deckDoc, deckImagePath } from '@knowsis/pipelines';
+import { fileDataUrl } from './files.ts';
 import { fileBytes, fileUrl } from './jobs.ts';
 import type { SiteFile } from './publish.ts';
 
@@ -18,12 +19,14 @@ function figurePages(job: DeckJob): Array<{ sourceId: string; page: number }> {
   return out;
 }
 
-/** The deck's data with its slides as this browser's stored page images. */
-async function deckData(job: DeckJob) {
+/** The deck's data with its slides as this browser's stored page images: object URLs, or with `inline` data URLs, which a file can carry. */
+async function deckData(job: DeckJob, inline = false) {
   const urls = new Map<string, string>();
   for (const { sourceId, page } of figurePages(job)) {
-    const url = await fileUrl(`full:${job.id}:${sourceId}:${page}`);
+    const key = `full:${job.id}:${sourceId}:${page}`;
+    const url = await (inline ? fileDataUrl(key) : fileUrl(key));
     if (url) urls.set(`${sourceId}:${page}`, url);
+    else if (inline) throw new Error(`Page ${page} of ${job.sources.find((s) => s.id === sourceId)?.name ?? sourceId} is missing from this browser, so no web page was saved.`);
   }
   return deckDoc(job, (s, p) => urls.get(`${s}:${p}`) ?? deckImagePath(s, p));
 }
@@ -31,6 +34,11 @@ async function deckData(job: DeckJob) {
 /** A deck as a page address to open or frame; its slides are this browser's stored page images. */
 export async function deckUrl(job: DeckJob, view: 'student' | 'tutor'): Promise<string> {
   return URL.createObjectURL(new Blob([renderDeck(await deckData(job), view)], { type: 'text/html' }));
+}
+
+/** A deck as one self-contained page: the preview's page with its slides inside it, so it opens from a file with no server. */
+export async function deckPage(job: DeckJob, view: 'student' | 'tutor'): Promise<string> {
+  return renderDeck(await deckData(job, true), view);
 }
 
 /** A printable PDF of the deck as page source for a frame; once published, the cover carries its QR blocks. */

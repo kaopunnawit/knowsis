@@ -11,9 +11,9 @@ import RunProgress from '../components/RunProgress.vue';
 import MadeWith from '../components/MadeWith.vue';
 import SampleDecks from '../components/SampleDecks.vue';
 import { gateway } from '../ai.ts';
-import { checkDeckPdfName, deckPdfHtml, deckRepoName, deckSiteFiles, deckUrl } from '../decks.ts';
+import { checkDeckPdfName, deckPage, deckPdfHtml, deckRepoName, deckSiteFiles, deckUrl } from '../decks.ts';
 import { errorText } from '../errors.ts';
-import { download, openPage, printDeckPdf } from '../files.ts';
+import { SLIDES_NOTICE, download, openPage, printDeckPdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listDecks, opened, putFile, saveDeck, showing, updateJob } from '../jobs.ts';
 import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
@@ -213,6 +213,21 @@ async function printPdf(kind: DeckPdfKind) {
   }
 }
 
+/** One web page file at a time: a second click while the first is being made would save it twice. */
+const saving = ref(false);
+async function downloadPage(view: 'student' | 'tutor') {
+  if (!job.value || printLock.value || saving.value) return;
+  saving.value = true;
+  error.value = undefined;
+  try {
+    download(`${deckSlug(job.value.course) || 'deck'}-deck${view === 'tutor' ? '-tutor' : ''}.html`, await deckPage(job.value, view), 'text/html');
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    saving.value = false;
+  }
+}
+
 async function preview(view: 'student' | 'tutor') {
   if (job.value) openPage(await deckUrl(job.value, view));
 }
@@ -304,6 +319,7 @@ async function downloadZip() {
       <p class="crumbs"><span>Peer Tutoring Studio</span></p>
       <h1>Deck builder</h1>
       <p class="lede">Lecture handouts and lab manuals become a question-first deck: short concept cards built on whole slides, with cloze blanks on the ideas the exam tests.</p>
+      <p v-if="job?.done.includes('cards')" class="lede">{{ SLIDES_NOTICE }}</p>
       <p v-if="numbers" class="lede">{{ numbers }}</p>
       <p v-if="job?.published" class="lede live" role="status">
         Published at <a :href="job.published.url" target="_blank" rel="noopener">{{ job.published.url }}</a> (<a :href="tutorLiveUrl" target="_blank" rel="noopener">tutor deck</a>)<template v-if="stillBuilding">; GitHub Pages is still building, so the link works in a few minutes</template>.
@@ -314,6 +330,8 @@ async function downloadZip() {
       <button v-if="job?.done.includes('cards')" class="btn" type="button" @click="preview('tutor')">Preview tutor deck</button>
       <button v-if="job?.done.includes('cards')" class="btn" type="button" :disabled="Boolean(printLock) || running || printing" :title="printLock" @click="printPdf('ac')">Print AC-based learning PDF</button>
       <button v-if="job?.done.includes('cards')" class="btn" type="button" :disabled="Boolean(printLock) || running || printing" :title="printLock" @click="printPdf('tutor')">Print Tutor PDF</button>
+      <button v-if="job?.done.includes('cards')" class="btn" type="button" :disabled="Boolean(printLock) || running || saving" :title="printLock" @click="downloadPage('student')">Download student web page</button>
+      <button v-if="job?.done.includes('cards')" class="btn" type="button" :disabled="Boolean(printLock) || running || saving" :title="printLock" @click="downloadPage('tutor')">Download tutor web page</button>
       <button v-if="job?.done.includes('cards')" class="btn btn-primary" type="button" :disabled="Boolean(publishLock) || running || Boolean(publishBusy)" :title="publishLock" @click="openPublish">{{ publishBusy ?? 'Publish' }}</button>
       <RouterLink v-if="job?.done.includes('factcheck') && job.flags.length" class="btn" :to="{ path: '/tutoring/review', query: { deck: job.id } }">
         {{ openFlags ? `Review ${openFlags} flag${openFlags === 1 ? '' : 's'}` : 'See the Review' }}

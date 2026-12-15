@@ -1,4 +1,4 @@
-import { type HandoutJob, type JobFile, handoutHtml } from '@knowsis/pipelines';
+import { type HandoutJob, type JobFile, handoutHtml, stationId } from '@knowsis/pipelines';
 import studyCss from '../../../prompts/handout/study/study.css?raw';
 import studyJs from '../../../prompts/handout/study/study.js?raw';
 import { IN_APP } from './companion.ts';
@@ -36,26 +36,69 @@ async function dataUrl(blob: Blob): Promise<string> {
   });
 }
 
+/** A stored picture as a data URL, so the page that shows it needs no other file; undefined when it is not stored. */
+export async function fileDataUrl(key: string): Promise<string | undefined> {
+  const url = await fileUrl(key);
+  if (!url) return undefined;
+  const data = await dataUrl(await (await fetch(url)).blob());
+  URL.revokeObjectURL(url);
+  return data;
+}
+
 /** Stored pictures as data URLs, by name. */
 async function dataUrls<Name>(stored: Array<[name: Name, key: string]>): Promise<Map<Name, string>> {
   const urls = new Map<Name, string>();
   for (const [name, key] of stored) {
-    const url = await fileUrl(key);
-    if (!url) continue;
-    urls.set(name, await dataUrl(await (await fetch(url)).blob()));
-    URL.revokeObjectURL(url);
+    const url = await fileDataUrl(key);
+    if (url) urls.set(name, url);
   }
   return urls;
 }
 
 /**
  * The interactive study page: the same A4 pages with the study layer from the handout prompt (tape targets,
- * flowchart boxes and answers hidden until tapped), as one self-contained HTML file.
+ * flowchart boxes and answers hidden until tapped), as one self-contained HTML file. `missing` names each picture the
+ * page asked for that this browser no longer holds; its box is left empty.
  */
-export async function studyPage(job: HandoutJob): Promise<string> {
+async function study(job: HandoutJob) {
   const urls = await dataUrls(pictures(job));
-  return handoutHtml(job, (name) => urls.get(name), { css: studyCss, js: studyJs });
+  const missing = new Set<number | string>();
+  const html = handoutHtml(
+    job,
+    (name) => {
+      const url = urls.get(name);
+      if (!url) missing.add(name);
+      return url;
+    },
+    { css: studyCss, js: studyJs },
+  );
+  return { html, missing };
 }
+
+export const studyPage = async (job: HandoutJob): Promise<string> => (await study(job)).html;
+
+/**
+ * Saves the handout as its study page, one self-contained HTML file named like its other downloads. A file with an empty
+ * slide box goes to other students, so a picture this browser lost stops the save and is named instead.
+ */
+export async function downloadStudyPage(job: HandoutJob): Promise<void> {
+  const { html, missing } = await study(job);
+  const [first] = missing;
+  if (first !== undefined) throw new Error(`${pictureFrom(job, first)} is missing from this browser, so no web page was saved. Start the handout again.`);
+  download(`${fileStem(job)}-handout.html`, html, 'text/html');
+}
+
+/** Where a picture of the handout comes from, as a person reads it: "Page 4 of lecture.pdf". */
+function pictureFrom(job: HandoutJob, name: number | string): string {
+  if (typeof name === 'number') return `Page ${name} of ${job.source.name}`;
+  for (const file of job.papers) for (const { page } of file.stations ?? []) if (stationId(file.id, page) === name) return `Page ${page} of ${file.name}`;
+  return `A past-paper photo (${name})`;
+}
+
+/** Said beside a web page file made from lecturers' files, in the words of what the Publish dialog asks consent for. */
+export const SLIDES_NOTICE = 'A downloaded web page holds the lecturers’ slides. Share it only where that is permitted.';
+export const SPOT_NOTICE = 'A downloaded web page holds the lecturers’ slides and the answer key’s photos. Share it only where that is permitted.';
+export const COURSE_NOTICE = 'A downloaded web page is made from your course files. Share it only where that is permitted.';
 
 /** The Job and the page images its fact-check reads, as one file for the evals harness (evals/README.md). */
 export async function jobFile(job: HandoutJob): Promise<string> {
