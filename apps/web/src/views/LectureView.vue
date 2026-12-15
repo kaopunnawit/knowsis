@@ -365,6 +365,7 @@ const turn = computed(() => (job.value ? halting(job.value.id) : { running: fals
         <button class="btn" type="button" @click="download(`${job!.videoId ?? job!.id}.lecture.json`, JSON.stringify(lecture, null, 2), 'application/json')">Lecture Format</button>
         <button class="btn" type="button" @click="download(`${job!.videoId ?? job!.id}.notes.md`, notesMarkdown(lecture), 'text/markdown')">Download notes (Markdown)</button>
         <button class="btn" type="button" @click="printNotes">Print notes to PDF</button>
+        <button class="btn" type="button" @click="download(`${job!.videoId ?? job!.id}.notes.html`, notesHtml(lecture), 'text/html')">Download notes (web page)</button>
       </template>
       <button v-if="!starting" class="btn" type="button" :disabled="!!busy" @click="starting = true">New lecture</button>
       <RouterLink v-if="job && !starting" class="btn btn-quiet" :to="{ path: '/library', query: { delete: job.id } }">Delete</RouterLink>

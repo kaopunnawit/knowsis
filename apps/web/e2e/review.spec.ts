@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { CORS, DECK, anthropicRouter, connect, deckPdf, geminiJson, geminiRouter, openMenu, test } from './fixtures.ts';
+import { openWebPage, picturesLoaded } from './web-page.ts';
 
 test.setTimeout(90_000);
 
@@ -209,12 +210,15 @@ test('a handout whose fact-check stopped can be neither printed nor published', 
   await page.getByRole('button', { name: 'Preview pages' }).click();
   await expect(page.getByRole('button', { name: 'Print to PDF' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Print to PDF' })).toHaveAttribute('title', 'Printing waits for the fact-check.');
+  await expect(page.getByRole('button', { name: 'Download web page' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Download web page' })).toHaveAttribute('title', 'Printing waits for the fact-check.');
 
   const id = await page.evaluate(async () => (await (await import(/* @vite-ignore */ '/knowsis/src/jobs.ts')).listJobs())[0].id);
   await page.goto(`#/review?job=${id}`);
   await expect(page.getByRole('status').filter({ hasText: 'Publishing waits for the fact-check.' }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Print to PDF' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Download web page' })).toBeDisabled();
 });
 
 test('the sidebar opens the newest handout that still has a flag to review', async ({ page, browser }) => {
@@ -288,4 +292,31 @@ test('a handout with no topic plan yet, opened at its own Review address, says t
   await page.getByRole('link', { name: 'Go to Handout ProMax™' }).click();
   await expect(page).toHaveURL(/#\/handout\?job=h-noplan1$/);
   expect(errors).toEqual([]);
+});
+
+test('downloads the handout as a web page from the Review, once the high-severity flag has a decision', async ({ page, browser }) => {
+  await connect(page);
+  await page.route('https://generativelanguage.googleapis.com/**', geminiRouter(DECK));
+  await page.route('https://api.anthropic.com/**', anthropicRouter({ 2: 'Lead inhibits [[⟨ALA synthase⟩]] (contradict).' }));
+  await page.goto('#/handout');
+  await page.getByLabel('Lecture PDF', { exact: true }).setInputFiles({ name: 'heme_metabolism_2026.pdf', mimeType: 'application/pdf', buffer: await deckPdf(browser) });
+  await page.getByRole('button', { name: 'Start the handout' }).click();
+  await page.getByRole('link', { name: 'Review 1 flag' }).click({ timeout: 60_000 });
+
+  // The handout screen has a button of the same name, locked for its own reason; assert only once the Review has loaded its flag.
+  await expect(page.locator('.flag').first()).toHaveAttribute('aria-pressed', 'true');
+  const web = page.getByRole('button', { name: 'Download web page' });
+  await expect(web).toBeDisabled();
+  await expect(web).toHaveAttribute('title', 'Publishing stays locked until the high-severity flag is approved, edited or rejected.');
+  await expect(page.getByText('holds the lecturers’ slides')).toBeVisible();
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('a');
+  await expect(web).toBeEnabled();
+
+  const [download] = await Promise.all([page.waitForEvent('download'), web.click()]);
+  expect(download.suggestedFilename()).toBe('heme-metabolism-handout.html');
+  const { page: opened } = await openWebPage(download, browser);
+  await expect(opened.locator('section.page')).toHaveCount(5);
+  expect(await picturesLoaded(opened)).toBe(true);
+  await opened.close();
 });
