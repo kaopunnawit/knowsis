@@ -1,0 +1,163 @@
+"""The PDFs the Knowsis App makes on a Mac (mac_pdf.py) hold what the page holds, on the paper its @page rule names."""
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from knowsis_companion.mac_pdf import footer, margins
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize(
+    "css, sides",
+    [
+        ("@page { size: A4; margin: 0 }", (0, 0, 0, 0)),
+        ("@page {\n  size: A4;\n  margin: 12mm 12mm 13mm;\n  @bottom-left { content: 'x' }\n}", (34.0, 34.0, 36.9, 34.0)),
+        ("@page { margin: 16mm }", (45.4, 45.4, 45.4, 45.4)),
+        ("@page { margin: 10px 20px }", (7.5, 15.0, 7.5, 15.0)),
+        ("@page { margin: 1in 2in 3in 4in }", (72.0, 144.0, 216.0, 288.0)),
+        ("@page { size: A4 }", (0, 0, 0, 0)),
+    ],
+)
+def test_a_pdf_page_has_the_margins_its_page_s_own_page_rule_names(css, sides):
+    assert tuple(round(n, 1) for n in margins(f"<style>{css}</style><p>x")) == sides
+
+
+def test_the_running_footer_says_what_the_page_rule_s_bottom_boxes_say_on_each_page():
+    deck = '@page { size: A4; @bottom-left { content: "Heme \\22 I\\22  \\3c 1; } · AC"; font: 7.5pt "IBM Plex Mono"; color: #6b7385; }\n'
+    deck += '@bottom-right { content: counter(page) " / " counter(pages); font: 7.5pt "IBM Plex Mono"; } }'
+    sides, styles = footer(f"<style>{deck}</style>", 3)
+    assert sides == [['Heme "I" <1; } · AC', f"{n} / 3"] for n in (1, 2, 3)]
+    assert [style.split() for style in styles] == [['font:', '7.5pt', '"IBM', 'Plex', 'Mono";', 'color:', '#6b7385;'], ['font:', '7.5pt', '"IBM', 'Plex', 'Mono";']]
+    assert footer("<style>@page { size: A4; margin: 0 }</style>", 3) is None
+
+
+# Where each page box is, and the questions and answer-key entries in it, once the deck's own fit step has run.
+PAGES = """JSON.stringify([...document.querySelectorAll('.pg')].map(pg => ({
+  questions: [...pg.querySelectorAll('.pq .pqh b')].map(b => b.textContent),
+  answers: [...pg.querySelectorAll('.ak .akq b')].map(b => b.textContent) })))"""
+# The page the Studio sends to the App to print: its scripts left out (files.ts madeByTheApp).
+SENT = "(() => { const page = document.documentElement.cloneNode(true); for (const s of page.querySelectorAll('script')) s.remove(); return '<!doctype html>' + page.outerHTML; })()"
+
+
+def on_the_main_loop(work):
+    """Runs `work` on a thread while AppKit's loop runs on this, the main, thread, as in the App, with no window on screen."""
+    import AppKit
+    from PyObjCTools import AppHelper
+
+    app = AppKit.NSApplication.sharedApplication()
+    app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+    box = {}
+
+    def stop():
+        app.stop_(None)  # takes effect once the loop has handled one more event
+        app.postEvent_atStart_(
+            AppKit.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+                AppKit.NSEventTypeApplicationDefined, (0, 0), 0, 0, 0, None, 0, 0, 0
+            ),
+            True,
+        )
+
+    def run():
+        try:
+            box["value"] = work()
+        except BaseException as error:  # raised again on the test's thread
+            box["error"] = error
+        finally:
+            AppHelper.callAfter(stop)
+
+    threading.Thread(target=run, daemon=True).start()
+    app.run()
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+def laid_out(html: str) -> tuple[str, list[dict]]:
+    """The deck page as the Studio's hidden frame lays it out (scripts on, 1px wide), what it sends, and its pages."""
+    import AppKit
+    import Foundation
+    import WebKit
+
+    from knowsis_companion.mac_pdf import on_main
+
+    view = {}
+
+    def load():
+        config = WebKit.WKWebViewConfiguration.alloc().init()
+        config.setWebsiteDataStore_(WebKit.WKWebsiteDataStore.nonPersistentDataStore())
+        frame = Foundation.NSMakeRect(0, 0, 1, 1)
+        holder = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            Foundation.NSOffsetRect(frame, -20000, -20000), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False
+        )
+        holder.setReleasedWhenClosed_(False)
+        web = WebKit.WKWebView.alloc().initWithFrame_configuration_(frame, config)
+        holder.setContentView_(web)
+        holder.orderBack_(None)
+        web.loadHTMLString_baseURL_(html, None)
+        view.update(holder=holder, web=web)
+
+    def js(script):
+        got, box = threading.Event(), {}
+        on_main(lambda: view["web"].evaluateJavaScript_completionHandler_(script, lambda value, error: box.update(value=value) or got.set()))
+        got.wait(10)
+        return box.get("value")
+
+    on_main(load)
+    try:
+        end = time.monotonic() + 90
+        while not js("document.documentElement.hasAttribute('data-fitted')"):
+            assert time.monotonic() < end, "the deck never laid itself out"
+            time.sleep(0.2)
+        return js(SENT), json.loads(js(PAGES))
+    finally:
+        on_main(lambda: view["holder"].close())
+
+
+def pdf_pages(pdf: bytes) -> tuple[list[str], tuple[float, float], list[str]]:
+    """Each page's text, the paper, and the addresses the first page's links open."""
+    import Foundation
+    import Quartz
+
+    doc = Quartz.PDFDocument.alloc().initWithData_(Foundation.NSData.dataWithBytes_length_(pdf, len(pdf)))
+    paper = doc.pageAtIndex_(0).boundsForBox_(Quartz.kPDFDisplayBoxMediaBox).size
+    links = [str(link.URL().absoluteString()) for link in doc.pageAtIndex_(0).annotations() if link.URL()]
+    return [doc.pageAtIndex_(i).string() or "" for i in range(doc.pageCount())], (round(paper.width, 1), round(paper.height, 1)), links
+
+
+@pytest.fixture(scope="module")
+def decks(tmp_path_factory):
+    if sys.platform != "darwin":
+        pytest.skip("the App makes PDFs itself only on a Mac (CI's pytest runs on Linux)")
+    pytest.importorskip("WebKit", reason="needs the app extra (pywebview's PyObjC): uv sync --extra app")
+    if not shutil.which("node") or not (REPO / "apps" / "web" / "node_modules").is_dir():
+        pytest.skip("needs node and the repository's packages (pnpm install) to render the deck")
+    folder = tmp_path_factory.mktemp("decks")
+    subprocess.run(["node", str(Path(__file__).with_name("deck_pdf_pages.mjs")), str(folder)], check=True)
+    return folder
+
+
+@pytest.mark.parametrize("kind", ["ac", "tutor"])
+def test_a_long_deck_s_pdf_holds_every_question_and_answer_on_the_page_the_studio_laid_it_out_on(decks, kind):
+    from knowsis_companion.mac_pdf import make_pdf
+
+    sent, pages = on_the_main_loop(lambda: laid_out((decks / f"{kind}.html").read_text()))
+    texts, paper, links = pdf_pages(on_the_main_loop(lambda: make_pdf(sent, "http://127.0.0.1:9/")))
+    assert len(texts) == len(pages)
+    assert sum(len(page["questions"]) for page in pages) == 58  # the Tutor PDF shows each answer beside its question
+    assert sum(len(page["answers"]) for page in pages) == (58 if kind == "ac" else 0)
+    for n, (page, text) in enumerate(zip(pages, texts), 1):
+        missing = [label for label in page["questions"] + page["answers"] if not re.search(rf"(?<![A-Z0-9]){label}(?!\d)", text)]
+        assert not missing, f"page {n} of the {kind} PDF lacks {missing}"
+        # The running footer Chrome draws: the deck's title and kind, and the page number the contents table points to.
+        assert f"{n} / {len(pages)}" in text and f"the long deck · {'AC-based learning' if kind == 'ac' else 'Tutor guide'}" in text
+    assert links == ["https://example.github.io/cvs1-deck/"]  # the cover's QR code opens the published deck, as in Chrome
+    assert paper == (595.3, 841.9)  # A4 exactly, as Chrome's: AppKit's print rounds it to 595 x 842 and cuts the right edge
