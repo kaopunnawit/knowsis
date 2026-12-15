@@ -36,15 +36,19 @@ export interface GatewayOptions {
   /** A Role absent here is one nothing connected could fill. A request for it throws `no-role`; the other Roles run. */
   roles: Partial<Roles>;
   fallbacks?: Partial<Roles>;
-  /** The models a Role's own model moves to, in order, after a failure another model may get past (MOVES). */
+  /** The models a Role's own model moves to, in order and two at most, after a failure another model may get past (MOVES). */
   spares?: Spares;
   fetch?: typeof globalThis.fetch;
 }
 
 /** Failures another model of the same Connection may get past: an answer in the wrong shape or cut short, and a model the Connection does not have. */
 const MOVES: ReadonlySet<Problem> = new Set(['bad-output', 'no-model']);
+/** The most models of the Role's Connection a request is moved to after its own: three models in all. */
+const SPARES = 2;
 
+/** A gateway serves one run: once a Role has moved to a model that answered, its later requests in that run start there. */
 export function createGateway({ connections, roles, fallbacks = {}, spares = {}, fetch }: GatewayOptions): Gateway {
+  const settled = new Map<Role, ModelChoice>();
   const sight = new Map<string, Promise<boolean | undefined>>();
   /** Whether a model reads images: the catalogue says, or for a local model it does not know, Ollama; undefined when neither does. */
   function sees(choice: ModelChoice, parts: Part[], signal?: AbortSignal): Promise<boolean | undefined> | boolean | undefined {
@@ -193,27 +197,32 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       if (!own) throw noRole(role);
       const [primary, fallback] = avoid?.length ? otherFamilies(avoid, [own, fallbacks[role], roles.writer, fallbacks.writer, roles.planner]) : [own, fallbacks[role]];
       if (!primary) throw new GatewayError('same-family', `No model in this Preset comes from a family other than ${avoid?.join(' or ')}.`, own.provider);
-      // Only the Role's own model moves, and never to a model of a family the request avoids.
-      const next = sameModel(primary, own) ? (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c))) : [];
+      // Only the Role's own model moves: to the next models of its Connection, two at most, never of a family the request avoids.
+      const movable = sameModel(primary, own);
+      const walk = movable ? [own, ...(spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c))).slice(0, SPARES)] : [primary];
+      // A request starts at the model the run last moved to that answered, then asks the others in order.
+      const at = Math.max(0, walk.findIndex((c) => sameModel(c, settled.get(role) ?? own)));
+      const order = [...walk.slice(at), ...walk.slice(0, at)];
       const left: Move[] = [];
-      for (let choice = primary; ; ) {
+      for (let i = 0; ; i++) {
+        const choice = order[i]!;
         let answer: Answer<T>;
         try {
           answer = await call(choice, request);
+          if (left.length) settled.set(role, choice);
         } catch (error) {
           if (!(error instanceof GatewayError)) throw error;
-          const to = MOVES.has(error.problem) ? next.shift() : undefined;
+          const to = MOVES.has(error.problem) ? order[i + 1] : undefined;
           if (to) {
             const note = `${describeChoice(choice)} ${error.problem === 'no-model' ? 'was not found' : 'did not give a usable answer'}, so Knowsis asked ${describeChoice(to)}.`;
             request.moving?.(note);
             left.push({ from: choice, note, ...(error.usage ? { usage: error.usage } : {}) });
-            choice = to;
             continue;
           }
-          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice)) throw left.length ? tried([...left.map((m) => m.from), choice], error) : error;
+          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice)) throw left.length ? tried(order.slice(0, i + 1), error) : error;
           answer = { ...(await call(fallback, request)), fellBack: { from: choice, by: 'knowsis' } };
         }
-        return left.length ? { ...answer, moved: { own, role, left } } : answer;
+        return movable && (left.length || !sameModel(choice, own)) ? { ...answer, moved: { own, role, left } } : answer;
       }
     },
   };

@@ -95,7 +95,10 @@ describe('a Stage whose model fails in a way another model of its Connection may
       ['fallback', MOVED],
       ['call', 'GPT-6 Luna answered'],
     ]);
-    expect(jobNumbers(job).stoodIn).toEqual([{ from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:gpt-6-luna', times: 1 }]);
+    // The summary, the writer's next request in this run, starts at GPT-6 Luna, and the run says nothing more.
+    expect(heard.filter((h) => h === MOVED)).toHaveLength(1);
+    expect(job.log.filter((e) => e.unit === 'sum').map((e) => [e.kind, e.model, e.from])).toEqual([['call', 'chatgpt:gpt-6-luna', 'chatgpt:gpt-6.2-sol']]);
+    expect(jobNumbers(job).stoodIn).toEqual([{ from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:gpt-6-luna', times: 2 }]);
     // The move kept the writer's family, so the plan's verifier checks every Claim as it would have.
     expect(job.verdicts.length).toBeGreaterThan(0);
     expect(job.verdicts.every((v) => v.model === 'chatgpt:gpt-6.2-sol')).toBe(true);
@@ -130,7 +133,7 @@ describe('a Stage whose model fails in a way another model of its Connection may
       { message: 'Claude Sonnet 5.5 via OpenRouter did not give a usable answer, so Knowsis asked Gemini 4 Hydrogen via OpenRouter.', model: 'openrouter:anthropic/claude-sonnet-5.5', from: 'openrouter:anthropic/claude-sonnet-5.5', tokens: { input: 10, output: 2 } },
       { message: 'Gemini 4 Hydrogen via OpenRouter did not give a usable answer, so Knowsis asked GPT-6.2 Sol via OpenRouter.', model: 'openrouter:google/gemini-4-hydrogen', from: 'openrouter:anthropic/claude-sonnet-5.5', tokens: { input: 10, output: 2 } },
     ]);
-    expect(jobNumbers(job).stoodIn).toEqual([{ from: 'openrouter:anthropic/claude-sonnet-5.5', to: 'openrouter:openai/gpt-6.2-sol', times: 1 }]);
+    expect(jobNumbers(job).stoodIn).toEqual([{ from: 'openrouter:anthropic/claude-sonnet-5.5', to: 'openrouter:openai/gpt-6.2-sol', times: 2 }]);
     expect(job.verdicts.filter((v) => v.claimId.startsWith('t1.')).map((v) => v.model)).not.toContain('openrouter:openai/gpt-6.2-sol');
   });
 

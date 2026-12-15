@@ -152,7 +152,7 @@ export function choosePreset(id: string) {
   ai.choices.overrides = {};
 }
 
-/** A gateway for one Job, built from the current Connections and Roles. Loads the AI SDK on first use. */
+/** A gateway for one run of a Job, built from the current Connections and Roles. Loads the AI SDK on first use. */
 export async function gateway(): Promise<Gateway> {
   const { createGateway } = await import('@knowsis/ai');
   return createGateway({

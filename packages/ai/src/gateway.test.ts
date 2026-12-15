@@ -375,6 +375,45 @@ describe('a model that fails in a way another model of its Connection may get pa
     expect(seen.every((s) => s.url.startsWith(PLAN))).toBe(true);
   });
 
+  it('starts the Role’s later requests of the run at the model it moved to, says so once, and starts a new run at the Role’s own model', async () => {
+    const heard: string[] = [];
+    const { fetch, seen } = fakeFetch((s) => ({ json: modelOf(s) === 'gpt-6.2-sol' ? wrongShape : openaiResponse(json(topic)) }));
+    const run = plan({ writer: [luna, astra] }, fetch);
+    const answers = [];
+    for (let n = 0; n < 3; n++) answers.push(await run.generate({ ...request, moving: (note) => heard.push(note) }));
+
+    expect(seen.map(modelOf)).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna', 'gpt-6-luna', 'gpt-6-luna']);
+    expect(heard).toEqual(['GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.']);
+    // Each answer names the model that wrote it in place of the Role's own.
+    expect(answers.map((a) => [a.model, a.moved?.own, a.moved?.left.length])).toEqual([[luna, sol, 1], [luna, sol, 0], [luna, sol, 0]]);
+
+    seen.length = 0;
+    await plan({ writer: [luna, astra] }, fetch).generate(request);
+    expect(seen.map(modelOf)).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna']);
+  });
+
+  it('asks the Role’s own model again, last, when the model the run moved to fails', async () => {
+    let asks = 0;
+    const { fetch, seen } = fakeFetch((s) => ({ json: modelOf(s) === 'gpt-6.2-sol' || asks++ > 0 ? wrongShape : openaiResponse(json(topic)) }));
+    const run = plan({ writer: [luna, astra] }, fetch);
+    await run.generate(request);
+    seen.length = 0;
+    const error = await run.generate(request).catch((e: unknown) => e);
+
+    expect(seen.map(modelOf)).toEqual(['gpt-6-luna', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.2-sol']);
+    expect(error).toMatchObject({ problem: 'bad-output', message: expect.stringMatching(/^Knowsis tried GPT-6 Luna, GPT-6.2 Astra and GPT-6.2 Sol · high effort for this step/) });
+  });
+
+  it('asks at most two models after the Role’s own, so a step that fails on every model is at most six asks', async () => {
+    const google = (model: string) => ({ provider: 'google', model }) as const;
+    const { fetch, seen } = fakeFetch(() => ({ json: gemini('{"title":') }));
+    const spares = { writer: ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'].map(google) };
+    const error = await createGateway({ connections, roles: { writer: google('gemini-4-neon') }, spares, fetch }).generate(request).catch((e: unknown) => e);
+
+    expect(seen.map((s) => /models\/([^:]+):/.exec(s.url)![1])).toEqual(['gemini-4-neon', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-hydrogen']);
+    expect(error).toMatchObject({ problem: 'bad-output', message: expect.stringMatching(/^Knowsis tried Gemini 4 Neon, Gemini 4 Carbon and Gemini 4 Hydrogen for this step/) });
+  });
+
   it('asks only the Role’s model when the Role has no next model, as one picked by hand has none, and fails as before', async () => {
     const { fetch, seen } = fakeFetch(() => ({ json: wrongShape }));
     const error = await plan({ verifier: [luna] }, fetch).generate(request).catch((e: unknown) => e);
