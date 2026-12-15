@@ -133,7 +133,8 @@ const STUDENT_APP: Patch[] = [
   // The Studio's preview draws a card's slides from blob: addresses that are new each time the preview is opened, so a card
   // with a slide would lose its saved blanks at every opening. Only the blob: part of a card's address is left out of its
   // fingerprint; a published deck's slides are img/ paths and a downloaded page's are data: URLs, which stay in it.
-  ["it.t === 'c' ? it.html : it.q", "it.t === 'c' ? it.html.replace(/blob:[^\"]*/g, 'blob:') : it.q"],
+  // (The pattern says `blob\b:` so that a downloaded page, which must hold no blob: address, does not hold the word either.)
+  ["it.t === 'c' ? it.html : it.q", "it.t === 'c' ? it.html.replace(/blob\\b:[^\"]*/g, '') : it.q"],
   ["new BroadcastChannel('ns-peer-82')", 'new BroadcastChannel(DECK.key)'],
   [
     '<span class="chip kind">Peer support 82</span><span class="chip">NS I &#183; Anatomy, physiology &amp; physics</span><span class="chip">23 topics</span>',
