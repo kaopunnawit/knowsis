@@ -624,6 +624,23 @@ describe('a model that fails in a way another model of its Connection may get pa
     await expect(known.generate(verify)).rejects.toMatchObject({ problem: 'bad-output' });
     expect(asked()).toEqual(['l-images', 'l-images', 'l-images2', 'gemma4:12b', 'gemma4:12b']);
   });
+
+  const sonnet = { provider: 'anthropic', model: 'claude-sonnet-5-5' } as const;
+  it('a check asked to avoid one family still never moves to the family of a writer it does not share', async () => {
+    const { fetch, seen } = fakeFetch((s) => ({ json: s.url.includes('anthropic') ? claude(json(topic)) : openaiResponse('{"title":') }));
+    const astra = { provider: 'openai', model: 'gpt-6.2-astra' } as const;
+    const gateway = createGateway({ connections, roles: { writer: sonnet, verifier: astra }, spares: { verifier: [{ provider: 'anthropic', model: 'claude-haiku-5-5' }] }, fetch });
+    await expect(gateway.generate({ ...request, role: 'verifier', avoid: ['gemini'] })).rejects.toMatchObject({ problem: 'bad-output' });
+    expect(seen.map((s) => new URL(s.url).host)).toEqual(['api.openai.com', 'api.openai.com']);
+  });
+
+  it('a check asked to avoid a family never goes to a model of a family Knowsis does not know, which may be that one', async () => {
+    const { fetch, seen } = fakeFetch((s) => ({ json: chatCompletion(json(topic), 'llava:13b') }));
+    const checks = { 'local:llava:13b': { reads: 'images', on: '2026-12-15', v: CHECK_VERSION } as const };
+    const gateway = createGateway({ connections, roles: { writer: sonnet, verifier: { provider: 'local', model: 'llava:13b' } }, checks, fetch });
+    await expect(gateway.generate({ ...request, role: 'verifier', avoid: ['claude'] })).rejects.toMatchObject({ problem: 'same-family' });
+    expect(seen).toEqual([]);
+  });
 });
 
 describe('web tools', () => {
