@@ -6,7 +6,7 @@ import { delay } from '@ai-sdk/provider-utils';
 import type { Role } from '@knowsis/core';
 import { APICallError, NoObjectGeneratedError, Output, generateText, type LanguageModel, type LanguageModelUsage, type UserContent } from 'ai';
 import { z } from 'zod';
-import { type Connections, MODELS, type ModelChoice, PROVIDERS, type ProviderId, type Roles, type Spares, canRead, describeChoice, familyOf, findModel } from './catalog.ts';
+import { type Connections, MODELS, type ModelChecks, type ModelChoice, PROVIDERS, type ProviderId, type Roles, type Spares, apart, canRead, describeChoice, familyOf, findModel, inputsOf } from './catalog.ts';
 import { type Answer, type BrowseRequest, type Gateway, GatewayError, type GenerateRequest, type Move, OpenedPage, type Part, type PdfPage, type Problem, type Usage } from './contract.ts';
 
 export * from './contract.ts';
@@ -38,6 +38,8 @@ export interface GatewayOptions {
   fallbacks?: Partial<Roles>;
   /** The models a Role's own model moves to, in order and two at most, after a failure another model may get past (MOVES). */
   spares?: Spares;
+  /** What each model the catalog does not know showed when Knowsis checked it: the only way such a model is sent a picture. */
+  checks?: ModelChecks;
   fetch?: typeof globalThis.fetch;
 }
 
@@ -50,23 +52,9 @@ const SPARES = 2;
  * A gateway serves one run: it counts, for each Role, the requests in which a model failed in a way that moves on, and
  * knows which models wrote.
  */
-export function createGateway({ connections, roles, fallbacks = {}, spares = {}, fetch }: GatewayOptions): Gateway {
+export function createGateway({ connections, roles, fallbacks = {}, spares = {}, checks = {}, fetch }: GatewayOptions): Gateway {
   const failed = new Map<string, number>();
   const wrote = new Set<string>();
-  const sight = new Map<string, Promise<boolean | undefined>>();
-  /** Whether a model reads images: the catalogue says, or for a local model it does not know, Ollama; undefined when neither does. */
-  function sees(choice: ModelChoice, parts: Part[], signal?: AbortSignal): Promise<boolean | undefined> | boolean | undefined {
-    if (findModel(choice)) return canRead(choice, 'image');
-    if (choice.provider !== 'local' || !connections.local || !parts.some((p) => p.type === 'image' || p.type === 'pdf')) return undefined;
-    // A lookup that was cancelled or got no answer is dropped, so the next request asks again.
-    const asked = sight.get(choice.model) ?? ollamaSees(connections.local.baseURL, choice.model, fetch, signal).catch((error: unknown) => {
-      sight.delete(choice.model);
-      if (signal?.aborted) throw error;
-      return undefined;
-    });
-    sight.set(choice.model, asked);
-    return asked;
-  }
 
   const ranOut = (choice: ModelChoice) =>
     new GatewayError('bad-output', `${describeChoice(choice)} ran out of room before it finished its answer. Try a smaller request, or pick another model for this Role.`, choice.provider);
@@ -87,7 +75,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
   }
 
   async function ask<T>(choice: ModelChoice, request: GenerateRequest<T>, bill: (used?: LanguageModelUsage) => void): Promise<Omit<Answer<T>, 'usage'>> {
-    const content = toContent(request.content, choice, await sees(choice, request.content, request.signal));
+    const content = toContent(request.content, choice, checks);
     // Asked at most once per request, however often the answer is read back.
     let asked: Promise<number | undefined> | undefined;
     const whole = () => (asked ??= ollamaWhole(connections.local!.baseURL, choice.model, request.system, content, fetch, request.signal));
@@ -182,7 +170,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
         const result = await generateText({
           model: languageModel(choice, connections, fetch),
           system: request.system,
-          messages: [{ role: 'user', content: toContent(request.content, choice, await sees(choice, request.content, request.signal)) }],
+          messages: [{ role: 'user', content: toContent(request.content, choice, checks) }],
           tools,
           providerOptions: providerOptions(choice),
           maxOutputTokens: 8_000,
@@ -207,8 +195,10 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
       // does not share, and moves first to a model that wrote nothing in this run; a writer or planner takes its next models of
       // the verifier's family after those of other families. A refusal fallback of the family a verifier must not move to is no answer.
       const theirs = role === 'verifier' ? [roles.writer, roles.planner].flatMap((c) => (c && familyOf(c) !== familyOf(own) ? [familyOf(c)] : [])) : [];
+      /** Whether a model is known to be of none of these families: one of a family Knowsis does not know may be any of them. */
+      const clear = (c: ModelChoice, families: readonly string[] = theirs) => families.every((f) => apart(familyOf(c), f));
       const later = (c: ModelChoice) => (role === 'verifier' ? wrote.has(named(c)) : (role === 'planner' || role === 'writer') && !!roles.verifier && familyOf(c) === familyOf(roles.verifier));
-      const next = (spares[role] ?? []).filter((c) => !avoid?.includes(familyOf(c)) && !theirs.includes(familyOf(c))).sort((a, b) => Number(later(a)) - Number(later(b)));
+      const next = (spares[role] ?? []).filter((c) => clear(c, avoid) && clear(c)).sort((a, b) => Number(later(a)) - Number(later(b)));
       // A request starts at the Role's own model. A model the run has left, not found or failed in two of its requests, is asked
       // last, and among those left the one that failed in fewer requests comes first, so one that always fails stays last.
       const strikes = (c: ModelChoice) => failed.get(`${role} ${named(c)}`) ?? 0;
@@ -241,7 +231,7 @@ export function createGateway({ connections, roles, fallbacks = {}, spares = {},
             left.push({ from: choice, note, ...(error.usage ? { usage: error.usage } : {}) });
             continue;
           }
-          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice) || (!avoid?.length && theirs.includes(familyOf(fallback)))) throw fail(order.slice(0, i + 1), [choice, error]);
+          if (error.problem !== 'refused' || !fallback || sameModel(fallback, choice) || (!avoid?.length && !clear(fallback))) throw fail(order.slice(0, i + 1), [choice, error]);
           try {
             answer = { ...(await call(fallback, request)), fellBack: { from: choice, by: 'knowsis' } };
           } catch (other) {
@@ -273,9 +263,9 @@ function tried(models: ModelChoice[], error: GatewayError, found: boolean, decli
   return new GatewayError(error.problem, `Knowsis tried ${list} for this step. ${said}`, error.provider);
 }
 
-/** The models of none of these families, in order, each model once. */
+/** The models of a family known to differ from each of these, in order, each model once. */
 const otherFamilies = (avoid: readonly string[], choices: Array<ModelChoice | undefined>): ModelChoice[] =>
-  choices.filter((c, i): c is ModelChoice => !!c && !avoid.includes(familyOf(c)) && choices.findIndex((d) => d && sameModel(c, d)) === i);
+  choices.filter((c, i): c is ModelChoice => !!c && avoid.every((f) => apart(familyOf(c), f)) && choices.findIndex((d) => d && sameModel(c, d)) === i);
 
 /** A quota that a short wait does not bring back: the day's, one the key never had, or an account with no money in it. */
 const SPENT = /per[-_ ]?day|limit: 0\b|insufficient_quota|billing_not_active|spending cap|credit balance|credits are depleted/;
@@ -324,18 +314,6 @@ export async function ollamaContext(baseURL: string, model: string, fetch: typeo
     // Ollama loads a model's weights once, under the name first asked for; another tag of them has the same digest.
     const digest = (await list('/api/tags')).find(named)?.digest;
     return digest ? running.find((m) => m.digest === digest)?.context_length : undefined;
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    return undefined;
-  }
-}
-
-/** Whether Ollama says a model reads images. Other servers do not say. Rejects when no answer came. */
-async function ollamaSees(baseURL: string, model: string, fetch: typeof globalThis.fetch = globalThis.fetch, signal?: AbortSignal): Promise<boolean | undefined> {
-  const response = await fetch(new URL('/api/show', baseURL), { method: 'POST', body: JSON.stringify({ model }), ...(signal ? { signal } : {}) });
-  try {
-    const { capabilities } = (await response.json()) as { capabilities?: unknown };
-    return Array.isArray(capabilities) ? capabilities.includes('vision') : undefined;
   } catch (error) {
     if (signal?.aborted) throw error;
     return undefined;
@@ -508,16 +486,26 @@ function providerOptions(choice: ModelChoice, system?: string) {
   }
 }
 
-// Models that cannot read a PDF (local servers among them) get each page's text, plus its image when they can see.
-// A model the catalogue does not know, and whose server does not say (`sees` undefined), gets single images but PDF text only.
-export function toContent(parts: Part[], choice: ModelChoice, sees: boolean | undefined): Exclude<UserContent, string> {
+// Models that cannot read a PDF (local servers among them) get each page's text, plus its image when they can see: the
+// catalog says, or the model's check saw it name a picture's colours. Never a guess.
+export function toContent(parts: Part[], choice: ModelChoice, checks: ModelChecks = {}): Exclude<UserContent, string> {
+  const sees = canRead(choice, 'image', checks);
+  // A model the catalog does not know is not said to be unable: Knowsis has only not seen it read an image. Unless its
+  // check saw it write and miss the picture, what helps is checking it.
+  const unseen = !findModel(choice);
+  const cannot = unseen ? `Knowsis has not seen ${choice.model} read an image` : `${describeChoice(choice)} cannot read images`;
+  const pick = !unseen
+    ? 'Pick a model that can for this Role.'
+    : inputsOf(choice, checks)
+      ? 'Pick a model that reads images for this Role in AI connections.'
+      : 'In AI connections, choose Check this model beside its Role so Knowsis can see whether it reads images, or pick a model that reads images for this Role.';
   return parts.flatMap((part): Exclude<UserContent, string> => {
     switch (part.type) {
       case 'text':
         return [{ type: 'text', text: part.text }];
       case 'image':
-        if (sees === false && part.needed) throw new GatewayError('unknown', `${describeChoice(choice)} cannot read images. Pick a model that can for this Role.`, choice.provider);
-        if (sees === false) return [];
+        if (!sees && part.needed) throw new GatewayError('unknown', `${cannot}${unseen ? ', and this step needs one' : ''}. ${pick}`, choice.provider);
+        if (!sees) return [];
         return [{ type: 'file', data: part.data, mediaType: part.mediaType }];
       case 'video': {
         if (!canRead(choice, 'youtube')) {
@@ -540,7 +528,7 @@ export function toContent(parts: Part[], choice: ModelChoice, sees: boolean | un
       }
       case 'pdf': {
         if (canRead(choice, 'pdf')) return [{ type: 'file', data: part.data, mediaType: 'application/pdf', filename: part.name }];
-        if (!sees && !part.pages.some((p) => p.text.trim())) throw new GatewayError('unknown', `${part.name} is scanned, with no text, and ${describeChoice(choice)} cannot read images. Pick a model that can for this Role.`, choice.provider);
+        if (!sees && !part.pages.some((p) => p.text.trim())) throw new GatewayError('unknown', `${part.name} is scanned, with no text, and ${cannot}. ${pick}`, choice.provider);
         return part.pages.flatMap((p) => [
           { type: 'text' as const, text: `--- ${part.name}, PDF page ${p.page} ---\n${p.text.trim() || '(no text layer)'}` },
           ...(sees && p.image ? [{ type: 'file' as const, data: p.image, mediaType: 'image/jpeg' }] : []),

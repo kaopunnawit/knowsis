@@ -17,12 +17,34 @@ it('never keeps the ChatGPT plan’s Connection or its models, which are read fr
   expect(choices).not.toHaveProperty('planModels');
 });
 
+it('keeps what each model check saw, so a model is asked once, and hands it to the gateway, which sends a picture only to a model it saw read one', async () => {
+  const { gateway } = await import('./ai.ts');
+  const check = { reads: 'images' as const, on: '2026-12-15', v: 1 };
+  ai.choices.checks = { 'local:llava:13b': check };
+  await nextTick();
+  expect(JSON.parse(stored.get('synapse.ai')!)).toMatchObject({ checks: { 'local:llava:13b': check } });
+  Object.assign(ai.connections, { local: { baseURL: 'http://localhost:11434/v1' } });
+  Object.assign(ai.choices, { preset: 'automatic', overrides: { vision: { provider: 'local', model: 'llava:13b' } } });
+  const bodies: string[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('/api/')) return new Response('{"models":[]}', { headers: { 'content-type': 'application/json' } });
+    bodies.push(String(init?.body));
+    return new Response(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: '{"n":1}' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 } }), { headers: { 'content-type': 'application/json' } });
+  });
+  const { z } = await import('zod');
+  await (await gateway()).generate({ role: 'vision', task: 't', schema: z.object({ n: z.number() }), system: 's', content: [{ type: 'text', text: 'Page 1' }, { type: 'image', data: new Uint8Array([1]), mediaType: 'image/png', needed: true }] });
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toContain('image_url');
+  vi.unstubAllGlobals();
+  vi.stubGlobal('localStorage', { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) });
+});
+
 it('can write once a connected model fills the writer Role, which a model server that listed no model does not (#431)', async () => {
   const { canWrite } = await import('./ai.ts');
   const only = (connections: object, choices: Partial<typeof ai.choices> = {}) => {
     for (const provider of Object.keys(ai.connections)) delete ai.connections[provider as keyof typeof ai.connections];
     Object.assign(ai.connections, connections);
-    Object.assign(ai.choices, { preset: 'automatic', overrides: {}, localModels: [], planModels: [], ...choices });
+    Object.assign(ai.choices, { preset: 'automatic', overrides: {}, localModels: [], planModels: [], checks: {}, ...choices });
     return canWrite.value;
   };
   const LOCAL = { local: { baseURL: 'http://localhost:11434/v1' } };
@@ -34,6 +56,9 @@ it('can write once a connected model fills the writer Role, which a model server
   expect(only(LOCAL)).toBe(false);
   expect(only(LOCAL, { localModels: ['gpt-oss:20b'] })).toBe(true);
   expect(only(PLAN, { planModels: ['a-model-of-tomorrow'] })).toBe(false);
+  // Its model check, kept in this browser, saw it write.
+  const wrote = { 'chatgpt:a-model-of-tomorrow': { reads: 'text' as const, on: '2026-12-15', v: 1 } };
+  expect(only(PLAN, { planModels: ['a-model-of-tomorrow'], checks: wrote })).toBe(true);
   expect(only(PLAN, { planModels: ['gpt-6-luna'] })).toBe(true);
   // A key is a Connection whatever its last test said, as Home's Ready and the sidebar read it.
   expect(only({ anthropic: { apiKey: 'sk-ant-test' } })).toBe(true);
@@ -139,4 +164,14 @@ it('runs Automatic on the main provider the person chose, falls back to the firs
   const budget = { ...roles.value };
   ai.choices.main = 'anthropic';
   expect(roles.value).toEqual(budget);
+});
+
+it('drops a stored model check it cannot read, and keeps every other choice, hand picks included', async () => {
+  const picked = { writer: { provider: 'local', model: 'llava:13b' } };
+  const kept = { 'local:phi4:14b': { reads: 'text', on: '2026-12-15', v: 1 } };
+  stored.set('synapse.ai', JSON.stringify({ preset: 'automatic', main: 'local', localModels: ['llava:13b'], overrides: picked, checks: { ...kept, 'local:llava:13b': { reads: 'images', on: 'yesterday', v: 1 } } }));
+  vi.resetModules();
+  const { ai: loaded } = await import('./ai.ts');
+  expect(loaded.choices).toMatchObject({ main: 'local', localModels: ['llava:13b'], overrides: picked });
+  expect(loaded.choices.checks).toEqual(kept);
 });

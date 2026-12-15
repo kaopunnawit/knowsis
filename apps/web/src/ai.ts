@@ -1,6 +1,6 @@
 import type { Gateway } from '@knowsis/ai';
 import { automaticRoles } from '@knowsis/ai/automatic';
-import { Connections, ModelChoice, PRESETS, PROVIDERS, ProviderId, type Roles, type Spares, describeChoice, findModel } from '@knowsis/ai/catalog';
+import { Connections, ModelCheck, ModelChoice, PRESETS, PROVIDERS, ProviderId, type Roles, type Spares, describeChoice, findModel } from '@knowsis/ai/catalog';
 import { Role } from '@knowsis/core';
 import { computed, reactive, ref, toRaw, watch } from 'vue';
 import { z } from 'zod';
@@ -19,6 +19,11 @@ const Choices = z.object({
   localModels: z.array(z.string()).default([]),
   /** The models the person's ChatGPT plan listed when it was last read (chatgpt.ts). Never stored. */
   planModels: z.array(z.string()).default([]),
+  /**
+   * What each model the catalog does not know showed when Knowsis checked it, by "provider:model", so each is asked once.
+   * Each is read on its own: one this version cannot read is dropped, and the other choices are kept.
+   */
+  checks: z.record(z.string(), ModelCheck.optional().catch(undefined)).default({}),
 });
 type Choices = z.infer<typeof Choices>;
 
@@ -64,7 +69,8 @@ export const automatic = computed(() => {
   const connected = new Set(Object.keys(ai.connections).filter((p) => ai.connections[p as keyof Connections]) as ProviderId[]);
   // The Knowsis App transcribes on this computer while it answers, after any connected model that watches a link.
   if (local.version) connected.add('companion');
-  return automaticRoles(connected, { localModels: ai.choices.localModels, planModels: ai.choices.planModels, main: ai.choices.main });
+  const { localModels, planModels, main, checks } = ai.choices;
+  return automaticRoles(connected, { localModels, planModels, main, checks });
 });
 
 /**
@@ -160,5 +166,6 @@ export async function gateway(): Promise<Gateway> {
     roles: JSON.parse(JSON.stringify(roles.value)) as Partial<Roles>,
     fallbacks: preset.value.fallbacks,
     spares: JSON.parse(JSON.stringify(spares.value)) as Spares,
+    checks: structuredClone(toRaw(ai.choices.checks)),
   });
 }

@@ -1,8 +1,10 @@
 import { Role } from '@knowsis/core';
-import { MODELS, type ModelChoice, type ModelInfo, PRESETS, ProviderId, type Roles, type Spares, canRead, familyOf } from './catalog.ts';
+import { MODELS, type ModelChecks, type ModelChoice, type ModelInfo, PRESETS, ProviderId, type Roles, type Spares, apart, canRead, familyOf, findModel, inputsOf } from './catalog.ts';
 
 /** ADR 0004: shown when the verifier shares the writer's family. */
 export const SAME_FAMILY_WARNING = 'Checks use the same family as the writer. A verifier from another family gives a stronger check.';
+/** ADR 0004: shown instead when Knowsis does not know the family of the writer or the verifier, so the check may be either. */
+export const UNKNOWN_FAMILY_WARNING = 'Knowsis does not know whether the verifier’s family differs from the writer’s. A verifier from another family gives a stronger check.';
 
 type Check = { sameFamily: false } | { sameFamily: true; warning: typeof SAME_FAMILY_WARNING };
 
@@ -19,9 +21,15 @@ export type Automatic = Check & { main: ProviderId | undefined; mains: readonly 
 const FAMILY_RANK: Record<string, number> = { claude: 0, gpt: 1, gemini: 2 };
 /** Within one family, a direct key before a gateway service. A Record, so a new provider must be ranked. */
 const PROVIDER_RANK: Record<ProviderId, number> = { anthropic: 0, openai: 0, google: 0, local: 0, companion: 0, openrouter: 1, chatgpt: 1 };
-/** The main provider's models first, since Automatic does not mix providers, then by family, then direct before gateway. */
-const byRank = (main?: ProviderId) => (a: ModelChoice, b: ModelChoice) =>
+/**
+ * The main provider's models first, since Automatic does not mix providers; then a model the catalog knows before one only
+ * its check vouches for, and of those one whose check saw it read a picture before one that only wrote, so a scanned page
+ * finds the model that reads it; otherwise in the order its Connection listed them; then by family, then direct before gateway.
+ */
+const byRank = (main: ProviderId | undefined, checks: ModelChecks) => (a: ModelChoice, b: ModelChoice) =>
   Number(b.provider === main) - Number(a.provider === main) ||
+  Number(!!findModel(b)) - Number(!!findModel(a)) ||
+  Number(!findModel(b) && canRead(b, 'image', checks)) - Number(!findModel(a) && canRead(a, 'image', checks)) ||
   (FAMILY_RANK[familyOf(a)] ?? 3) - (FAMILY_RANK[familyOf(b)] ?? 3) ||
   PROVIDER_RANK[a.provider] - PROVIDER_RANK[b.provider];
 /** Which provider runs Automatic when the person names none, or names one that cannot write: the ChatGPT plan, then a key in this order, then the computer. */
@@ -52,21 +60,28 @@ function candidates(role: Role, provider: ProviderId): ModelChoice[] {
  * Fills each Role from the connected providers. `localModels` are the ids the local server listed at its connection
  * test, tag included as the catalog writes them; a local model is offered only when it is named there, so with `local`
  * connected and an empty or missing list Automatic names no local model. `planModels` does the same for the ChatGPT plan.
- * Automatic runs on one provider: the `main` the person chose, or else the first of MAIN_ORDER that serves a writer. A
- * Role goes to another provider only when the main one has no model for it, and the verifier leaves the writer's
- * family only for another model of the writer's own provider.
+ * A listed model the catalog does not know is offered only for what its check (`checks`) saw it do: a Role that sends
+ * text once it wrote, and the verifier and vision once it also named a picture's colours. Automatic runs on one provider:
+ * the `main` the person chose, or else the first of MAIN_ORDER that serves a writer. A Role goes to another provider only
+ * when the main one has no model for it, and the verifier leaves the writer's family only for another model of the
+ * writer's own provider, of a family known to differ.
  */
 export function automaticRoles(
   connected: ReadonlySet<ProviderId>,
-  { localModels = [], planModels = [], main: wanted }: { localModels?: readonly string[]; planModels?: readonly string[]; main?: ProviderId | undefined } = {},
+  { localModels = [], planModels = [], main: wanted, checks = {} }: { localModels?: readonly string[]; planModels?: readonly string[]; main?: ProviderId | undefined; checks?: ModelChecks } = {},
 ): Automatic {
   const providers = ProviderId.options.filter((p) => connected.has(p));
-  const served = (c: ModelChoice) => (c.provider === 'local' ? localModels : c.provider === 'chatgpt' ? planModels : [c.model]).includes(c.model);
-  const offered = (role: Role) => providers.flatMap((p) => candidates(role, p)).filter(served);
+  const listed = (p: ProviderId) => (p === 'local' ? localModels : p === 'chatgpt' ? planModels : undefined);
+  const served = (c: ModelChoice) => (listed(c.provider) ?? [c.model]).includes(c.model);
+  const checked = (role: Role, provider: ProviderId) => {
+    const need = NEEDS[role];
+    return (listed(provider) ?? []).map((model) => ({ provider, model })).filter((c) => !findModel(c) && inputsOf(c, checks) && (!need || canRead(c, need, checks)));
+  };
+  const offered = (role: Role) => providers.flatMap((p) => [...candidates(role, p), ...checked(role, p)]).filter(served);
   const writers = offered('writer');
   const mains = MAIN_ORDER.filter((p) => writers.some((c) => c.provider === p));
   const main = wanted && mains.includes(wanted) ? wanted : mains[0];
-  const options = (role: Role) => offered(role).sort(byRank(main));
+  const options = (role: Role) => offered(role).sort(byRank(main, checks));
 
   const roles: Partial<Roles> = {};
   for (const role of Role.options) {
@@ -74,14 +89,18 @@ export function automaticRoles(
     if (pick) roles[role] = pick;
   }
   const writer = roles.writer;
-  const other = writer && options('verifier').find((c) => c.provider === writer.provider && familyOf(c) !== familyOf(writer));
+  const other = writer && options('verifier').find((c) => c.provider === writer.provider && apart(familyOf(c), familyOf(writer)));
   if (other) roles.verifier = other;
 
   const fallbacks: Partial<Roles> = {};
-  /** The first option whose family is in none of `never`, and in none of `rather` while one is offered. The gateway calls no Companion model. */
+  /**
+   * The first option whose family is in none of `never`, and in none of `rather` while one is offered; the verifier's is of a
+   * family known to differ from each in `never`, so a check never falls back on a guess. The gateway calls no Companion model.
+   */
   const fallBack = (role: Role, never: Array<ModelChoice | undefined>, rather: Array<ModelChoice | undefined> = []) => {
     const of = (choices: Array<ModelChoice | undefined>) => choices.flatMap((c) => (c ? [familyOf(c)] : []));
-    const open = options(role).filter((c) => c.provider !== 'companion' && !of(never).includes(familyOf(c)));
+    const outside = (c: ModelChoice) => (role === 'verifier' ? of(never).every((f) => apart(familyOf(c), f)) : !of(never).includes(familyOf(c)));
+    const open = options(role).filter((c) => c.provider !== 'companion' && outside(c));
     const next = open.find((c) => !of(rather).includes(familyOf(c))) ?? open[0];
     if (next) fallbacks[role] = next;
   };
@@ -102,7 +121,7 @@ export function automaticRoles(
 
   const missing = Role.options.filter((role) => !roles[role]);
   const check: Check =
-    writer && roles.verifier && familyOf(writer) === familyOf(roles.verifier)
+    writer && roles.verifier && !apart(familyOf(writer), familyOf(roles.verifier))
       ? { sameFamily: true, warning: SAME_FAMILY_WARNING }
       : { sameFamily: false };
   const answer = { ...check, main, mains, fallbacks, spares };
