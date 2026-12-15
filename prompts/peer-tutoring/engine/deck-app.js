@@ -138,10 +138,10 @@
     var on = (state[id] || {}).cz || [], cz = czOf(card);
     for (var i = 0; i < cz.length; i++) cz[i].classList.toggle('on', on.indexOf(i) >= 0);
   }
-  /* A saved item is kept only while what it shows is unchanged (a concept's html, a question's stem, options and picture),
-     so a rebuilt deck never shows an answer the learner did not give. */
+  /* A saved item is kept only while what it shows and its answer key are unchanged (a concept's html; a question's stem,
+     options, picture and key), so a rebuilt deck never shows an answer the learner did not give. */
   function fpOf(it) {
-    var s = String(it.t === 'c' ? it.html : it.q + '\u0001' + (it.o || []).join('\u0001') + '\u0001' + (it.fig || '')), h = 5381;
+    var s = String(it.t === 'c' ? it.html : it.q + '\u0001' + (it.o || []).join('\u0001') + '\u0001' + (it.fig || '') + '\u0001' + (it.a === undefined ? '' : it.a)), h = 5381;
     for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return (h >>> 0).toString(36);
   }
