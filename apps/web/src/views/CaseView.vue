@@ -8,9 +8,9 @@ import PublishDialog from '../components/PublishDialog.vue';
 import RunControls from '../components/RunControls.vue';
 import RunProgress from '../components/RunProgress.vue';
 import { gateway } from '../ai.ts';
-import { casePdfHtml, caseRepoName, caseSiteFiles, caseUrl, checkCasePdfSize } from '../cases.ts';
+import { casePage, casePdfHtml, caseRepoName, caseSiteFiles, caseUrl, checkCasePdfSize } from '../cases.ts';
 import { errorText } from '../errors.ts';
-import { download, printCasePdf } from '../files.ts';
+import { COURSE_NOTICE, download, printCasePdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listCases, opened, putFile, saveCase, showing, updateJob } from '../jobs.ts';
 import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
@@ -163,6 +163,16 @@ async function run() {
 
 const preview = (view: 'student' | 'tutor') => job.value && window.open(caseUrl(job.value, view), '_blank');
 
+function downloadPage(view: 'student' | 'tutor') {
+  if (!job.value || printLock.value) return;
+  error.value = undefined;
+  try {
+    download(`${caseRepoName(job.value)}${view === 'tutor' ? '-tutor' : ''}.html`, casePage(job.value, view), 'text/html');
+  } catch (e) {
+    error.value = errorText(e, 'Saving the web page');
+  }
+}
+
 // Hand-in PDF dialog: presenter details live only in ephemeral component state, never saved into CaseJob or published.
 const pdfDialog = ref<HTMLDialogElement>();
 const presenterName = ref('');
@@ -258,6 +268,7 @@ function downloadZip() {
       <h1>{{ job?.plan?.title ?? 'Case presentation' }}</h1>
       <p class="lede">Turn a case and your course files into an interactive slide deck with a tutor view, per-slide QR codes and a checked sources list.</p>
       <p v-if="numbers" class="lede">{{ numbers }}</p>
+      <p v-if="job?.done.includes('slides')" class="lede">{{ COURSE_NOTICE }}</p>
       <p v-if="job?.published" class="lede live" role="status">
         Published at <a :href="job.published.url" target="_blank" rel="noopener">{{ job.published.url }}</a> (<a :href="tutorLiveUrl" target="_blank" rel="noopener">tutor view</a>)<template v-if="stillBuilding">; GitHub Pages is still building, so the link works in a few minutes</template>.
       </p>
@@ -266,6 +277,8 @@ function downloadZip() {
       <button v-if="job?.done.includes('slides')" class="btn" type="button" @click="preview('student')">Preview student deck</button>
       <button v-if="job?.done.includes('slides')" class="btn" type="button" @click="preview('tutor')">Preview tutor view</button>
       <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running || printing" :title="printLock" @click="openPdfDialog">Hand-in PDF</button>
+      <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running" :title="printLock" @click="downloadPage('student')">Download student web page</button>
+      <button v-if="job?.done.includes('slides')" class="btn" type="button" :disabled="Boolean(printLock) || running" :title="printLock" @click="downloadPage('tutor')">Download tutor web page</button>
       <button v-if="job?.done.includes('slides')" class="btn btn-primary" type="button" :disabled="Boolean(publishLock) || running || Boolean(publishBusy)" :title="publishLock" @click="openPublish">{{ publishBusy ?? 'Publish' }}</button>
       <RouterLink v-if="job?.done.includes('factcheck') && job.flags.length" class="btn" :to="{ path: '/case/review', query: { job: job.id } }">
         {{ openFlags ? `Review ${openFlags} flag${openFlags === 1 ? '' : 's'}` : 'See the Review' }}

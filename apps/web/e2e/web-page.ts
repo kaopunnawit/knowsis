@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,7 +17,6 @@ export async function openWebPage(download: Download, host: Pick<Browser, 'newPa
   const file = join(mkdtempSync(join(tmpdir(), 'knowsis-web-page-')), download.suggestedFilename());
   await download.saveAs(file);
   const html = readFileSync(file, 'utf8');
-  if (process.env.KEEP_PAGES) copyFileSync(file, join(process.env.KEEP_PAGES, download.suggestedFilename()));
   expect(html).toMatch(/^<!doctype html>/i);
   expect(html.match(/<html[\s>]/gi)).toHaveLength(1);
   expect(html).not.toContain('blob:');

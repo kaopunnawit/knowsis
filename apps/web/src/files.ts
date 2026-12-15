@@ -68,8 +68,9 @@ export async function downloadStudyPage(job: HandoutJob): Promise<void> {
   download(`${fileStem(job)}-handout.html`, await studyPage(job), 'text/html');
 }
 
-/** Said beside a web page file that holds the lecturers' slides, in the words of what the Publish dialog asks consent for. */
+/** Said beside a web page file made from lecturers' files, in the words of what the Publish dialog asks consent for. */
 export const SLIDES_NOTICE = 'A downloaded web page holds the lecturers’ slides. Share it only where that is permitted.';
+export const COURSE_NOTICE = 'A downloaded web page is made from your course files. Share it only where that is permitted.';
 
 /** The Job and the page images its fact-check reads, as one file for the evals harness (evals/README.md). */
 export async function jobFile(job: HandoutJob): Promise<string> {
