@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const { readPlan } = vi.hoisted(() => ({ readPlan: vi.fn(async () => true) }));
 vi.mock('./chatgpt.ts', () => ({ readPlan }));
 
-import { detectCompanion, local, splitBrowsers } from './companion.ts';
+import { detectCompanion, local, oldApp, splitBrowsers } from './companion.ts';
 
 afterEach(() => void vi.unstubAllGlobals());
 
@@ -185,4 +185,19 @@ describe('splitBrowsers', () => {
     expect(splitBrowsers(['chrome'])).toEqual({ common: ['chrome'], others: [] });
     expect(splitBrowsers(undefined)).toEqual({ common: [], others: [] });
   });
+});
+
+it('calls a Knowsis App older than 0.1.3 too old for a ChatGPT plan, comparing each number, and says nothing while none answers', () => {
+  const says = (version?: string) => {
+    if (version) local.version = version;
+    else delete local.version;
+    return oldApp.value;
+  };
+  expect(says('0.1.2')).toMatch(/^The Knowsis App on this computer is version 0\.1\.2, and making material on a ChatGPT plan needs 0\.1\.3 or newer\./);
+  expect(says('0.0.9')).toContain('version 0.0.9');
+  // Not as text: 0.1.10 is newer than 0.1.3, though "0.1.10" sorts before "0.1.3".
+  for (const fine of ['0.1.3', '0.1.10', '0.2.0', '0.10.0', '1.0.0', '0.1.3.dev1', '0.1.4rc1']) expect(says(fine)).toBeUndefined();
+  // A version that does not read as numbers is not called old.
+  for (const odd of ['dev', '']) expect(says(odd)).toBeUndefined();
+  expect(says(undefined)).toBeUndefined();
 });
