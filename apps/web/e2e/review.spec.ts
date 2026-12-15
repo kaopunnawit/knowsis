@@ -303,11 +303,12 @@ test('downloads the handout as a web page from the Review, once the high-severit
   await page.getByRole('button', { name: 'Start the handout' }).click();
   await page.getByRole('link', { name: 'Review 1 flag' }).click({ timeout: 60_000 });
 
+  // The handout screen has a button of the same name, locked for its own reason; assert only once the Review has loaded its flag.
+  await expect(page.locator('.flag').first()).toHaveAttribute('aria-pressed', 'true');
   const web = page.getByRole('button', { name: 'Download web page' });
   await expect(web).toBeDisabled();
-  await expect(web).toHaveAttribute('title', /^Publishing stays locked until the high-severity flag is approved, edited or rejected\.$/);
+  await expect(web).toHaveAttribute('title', 'Publishing stays locked until the high-severity flag is approved, edited or rejected.');
   await expect(page.getByText('holds the lecturers’ slides')).toBeVisible();
-  await expect(page.locator('.flag').first()).toHaveAttribute('aria-pressed', 'true');
   await page.locator('body').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('a');
   await expect(web).toBeEnabled();
