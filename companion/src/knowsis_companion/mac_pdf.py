@@ -250,9 +250,8 @@ def make_pdf(html: str, base: str) -> bytes:
     def whole(make, pictures: int) -> bytes:
         """What `make` answers once it holds the page's pictures. WebKit draws a large picture only from a copy decoded
         at the size it draws it at, and leaves out one that has none yet, which it decodes then: so a PDF short of a
-        picture is made again. CoreGraphics writes each picture it draws once, and its transparency as one more that
-        the first names as its /SMask."""
-        while len(re.findall(rb"/Subtype\s*/Image\b", pdf := make())) - len(re.findall(rb"/SMask\s+\d+\s+\d+\s+R", pdf)) < pictures:
+        picture is made again."""
+        while pictures_in(pdf := make()) < pictures:
             if time.monotonic() > end:
                 raise PdfError("A picture of the page did not come out in the PDF, so no PDF was made. Try again.")
             time.sleep(0.05)
@@ -284,6 +283,12 @@ def make_pdf(html: str, base: str) -> bytes:
         return whole(printed, int(ask(f"({PICTURES})(document.documentElement, -Infinity, Infinity)")))
     finally:
         _making.release()
+
+
+def pictures_in(pdf: bytes) -> int:
+    """How many pictures a PDF that CoreGraphics wrote draws: it writes each once, and a picture's transparency as one
+    image more, which the first names as its /SMask."""
+    return len(re.findall(rb"/Subtype\s*/Image\b", pdf)) - len(re.findall(rb"/SMask\s+\d+\s+\d+\s+R", pdf))
 
 
 def composed(sheets, width: float, height: float) -> bytes:
