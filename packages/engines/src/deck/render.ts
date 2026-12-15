@@ -128,6 +128,13 @@ function patch(name: string, source: string, patches: Patch[]): string {
 const STUDENT_APP: Patch[] = [
   ["localStorage.getItem('nsdeck:' + k)", "localStorage.getItem(DECK.key + ':deck:' + k)"],
   ["localStorage.setItem('nsdeck:' + k,", "localStorage.setItem(DECK.key + ':deck:' + k,"],
+  ["localStorage.getItem('nsdeck:state')", "localStorage.getItem(DECK.key + ':deck:state')"],
+  ["e.key === 'nsdeck:state'", "e.key === DECK.key + ':deck:state'"],
+  // The Studio's preview draws a card's slides from blob: addresses that are new each time the preview is opened, so a card
+  // with a slide would lose its saved blanks at every opening. Only the blob: part of a card's address is left out of its
+  // fingerprint; a published deck's slides are img/ paths and a downloaded page's are data: URLs, which stay in it.
+  // (The pattern says `blob\b:` so that a downloaded page, which must hold no blob: address, does not hold the word either.)
+  ["it.t === 'c' ? it.html : it.q", "it.t === 'c' ? it.html.replace(/blob\\b:[^\"]*/g, '') : it.q"],
   ["new BroadcastChannel('ns-peer-82')", 'new BroadcastChannel(DECK.key)'],
   [
     '<span class="chip kind">Peer support 82</span><span class="chip">NS I &#183; Anatomy, physiology &amp; physics</span><span class="chip">23 topics</span>',
@@ -150,14 +157,24 @@ const TUTOR_APP: Patch[] = [
   [/ · <a class="decklink" href="ns1-[\s\S]*?AC-based learning PDF<\/a>/, `' + DECK.pdfLinks + '`],
 ];
 
-// The deck prompt asks for Reset progress in the student deck's bar; the source deck predates that rule.
-const RESET_BUTTON = '<button type="button" class="btn" id="resetBtn">Reset progress</button>';
-const RESET_SCRIPT = `document.getElementById('resetBtn').addEventListener('click', function () {
-  if (!confirm('Reset progress? Every blank and answer is hidden again and the deck goes back to the first card.')) return;
+// The deck prompt asks for Reset progress in the student deck's bar; the source deck predates that rule. Progress is kept in the
+// learner's own browser, so the button and its question say so.
+const RESET_BUTTON = '<button type="button" class="btn" id="resetBtn" title="Clear the revealed blanks, answers and your place saved in this browser">Reset progress</button>';
+const RESET_SCRIPT = `document.getElementById('resetBtn').addEventListener('click', function (e) {
+  if (e.detail) this.blur(); // a mouse click leaves focus here, where the next Space or Enter would open this confirm again
+  if (!confirm('Reset progress? Every blank and answer is hidden again and the deck goes back to the first card. This clears what is saved in this browser.')) return;
   for (var i = localStorage.length - 1; i >= 0; i--) { var k = localStorage.key(i); if (k && k.indexOf(DECK.key + ':deck:') === 0) localStorage.removeItem(k); }
   history.replaceState(null, '', location.pathname + location.search);
   location.reload();
 });`;
+
+// A published deck has index.html beside tutor.html. A downloaded tutor file, or the Studio's preview of it, has no sibling, so
+// the link to the student deck is hidden there instead of leading nowhere.
+const STUDENT_LINK: Patch = [
+  '<a class="decklink" href="student.html" target="_blank" rel="noopener">Student deck &#8599;</a>',
+  '<a class="decklink" id="studentLink" href="index.html" target="_blank" rel="noopener">Student deck &#8599;</a>',
+];
+const STUDENT_LINK_SCRIPT = "if (!/^https?:$/.test(location.protocol)) document.getElementById('studentLink').hidden = true;";
 
 const FONTS =
   '<link rel="preconnect" href="https://fonts.googleapis.com">\n<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bai+Jamjuree:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">';
@@ -235,12 +252,12 @@ export function renderDeck(doc: DeckDoc, view: 'student' | 'tutor'): string {
   const { meta, scripts, hasFlows } = deckScripts(doc, tutor);
   const data = [
     ...scripts,
-    tutor ? patch('notes-app.js', notesApp, TUTOR_APP) : `${patch('deck-app.js', deckApp, STUDENT_APP)}\n${RESET_SCRIPT}`,
+    tutor ? `${patch('notes-app.js', notesApp, TUTOR_APP)}\n${STUDENT_LINK_SCRIPT}` : `${patch('deck-app.js', deckApp, STUDENT_APP)}\n${RESET_SCRIPT}`,
     ...(hasFlows ? [flowApp] : []),
   ].join('\n');
   const brand: Patch = ['<b>NS I Peer Support 82</b>', `<b>${meta.brand}</b>`];
   const body = tutor
-    ? patch('notes-body.html', notesBody, [brand])
+    ? patch('notes-body.html', notesBody, [brand, STUDENT_LINK])
     : patch('deck-body.html', deckBody, [
         brand,
         ['<small>Anatomy, physiology &amp; physics &#183; 23 topics</small>', `<small>${safe(doc.subtitle)}</small>`],

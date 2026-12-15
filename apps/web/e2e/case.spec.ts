@@ -146,3 +146,40 @@ test('delimiters in attributes, medical inequalities and end slides without bonu
   }
   expect(errors).toEqual([]);
 });
+
+test('a learner who comes back reopens the slide they were on, a scanned slide still wins, and Start over starts over', async ({ context }) => {
+  const first = await context.newPage();
+  await first.goto(url('student', '#q2'));
+  await first.locator('#stage .opt', { hasText: 'Left atrial appendage' }).click();
+  await first.close();
+
+  const back = await context.newPage();
+  await back.goto(url('student'));
+  await expect(back.locator('#stage .opt')).toHaveCount(4);
+  expect(back.url()).toMatch(/#q2$/);
+  await expect(back.locator('#stage .explain.on')).toContainText('Answer C · Left atrial appendage');
+
+  // A slide's QR code opens that slide, whatever was saved. A scan opens a new page, so this one does too: a page that is
+  // already on the address would only move to the slide, without reading what was saved.
+  const scanned = await context.newPage();
+  await scanned.goto(url('student', '#refs'));
+  await expect(scanned.locator('#stage')).toContainText('Start over');
+  expect(scanned.url()).toMatch(/#refs$/);
+
+  // The tutor view opens on its own cover; a slide this case no longer has opens the cover too.
+  const tutor = await context.newPage();
+  await tutor.goto(url('tutor'));
+  expect(tutor.url()).toMatch(/#start$/);
+  await back.evaluate(() => localStorage.setItem('ali-case4:pos', JSON.stringify('gone')));
+  const gone = await context.newPage();
+  await gone.goto(url('student'));
+  expect(gone.url()).toMatch(/#start$/);
+
+  // Start over clears the answers and the saved place.
+  await scanned.locator('#startOver').click();
+  expect(scanned.url()).toMatch(/#start$/);
+  const again = await context.newPage();
+  await again.goto(url('student'));
+  expect(again.url()).toMatch(/#start$/);
+  expect(await again.evaluate(() => localStorage.getItem('ali-case4:rev'))).toBe('{}');
+});

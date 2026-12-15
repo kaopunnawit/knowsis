@@ -27,7 +27,8 @@ export function download(name: string, content: Blob | string, type = 'text/plai
 
 /**
  * Opens a page the Studio made, a deck or a case to try, in a new tab. The Knowsis App's window opens no tabs, so there
- * it covers the Studio until its Close button.
+ * it covers the Studio until its Close button. The page has the keyboard when it opens (a deck's Space and arrow keys
+ * work at once, and Space does not press Close). A dialog gives focus back to the button that opened it when it closes.
  */
 export function openPage(url: string): void {
   if (!IN_APP) {
@@ -37,10 +38,12 @@ export function openPage(url: string): void {
   const over = document.createElement('dialog');
   over.className = 'page-over';
   over.innerHTML = '<form method="dialog"><button class="btn">Close</button></form><iframe title="The page"></iframe>';
-  over.querySelector('iframe')!.src = url;
+  const frame = over.querySelector('iframe')!;
+  frame.src = url;
   over.addEventListener('close', () => over.remove());
   document.body.append(over);
   over.showModal();
+  frame.focus();
 }
 
 export const fileStem = (job: HandoutJob) => slug(job.plan?.lecture?.title ?? job.title) || 'handout';
