@@ -422,6 +422,16 @@ describe('a model that fails in a way another model of its Connection may get pa
     expect(asked.slice(2)).toEqual([[LUNA, LUNA, 'gpt-6.2-astra'], [LUNA]]);
   });
 
+  it('leaves a model only for the Role it failed: the check still starts at the model the writing left', async () => {
+    const { fetch, seen } = fakeFetch((s) => ({ json: modelOf(s) === SOL && (s.body as { instructions?: string }).instructions === 'Plan the topic.' ? wrongShape : openaiResponse(json(topic)) }));
+    const run = createGateway({ connections: planned, roles: { writer: sol, verifier: sol }, spares: { writer: [luna], verifier: [luna] }, fetch });
+    for (const _ of [1, 2]) await run.generate(request);
+    seen.length = 0;
+    await run.generate({ ...request, role: 'verifier', system: 'Check the claims.' });
+
+    expect(seen.map(modelOf)).toEqual([SOL]);
+  });
+
   it('asks the Role’s own model first again once the model the run moved to has failed in two requests too', async () => {
     // GPT-6.2 Sol fails the first two requests; GPT-6 Luna fails the next two, where GPT-6.2 Sol, asked last, answers.
     const { asked } = await requests(5, { writer: [luna] }, (model, at) => (model === SOL) === at < 2);
