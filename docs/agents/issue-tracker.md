@@ -61,7 +61,7 @@ A student asks to be listed on the Examples screen with the "Share study materia
    | Form field (label, `id`) | Entry field |
    | --- | --- |
    | Link to the page (`page-link`) | `url` |
-   | Link to a PDF of it (`pdf-link`) | `pdf`; leave it out when the field is empty |
+   | Link to a PDF of it (optional) (`pdf-link`) | `pdf`; leave it out when the field is empty (the request then shows `_No response_`) |
    | Kind (`kind`) | `kind`, as the lower-case word: `handout`, `deck`, `case`, `game` or `flashcard` (the form's "Flashcards" is `flashcard`) |
    | Title (`entry-title`) | `title` |
    | One line about it (`entry-line`) | `line` |
