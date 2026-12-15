@@ -138,9 +138,10 @@
     var on = (state[id] || {}).cz || [], cz = czOf(card);
     for (var i = 0; i < cz.length; i++) cz[i].classList.toggle('on', on.indexOf(i) >= 0);
   }
-  /* A saved item is kept only while its own text is unchanged, so a rebuilt deck never shows an answer the learner did not give. */
+  /* A saved item is kept only while what it shows is unchanged (a concept's html, a question's stem, options and picture),
+     so a rebuilt deck never shows an answer the learner did not give. */
   function fpOf(it) {
-    var s = String(it.t === 'c' ? it.html : it.q + '\u0001' + (it.o || []).join('\u0001')), h = 5381;
+    var s = String(it.t === 'c' ? it.html : it.q + '\u0001' + (it.o || []).join('\u0001') + '\u0001' + (it.fig || '')), h = 5381;
     for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return (h >>> 0).toString(36);
   }
@@ -434,16 +435,29 @@
     if (d && d.classList && d.classList.contains('thx') && view === 'present') { thxOpen = d.open; LS.set('thx', thxOpen); }
   }, true);
   window.addEventListener('hashchange', function () { jumpTo(location.hash.slice(1)); });
-  window.addEventListener('storage', function (e) {  /* another tab saved or reset: take its state, so this tab never writes over it */
-    if (e.key !== null && e.key !== 'nsdeck:state') return;
-    try { state = cleanState(JSON.parse(e.newValue)); } catch (err) { state = {}; }
+  /* Take the saved state and redraw the card on screen: another tab saved or reset, or this page is shown again (a frozen or cached
+     tab, as on iOS Safari, never got the storage event). Not renderStage: it would write this tab's place over the other tab's. */
+  function syncState(raw) {
+    var v = null;
+    try { v = JSON.parse(raw); } catch (err) { }
+    var next = cleanState(v);
+    if (JSON.stringify(next) === JSON.stringify(state)) return;
+    state = next;
     if (view !== 'present') { renderBrowse(); return; }
-    var it = seq[idx];  /* redraw the card on screen; renderStage would also write this tab's place over the other tab's */
+    var it = seq[idx];
     if (it.t !== 'c' && !isQ(it)) return;
     $('stage').innerHTML = it.t === 'c' ? renderC(it) : renderQ(it, false);
     if (it.t === 'c') czApply($('stage').querySelector('.concept'), it.id);
     updateReveal();
-  });
+  }
+  function shown() {
+    var raw;
+    try { raw = localStorage.getItem('nsdeck:state'); } catch (err) { return; }
+    syncState(raw);
+  }
+  window.addEventListener('storage', function (e) { if (e.key === null || e.key === 'nsdeck:state') syncState(e.newValue); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) shown(); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) shown(); });
 
   /* ---------- start ---------- */
   $('tabs').innerHTML = S.map(function (s, si) { return '<button type="button" class="tab" data-sec="' + si + '"><span class="k">' + s.id + '</span>' + s.short + '</button>'; }).join('');

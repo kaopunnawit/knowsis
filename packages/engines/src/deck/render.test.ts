@@ -78,7 +78,7 @@ describe('deck Engine', () => {
 
   it('says that progress is kept in this browser, follows the deck’s own key when another tab saves, and links the tutor deck to the student deck a published site has', () => {
     expect(student).toContain('the deck goes back to the first card. This clears what is saved in this browser.');
-    expect(student).toContain("e.key !== null && e.key !== DECK.key + ':deck:state'");
+    expect(student).toContain("e.key === DECK.key + ':deck:state'");
     expect(student).not.toContain('nsdeck');
     // A published deck has index.html beside tutor.html; a file downloaded alone, or the Studio's preview, has no sibling.
     expect(tutor).toContain('<a class="decklink" id="studentLink" href="index.html"');
@@ -120,10 +120,10 @@ describe('deck Engine', () => {
     expect(() => renderDeck({ ...FIXTURE, key: 'cvs 1' }, 'student')).toThrow(/letters, digits and hyphens/);
   });
 
-  it('reads the engine files exactly as copied from ns-peer-tutoring at ff3df6e, with the sub-points of cellbio-peer-tutoring at 287655a and Knowsis’s two fixes to them (#371), and the saved state of ns-peer-tutoring at 065a44e in deck-app.js', () => {
+  it('reads the engine files exactly as copied from ns-peer-tutoring at ff3df6e, with the sub-points of cellbio-peer-tutoring at 287655a and Knowsis’s two fixes to them (#371), and the saved state of ns-peer-tutoring at 52109a9 in deck-app.js', () => {
     const pinned: Record<string, string> = {
       'base.css': 'fe8f91ac098a2ce86c6fbac6aa9ee1a61abe37fc54078b97ed81223aedc78990',
-      'deck-app.js': 'ad2f782c6c6e827484d7634276cc62fec3e2520c994a3297ca0f25548affd7fe',
+      'deck-app.js': '6821dccdf38565fce0459f682e5090997bc89f93646fd2fb5ffda1719502acdf',
       'deck-body.html': 'd0d5a6e4cf8a09382f14101ab765cffc48c9f5ab79dac96d9cad9208b50bd815',
       'deck.css': 'e69676afc10bcdd2d8d360311f62b45f4ec79da47e34f089b3f062f15200dc39',
       'lib.js': 'e026d1db16edf3129d66d9f790ae41f2c763a24d378cfcad24ba4f9e2455a9c4',
@@ -348,12 +348,12 @@ describe('deck flowcharts (interactive and static PDF)', () => {
   });
 
   /** A deck page's flowchart widget on a browser with the given localStorage: what it draws, and a learner's clicks on it. */
-  function flowPage(flows: DeckDoc['flows'], store: Record<string, string> = {}, extra: Record<string, unknown> = {}) {
+  function flowPage(flows: DeckDoc['flows'], store: Record<string, string> = {}, extra: Record<string, unknown> = {}, flowId = 'audiogram') {
     const localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => void (store[k] = v) };
     const win: Record<string, unknown> = { DECK: { key: 'cvs1-flow' }, DECK_FLOWS: flows, ...extra };
     const listeners: Record<string, (e: unknown) => void> = {};
     new Function('window', 'localStorage', 'document', flowApp)(win, localStorage, { addEventListener: (type: string, fn: (e: unknown) => void) => void (listeners[type] = fn) });
-    const attrs: Record<string, string> = { 'data-flow': 'audiogram' };
+    const attrs: Record<string, string> = { 'data-flow': flowId };
     const el = { innerHTML: '', classList: { contains: () => false }, getAttribute: (n: string) => attrs[n] ?? null, setAttribute: (n: string, v: string) => void (attrs[n] = v), querySelector: () => null };
     (win.FLOWS as { mount: (root: unknown) => void }).mount({ querySelectorAll: () => [el] });
     const click = (action: string, key?: string) => {
@@ -396,6 +396,40 @@ describe('deck flowcharts (interactive and static PDF)', () => {
     const again = flowPage(edited, { ...store });
     again.click('case', 'case_mix');
     expect(flowPage(edited, { ...again.store }).html()).toContain('Mixed hearing loss');
+  });
+
+  it('applies a saved walk only while the flowchart’s cases are in the order they were walked in', () => {
+    const store = walked();
+    const reordered = FLOW_FIXTURE.flows!.map((f) => ({ ...f, cases: [...f.cases].reverse() }));
+    expect(flowPage(FLOW_FIXTURE.flows, { ...store }).html()).toContain('Step 2 of 3');
+    expect(flowPage(reordered, { ...store }).html()).toContain('fx-idle');
+  });
+
+  describe('in two tabs of one browser', () => {
+    const two = [...FLOW_FIXTURE.flows!, { ...FLOW_FIXTURE.flows![0]!, id: 'second' }];
+    const walks = (store: Record<string, string>) => Object.keys(JSON.parse(store[FLOWS_KEY] ?? '{}')).sort();
+
+    it('does not bring back a walk another tab reset, when this tab walks another flowchart', () => {
+      const a = flowPage(two);
+      a.click('case', 'case_snhl');
+      const b = flowPage(two, a.store, {}, 'second');
+      // A resets: the deck's Reset progress removes the saved walks. B opened before it and still holds A's walk in memory.
+      delete a.store[FLOWS_KEY];
+      b.click('case', 'case_mix');
+      expect(walks(a.store)).toEqual(['second']);
+      expect(flowPage(two, a.store).html()).toContain('fx-idle');
+    });
+
+    it('keeps the walks of both tabs when each walks its own flowchart', () => {
+      const store: Record<string, string> = {};
+      const a = flowPage(two, store);
+      const b = flowPage(two, store, {}, 'second');
+      a.click('case', 'case_snhl');
+      b.click('case', 'case_mix');
+      expect(walks(store)).toEqual(['audiogram', 'second']);
+      expect(flowPage(two, store).html()).toContain('Sensorineural');
+      expect(flowPage(two, store, {}, 'second').html()).toContain('Mixed hearing loss');
+    });
   });
 
   it('keeps no walk in the tutor deck', () => {

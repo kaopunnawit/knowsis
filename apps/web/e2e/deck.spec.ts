@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { type BrowserContext, expect, type Page } from '@playwright/test';
 import { test } from './fixtures.ts';
 
 test('renders the student and tutor decks from deck data, and the tutor deck follows the student', async ({ page, context }) => {
@@ -297,4 +297,160 @@ test('the tutor deck links to the student deck of a published site, and hides th
   const html = await page.evaluate(() => `<!doctype html>${document.documentElement.outerHTML}`);
   await page.goto(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   await expect(page.locator('#studentLink')).toBeHidden();
+});
+
+test('two questions with one stem and options that differ only by their picture swap places, and neither shows an answer the learner did not give', async ({ context }) => {
+  const url = (pics: string) => `e2e/deck/fixture.html?view=student&deck=pictures&pics=${pics}#R1`;
+  const first = await context.newPage();
+  await first.goto(url('ab'));
+  await expect(first.locator('#stage .qfig img[alt="Picture a"]')).toHaveCount(1);
+  await first.keyboard.press('2');
+  await expect(first.locator('#stage .opt.sel')).toContainText('Glossopharyngeal nerve');
+  await first.close();
+
+  // The same deck again keeps the pick; the deck with the pictures swapped does not show it on either question.
+  const same = await context.newPage();
+  await same.goto(url('ab'));
+  await expect(same.locator('#stage .opt.sel')).toContainText('Glossopharyngeal nerve');
+  await same.close();
+  const swapped = await context.newPage();
+  await swapped.goto(url('ba'));
+  await expect(swapped.locator('#stage .qfig img[alt="Picture b"]')).toHaveCount(1);
+  for (const id of ['R1', 'R2']) {
+    await expect(swapped.locator('#pos')).toContainText(id);
+    await expect(swapped.locator('#stage .opt.sel'), `${id} shows a pick`).toHaveCount(0);
+    await expect(swapped.locator('#stage .qcard.rev'), `${id} shows its answer`).toHaveCount(0);
+    await swapped.keyboard.press('ArrowRight');
+  }
+});
+
+test('a republished deck keeps a saved item only while what it shows is unchanged: options, a card line, the picture of a card, and an item the deck no longer has', async ({ context }) => {
+  const learner = await context.newPage();
+  await learner.goto('e2e/deck/fixture.html?view=student#R-C1');
+  await learner.keyboard.press(' ');
+  await learner.keyboard.press(' ');
+  await learner.keyboard.press('ArrowRight');
+  await learner.keyboard.press('2');
+  await learner.keyboard.press('ArrowRight');
+  await learner.keyboard.press('ArrowRight');
+  await learner.keyboard.press(' ');
+  expect(Object.keys((await saved(learner))!).sort()).toEqual(['R-C1', 'R1', 'R3']);
+  await learner.close();
+
+  /** What the republished deck shows of the three: the card's open blanks, the pick on R1, and R3's answer. */
+  const shown = async (deck: string) => {
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(`e2e/deck/fixture.html?view=student&deck=${deck}#R-C1`);
+    await expect(page.locator('#pos')).toContainText('R-C1');
+    const blanks = await page.locator('#stage .cz.on').count();
+    await page.evaluate(() => (location.hash = '#R1'));
+    await expect(page.locator('#pos')).toContainText('R1');
+    const pick = await page.locator('#stage .opt.sel').count();
+    const last = deck === 'dropped' ? 'R4' : 'R3';
+    await page.evaluate((id) => (location.hash = `#${id}`), last);
+    await expect(page.locator('#pos')).toContainText(last);
+    const answer = await page.locator('#stage .qcard.rev').count();
+    await page.close();
+    expect(errors, deck).toEqual([]);
+    return { blanks, pick, answer };
+  };
+  expect(await shown('options-edited')).toEqual({ blanks: 2, pick: 0, answer: 1 });
+  expect(await shown('card-edited')).toEqual({ blanks: 0, pick: 1, answer: 1 });
+  expect(await shown('figure-edited')).toEqual({ blanks: 0, pick: 1, answer: 1 });
+  // R3 is gone: the deck opens, keeps the rest, and the lost item's saved state does not stop it.
+  expect(await shown('dropped')).toEqual({ blanks: 2, pick: 1, answer: 0 });
+});
+
+test('a mouse click on Reset progress leaves no focus on it, so Space then reveals the card and does not ask again', async ({ page }) => {
+  await page.goto('e2e/deck/fixture.html?view=student#R3');
+  const questions: string[] = [];
+  page.on('dialog', (dialog) => {
+    questions.push(dialog.message());
+    void dialog.dismiss();
+  });
+  await page.locator('#resetBtn').click();
+  await expect.poll(() => questions.length).toBe(1);
+  await expect(page.locator('#resetBtn')).not.toBeFocused();
+  await page.keyboard.press(' ');
+  await expect(page.locator('#stage .qcard.rev')).toHaveCount(1);
+  expect(questions).toHaveLength(1);
+});
+
+/** A tab whose `storage` events never arrive, as a tab that iOS froze, or one in the back/forward cache, does not get them. */
+async function frozenTab(context: BrowserContext, url: string) {
+  const tab = await context.newPage();
+  // The deck page is written with document.open(), which clears a listener an init script adds to the window, so the page's own
+  // `storage` listener is never added.
+  await tab.addInitScript(() => {
+    const add = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type: string, ...rest: [EventListenerOrEventListenerObject, ...unknown[]]) {
+      if (type !== 'storage') add.call(this, type, ...rest);
+    } as typeof add;
+  });
+  await tab.goto(url);
+  return tab;
+}
+/** What the browser does to a tab that is shown again: the page becomes visible, or comes back from the back/forward cache. */
+const shownAgain = (tab: Page, how: 'visibilitychange' | 'pageshow') =>
+  tab.evaluate((event) => (event === 'pageshow' ? window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) : document.dispatchEvent(new Event('visibilitychange'))), how);
+
+for (const how of ['visibilitychange', 'pageshow'] as const) {
+  test(`a tab that missed the other tab's save takes it when it is shown again (${how}), keeps the other tab's place, and does not undo a Reset`, async ({ context }) => {
+    const url = 'e2e/deck/fixture.html?view=student';
+    const a = await context.newPage();
+    await a.goto(`${url}#R1`);
+    const b = await frozenTab(context, `${url}#R1`);
+    await a.keyboard.press('2');
+    await expect(a.locator('#stage .opt.sel')).toContainText('Glossopharyngeal nerve');
+    await a.keyboard.press('ArrowRight');
+    await a.keyboard.press('ArrowRight');
+    await expect(a.locator('#pos')).toContainText('R3');
+    // B never heard of it.
+    await expect(b.locator('#stage .opt.sel')).toHaveCount(0);
+    await shownAgain(b, how);
+    await expect(b.locator('#stage .opt.sel')).toContainText('Glossopharyngeal nerve');
+    // B only took the state: A's place is still the one saved.
+    expect(await b.evaluate(() => localStorage.getItem('cvs1-fixture:deck:pos'))).toBe('"R3"');
+
+    // A resets. B, frozen again, is shown: it takes the empty state, so its next save does not bring A's pick back.
+    a.once('dialog', (dialog) => dialog.accept());
+    await a.locator('#resetBtn').click();
+    await expect(a.locator('#pos')).toContainText('Start');
+    await expect(b.locator('#stage .opt.sel')).toHaveCount(1);
+    await shownAgain(b, how);
+    await expect(b.locator('#stage .opt.sel')).toHaveCount(0);
+    await b.keyboard.press('ArrowRight');
+    await b.keyboard.press('ArrowRight');
+    await b.keyboard.press(' ');
+    expect(Object.keys((await saved(b))!)).toEqual(['R3']);
+  });
+}
+
+test('a tab is not redrawn when it is shown again with nothing new saved, nor when another deck on the same origin saves, but is when this deck saves', async ({ context }) => {
+  const url = 'e2e/deck/fixture.html?view=student';
+  const b = await context.newPage();
+  await b.goto(`${url}#R1`);
+  const mark = () => b.evaluate(() => ((window as unknown as { card: Element }).card = document.querySelector('#stage .qcard')!, true));
+  const same = () => b.evaluate(() => (window as unknown as { card: Element }).card === document.querySelector('#stage .qcard'));
+  await mark();
+  await shownAgain(b, 'visibilitychange');
+  await shownAgain(b, 'pageshow');
+  expect(await same()).toBe(true);
+  // Another deck's page saves under its own key: this tab hears of it and leaves its card as it is.
+  const other = await context.newPage();
+  await other.goto('e2e/deck/fixture.html?view=student&deck=flow#R1');
+  await other.keyboard.press('2');
+  await expect(other.locator('#stage .opt.sel')).toContainText('Glossopharyngeal nerve');
+  expect(await other.evaluate(() => localStorage.getItem('cvs1-flow:deck:state'))).toContain('R1');
+  await b.waitForTimeout(300);
+  await expect(b.locator('#stage .opt.sel')).toHaveCount(0);
+  expect(await same()).toBe(true);
+  // A save of this deck's own key redraws it.
+  const a = await context.newPage();
+  await a.goto(`${url}#R1`);
+  await a.keyboard.press('3');
+  await expect(b.locator('#stage .opt.sel')).toContainText('Facial nerve');
+  expect(await same()).toBe(false);
 });

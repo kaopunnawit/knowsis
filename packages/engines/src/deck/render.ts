@@ -128,7 +128,12 @@ function patch(name: string, source: string, patches: Patch[]): string {
 const STUDENT_APP: Patch[] = [
   ["localStorage.getItem('nsdeck:' + k)", "localStorage.getItem(DECK.key + ':deck:' + k)"],
   ["localStorage.setItem('nsdeck:' + k,", "localStorage.setItem(DECK.key + ':deck:' + k,"],
-  ["e.key !== null && e.key !== 'nsdeck:state'", "e.key !== null && e.key !== DECK.key + ':deck:state'"],
+  ["localStorage.getItem('nsdeck:state')", "localStorage.getItem(DECK.key + ':deck:state')"],
+  ["e.key === 'nsdeck:state'", "e.key === DECK.key + ':deck:state'"],
+  // The Studio's preview draws a card's slides from blob: addresses that are new each time the preview is opened, so a card
+  // with a slide would lose its saved blanks at every opening. Only the blob: part of a card's address is left out of its
+  // fingerprint; a published deck's slides are img/ paths and a downloaded page's are data: URLs, which stay in it.
+  ["it.t === 'c' ? it.html : it.q", "it.t === 'c' ? it.html.replace(/blob:[^\"]*/g, 'blob:') : it.q"],
   ["new BroadcastChannel('ns-peer-82')", 'new BroadcastChannel(DECK.key)'],
   [
     '<span class="chip kind">Peer support 82</span><span class="chip">NS I &#183; Anatomy, physiology &amp; physics</span><span class="chip">23 topics</span>',
@@ -154,7 +159,8 @@ const TUTOR_APP: Patch[] = [
 // The deck prompt asks for Reset progress in the student deck's bar; the source deck predates that rule. Progress is kept in the
 // learner's own browser, so the button and its question say so.
 const RESET_BUTTON = '<button type="button" class="btn" id="resetBtn" title="Clear the revealed blanks, answers and your place saved in this browser">Reset progress</button>';
-const RESET_SCRIPT = `document.getElementById('resetBtn').addEventListener('click', function () {
+const RESET_SCRIPT = `document.getElementById('resetBtn').addEventListener('click', function (e) {
+  if (e.detail) this.blur(); // a mouse click leaves focus here, where the next Space or Enter would open this confirm again
   if (!confirm('Reset progress? Every blank and answer is hidden again and the deck goes back to the first card. This clears what is saved in this browser.')) return;
   for (var i = localStorage.length - 1; i >= 0; i--) { var k = localStorage.key(i); if (k && k.indexOf(DECK.key + ':deck:') === 0) localStorage.removeItem(k); }
   history.replaceState(null, '', location.pathname + location.search);
