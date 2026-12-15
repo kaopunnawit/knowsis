@@ -160,24 +160,6 @@ async function madeByTheApp(doc: Document): Promise<boolean> {
   return true;
 }
 
-/**
- * Opens a page the Studio made, a deck or a case to try, in a new tab. The Knowsis App's window opens no tabs, so there
- * it covers the Studio until its Close button.
- */
-export function openPage(url: string): void {
-  if (!IN_APP) {
-    window.open(url, '_blank');
-    return;
-  }
-  const over = document.createElement('dialog');
-  over.className = 'page-over';
-  over.innerHTML = '<form method="dialog"><button class="btn">Close</button></form><iframe title="The page"></iframe>';
-  over.querySelector('iframe')!.src = url;
-  over.addEventListener('close', () => over.remove());
-  document.body.append(over);
-  over.showModal();
-}
-
 /** Prints a document once its template (the handout's) has fitted every `.page` to A4. */
 export const printDocument = (html: string) => printFrame(html, (doc) => [...doc.querySelectorAll('.page')].every((p) => p.hasAttribute('data-fit')));
 

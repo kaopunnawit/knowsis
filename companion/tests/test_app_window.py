@@ -105,7 +105,6 @@ def open_app(
     monkeypatch.setattr(app, "served", lambda port: holder)
     studio = studio_in_app(tmp_path)
     companions, ended = [], []
-    monkeypatch.setattr(app, "choose_folders_too", lambda: None)  # pywebview's own panel, which needs a real window
     monkeypatch.setattr(knowsis_companion.server, "server", lambda port, studio, pdf: companions.append(Companion(port=port, studio=studio, pdf=pdf, starts=starts)) or companions[-1])
     monkeypatch.setenv("KNOWSIS_PORT", str(PORT))
     monkeypatch.setattr(knowsis_companion.server, "end_transcriptions", lambda: ended.append(time.monotonic()))
