@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
+    "build:app": "vue-tsc --noEmit && vite build --mode app",
     "typecheck": "vue-tsc --noEmit",
     "preview": "vite preview",
     "test:e2e": "playwright test",

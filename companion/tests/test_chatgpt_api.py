@@ -312,6 +312,30 @@ def test_only_a_page_of_knowsis_may_spend_the_person_s_plan(c, openai):
     assert len(openai.asked) == 1
 
 
+def test_the_studio_the_app_serves_may_spend_the_plan_from_its_own_address_and_no_other_page_may(c, openai):
+    # The Studio at the App's own address names no origin on a GET there, but the browser says the request comes from
+    # that same address (Sec-Fetch-Site, which no page can set); its POST names the App's own origin.
+    openai.answers = [(200, {"models": [{"slug": "gpt-6.1-sol", "visibility": "list"}]})]
+    assert c.get("/chatgpt/v1/models", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
+    own = {"Origin": "http://127.0.0.1:8780", "Sec-Fetch-Site": "same-origin"}
+    assert c.post("/chatgpt/v1/responses", json=ASK, headers=own).status_code == 200
+    asked = len(openai.asked)
+    # A page at another port of this computer is same-site, not same-origin; another website is cross-site; a page that
+    # names an origin is judged by it whatever else it sends; a rebound domain is refused by its Host.
+    for headers in (
+        {"Sec-Fetch-Site": "same-site"},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "none"},
+        {"Origin": "http://127.0.0.1:3000", "Sec-Fetch-Site": "same-site"},
+        {"Origin": "https://evil.example", "Sec-Fetch-Site": "same-origin"},
+        {"Origin": "null", "Sec-Fetch-Site": "same-origin"},
+    ):
+        assert c.get("/chatgpt/v1/models", headers=headers).status_code == 403
+        assert c.post("/chatgpt/v1/responses", json=ASK, headers=headers).status_code == 403
+    assert c.get("/chatgpt/v1/models", headers={"Sec-Fetch-Site": "same-origin", "Host": "rebound.example:8780"}).status_code == 400
+    assert len(openai.asked) == asked
+
+
 def test_the_models_are_the_ones_openai_lists_for_this_account(c, openai, clock):
     listed = [{"slug": "gpt-6.1-sol", "display_name": "GPT-6.1 Sol", "visibility": "list"}, {"slug": "internal", "visibility": "hide"}, {"slug": "no-visibility"}, "odd", {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list"}]
     openai.answers = [(401, {}), (200, {"models": listed})]

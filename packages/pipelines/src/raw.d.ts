@@ -7,3 +7,8 @@ declare module '*?inline' {
   const url: string;
   export default url;
 }
+
+/** The build's mode, which Vite writes in (the Studio the Knowsis App serves is built with --mode app); absent without Vite. */
+interface ImportMeta {
+  readonly env?: { readonly MODE?: string };
+}

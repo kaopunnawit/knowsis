@@ -1,6 +1,7 @@
 # Dependencies and builds
 node_modules/
 dist/
+dist-app/
 *.tsbuildinfo
 .vite/
 
