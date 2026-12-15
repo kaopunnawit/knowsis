@@ -142,6 +142,8 @@ test('downloads the lecture notes as one web page file beside Print notes to PDF
   await expect(opened.locator('.at').first()).toHaveText('[00:00]');
   await expect(opened.locator('a.at[href="https://www.youtube.com/watch?v=QYNaUkXtS-E&t=905s"]').first()).toBeAttached();
   expect(await opened.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  // Chrome and Edge keep the Thai face they print right: the page holds the embedded one for WebKit only, so it never loads here.
+  expect(await opened.evaluate(() => document.fonts.load('400 11pt "IBM Plex Sans Thai"', 'ก').then((faces) => faces.length))).toBe(0);
   await opened.close();
 });
 
