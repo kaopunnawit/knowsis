@@ -24,14 +24,24 @@ export async function timeStage<S extends string, J extends { spent: Partial<Rec
   return stamp(await run({ ...deps, save: (j) => deps.save(stamp(j)) }));
 }
 
-/** What a finished Job took: time in Stages, claims checked (none for a Job without Verdicts), Flags raised, and the model calls at list prices. */
+/**
+ * What a finished Job took: time in Stages, claims checked (none for a Job without Verdicts), Flags raised, the model
+ * calls at list prices, and each model that stood in for a Role's own after a move (gateway.ts), how often, in log order.
+ */
 export function jobNumbers(job: { spent: Partial<Record<string, number>>; verdicts?: CheckedVerdict[]; flags: Flag[]; reviews: Review[]; log: JobEvent[] }): {
   ms: number | undefined;
   checked: number | undefined;
   flags: number;
   cost: { usd: number; unpriced: string[] };
+  stoodIn: Array<{ from: string; to: string; times: number }>;
 } {
   const times = Object.values(job.spent);
   const { checked, flags } = factcheckReport(job.verdicts ?? [], job.flags, job.reviews);
-  return { ms: times.length ? times.reduce<number>((sum, ms) => sum + (ms ?? 0), 0) : undefined, checked: job.verdicts && checked, flags, cost: listCost(job.log) };
+  const stoodIn = new Map<string, { from: string; to: string; times: number }>();
+  for (const { from, model: to } of job.log) {
+    if (!from || !to) continue;
+    const pair = stoodIn.get(`${from} ${to}`) ?? { from, to, times: 0 };
+    stoodIn.set(`${from} ${to}`, { ...pair, times: pair.times + 1 });
+  }
+  return { ms: times.length ? times.reduce<number>((sum, ms) => sum + (ms ?? 0), 0) : undefined, checked: job.verdicts && checked, flags, cost: listCost(job.log), stoodIn: [...stoodIn.values()] };
 }

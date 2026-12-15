@@ -15,7 +15,7 @@ export { LECTURE_STAGES, LectureJob } from './schema.ts';
 export interface LectureDeps extends Halt {
   gateway: Gateway;
   save: (job: LectureJob) => Promise<void>;
-  progress?: (text: string, fraction: number) => void;
+  progress?: (text: string, fraction?: number) => void;
   now?: () => Date;
 }
 

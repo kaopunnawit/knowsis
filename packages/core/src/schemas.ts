@@ -195,6 +195,8 @@ export const JobEvent = z.object({
   kind: z.enum(['call', 'fallback', 'note']),
   message: z.string().min(1),
   model: z.string().optional(),
+  /** For moves to other models of the Role's own Connection, the Role's own model, which `model` stood in for, named as `model` is. */
+  from: z.string().optional(),
   tokens: z.object({ input: z.number().int().nonnegative(), output: z.number().int().nonnegative() }).optional(),
   /** The part of the Material a writer's answer became, such as "t2" for a handout's topic 2, so the fact-check knows who wrote it. */
   unit: z.string().min(1).optional(),

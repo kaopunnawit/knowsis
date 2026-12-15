@@ -126,7 +126,7 @@ export function followRun<J extends { id: string }>(
 export async function runOnce<J extends { id: string; kind: string; done: readonly string[]; stopped?: string | undefined }>(
   id: string,
   store: { list: () => Promise<J[]>; save: (job: J) => Promise<void> },
-  run: (job: J, report: { save: (job: J) => Promise<void>; progress: (step: string, fraction: number) => void; signal: AbortSignal }) => Promise<J>,
+  run: (job: J, report: { save: (job: J) => Promise<void>; progress: (step: string, fraction?: number) => void; signal: AbortSignal }) => Promise<J>,
   stage: (job: J) => string | undefined = () => undefined,
 ): Promise<void> {
   const attempt = await tryLock(`knowsis-job-${id}`, async () => {
@@ -143,7 +143,8 @@ export async function runOnce<J extends { id: string; kind: string; done: readon
     };
     try {
       if (job.stopped) await save((job = unstopped(job)));
-      runs[id].job = await run(job, { save, progress: (step, fraction) => Object.assign(runs[id]!, { step, fraction }), signal: halt.signal });
+      // A note with no fraction, such as a move to another model, keeps the bar where it is.
+      runs[id].job = await run(job, { save, progress: (step, fraction = runs[id]!.fraction) => Object.assign(runs[id]!, { step, fraction }), signal: halt.signal });
       // A run that finished in spite of a press was not halted.
       delete runs[id].why;
     } catch (e) {

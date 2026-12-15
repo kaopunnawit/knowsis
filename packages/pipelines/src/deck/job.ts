@@ -26,7 +26,7 @@ export interface DeckDeps extends Halt {
   save: (job: DeckJob) => Promise<void>;
   /** A page of an uploaded past paper or key as JPEG, for keys and scans. */
   paperImage?: (fileId: string, page: number) => Promise<Uint8Array>;
-  progress?: (text: string, fraction: number) => void;
+  progress?: (text: string, fraction?: number) => void;
   now?: () => Date;
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { madeLine, numbersLine } from './numbers.ts';
 
 const free = { usd: 0, unpriced: [] as string[] };
-const n = (over: Partial<Parameters<typeof numbersLine>[0]> = {}) => ({ ms: 4 * 60_000, checked: 212, flags: 3, cost: { usd: 0.384, unpriced: [] as string[] }, ...over });
+const n = (over: Partial<Parameters<typeof numbersLine>[0]> = {}) => ({ ms: 4 * 60_000, checked: 212, flags: 3, cost: { usd: 0.384, unpriced: [] as string[] }, stoodIn: [], ...over });
 
 describe('the line of numbers on a finished handout', () => {
   it('joins time, claims, Flags and cost', () => {
@@ -40,6 +40,14 @@ describe('the line of numbers on a finished handout', () => {
 
   it('names the models with no price instead of a wrong sum', () => {
     expect(numbersLine(n({ cost: { usd: 0.5, unpriced: ['openai:a', 'openai:b'] } }))).toMatch(/ · cost unknown for openai:a, openai:b$/);
+  });
+
+  it('ends by naming each model that stood in for the Role’s own, and how often', () => {
+    const stoodIn = [
+      { from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:gpt-6-luna', times: 1 },
+      { from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:a-model-of-tomorrow', times: 3 },
+    ];
+    expect(numbersLine(n({ cost: free, stoodIn }))).toBe('Made in 4 min · 212 claims checked · 3 Flags · no model cost · GPT-6 Luna stood in for GPT-6.2 Sol once · a-model-of-tomorrow stood in for GPT-6.2 Sol 3 times');
   });
 });
 

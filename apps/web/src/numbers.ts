@@ -1,16 +1,24 @@
+import { findModel } from '@knowsis/ai/catalog';
 import { jobNumbers } from '@knowsis/pipelines/jobs';
 import type { AnyJob } from './job-zip.ts';
 import { JOB_KIND } from './jobs.ts';
 import { jobStatus } from './status.ts';
 
-/** The one line a finished Job shows: what it took, in the words of the issue. */
-export function numbersLine({ ms, checked, flags, cost }: ReturnType<typeof jobNumbers>): string {
+/** A model as a Job's log names it, "provider:model", by the catalog's label, else by its id. */
+const label = (named: string) => {
+  const at = named.indexOf(':');
+  return findModel({ provider: named.slice(0, at) as never, model: named.slice(at + 1) })?.label ?? named.slice(at + 1);
+};
+
+/** The one line a finished Job shows: what it took, in the words of the issue, then each model that stood in for a Role's own. */
+export function numbersLine({ ms, checked, flags, cost, stoodIn }: ReturnType<typeof jobNumbers>): string {
   const price = cost.usd < 0.01 ? 'under $0.01' : `about $${cost.usd.toFixed(2)}`;
   return [
     ms === undefined ? undefined : ms < 60_000 ? 'Made in under a minute' : `Made in ${Math.round(ms / 60_000)} min`,
     checked === undefined ? undefined : `${checked} ${checked === 1 ? 'claim' : 'claims'} checked`,
     flags === 0 ? 'no Flags' : `${flags} ${flags === 1 ? 'Flag' : 'Flags'}`,
     cost.unpriced.length ? `cost unknown for ${cost.unpriced.join(', ')}` : cost.usd === 0 ? 'no model cost' : `${price} at list prices`,
+    ...stoodIn.map(({ from, to, times }) => `${label(to)} stood in for ${label(from)} ${times === 1 ? 'once' : `${times} times`}`),
   ]
     .filter(Boolean)
     .join(' · ');

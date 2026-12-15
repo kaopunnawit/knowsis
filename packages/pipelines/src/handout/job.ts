@@ -32,8 +32,8 @@ export interface HandoutDeps extends Halt {
   /** A page of an uploaded past-paper file as JPEG, for keys and scanned papers. */
   paperImage?: (file: string, page: number) => Promise<Uint8Array>;
   imageUrl?: PictureUrl;
-  /** Progress inside a long Stage, for the screen. */
-  progress?: (text: string, fraction: number) => void;
+  /** Progress inside a long Stage, for the screen; a note with no fraction, such as a move to another model, keeps the bar. */
+  progress?: (text: string, fraction?: number) => void;
   now?: () => Date;
 }
 
@@ -56,48 +56,41 @@ export function newHandoutJob(
   return HandoutJob.parse({ id, kind: 'handout', title, createdAt, subject: options.subject, batch: options.batch, papersAt: options.papersAt, profile: options.profile, source, papers: options.papers ?? [], done: [] });
 }
 
+const named = (choice: ModelChoice) => `${choice.provider}:${choice.model}`;
+
 /**
- * Turns gateway Answers into log lines, so the Job shows every model that answered and every fallback. A writer's
+ * Turns gateway Answers into log lines, so the Job shows every model that answered and every fallback. The moves an
+ * answer took to other models of the Role's Connection are one fallback line, `from` the Role's own model. A writer's
  * Answers name the `unit` they became, such as "t2", so the fact-check knows who wrote it.
  */
 export function logAnswers(stage: Stage, answers: Answer<unknown>[], now: Date, unit?: string): JobEvent[] {
   return answers.flatMap((answer) => {
     const at = now.toISOString();
-    const call: JobEvent = {
-      at,
-      stage,
-      kind: 'call',
-      message: `${describeChoice(answer.model)} answered`,
-      model: `${answer.model.provider}:${answer.model.model}`,
-      tokens: answer.usage,
-      ...(unit ? { unit } : {}),
-    };
-    if (!answer.fellBack) return [call];
+    const model = named(answer.model);
+    const event = (kind: JobEvent['kind'], message: string, more: Partial<JobEvent> = {}): JobEvent => ({ at, stage, kind, message, model, ...more, ...(unit ? { unit } : {}) });
+    const [first] = answer.moved ?? [];
+    const moves = first ? [event('fallback', answer.moved!.map((m) => m.note).join(' '), { from: named(first.from) })] : [];
+    const call = event('call', `${describeChoice(answer.model)} answered`, { tokens: answer.usage });
+    if (!answer.fellBack) return [...moves, call];
     const why = answer.fellBack.by === 'provider' ? 'the provider retried it on' : 'Knowsis retried it on';
-    const fallback: JobEvent = {
-      at,
-      stage,
-      kind: 'fallback',
-      message: `${describeChoice(answer.fellBack.from)} declined; ${why} ${describeChoice(answer.model)}.`,
-      model: `${answer.model.provider}:${answer.model.model}`,
-      ...(unit ? { unit } : {}),
-    };
-    return [fallback, call];
+    return [...moves, event('fallback', `${describeChoice(answer.fellBack.from)} declined; ${why} ${describeChoice(answer.model)}.`), call];
   });
 }
 
 /**
  * The model families that wrote a Claim's units, read from the Job's log, when a fallback wrote any of them; undefined
- * when only the Roles' own models did. A Claim names its own unit and every unit its text was written from, so a summary
+ * when only the Roles' own models did. A move to another model of the Role's family changes no family that wrote, so it
+ * is no such fallback. A Claim names its own unit and every unit its text was written from, so a summary
  * names the pages it condensed. The fact-check asks a verifier of none of these families (ADR 0004).
  * Every answer outside the fact-check names its unit, so one that names none was logged before units existed and may
  * have written any unit.
  */
 export function fallbackWriters(log: JobEvent[]): (units: readonly string[]) => string[] | undefined {
   const writes = log.filter((e) => e.stage !== 'factcheck');
+  const another = (e: JobEvent) => e.kind === 'fallback' && !(e.from && e.model && familyNamed(e.from) === familyNamed(e.model));
   return (units) => {
     const wrote = writes.filter((e) => e.unit === undefined || units.includes(e.unit));
-    if (!wrote.some((e) => e.kind === 'fallback')) return undefined;
+    if (!wrote.some(another)) return undefined;
     return [...new Set(wrote.flatMap((e) => (e.kind === 'call' && e.model ? [familyNamed(e.model) ?? 'unknown'] : [])))];
   };
 }

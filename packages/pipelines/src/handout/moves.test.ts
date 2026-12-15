@@ -1,0 +1,132 @@
+import { type Connections, type ProviderId, automaticRoles, createGateway } from '@knowsis/ai';
+import { describe, expect, it } from 'vitest';
+import { jobNumbers } from '../spent.ts';
+import { HandoutJob, newHandoutJob, runHandout } from './job.ts';
+import { decideNumbering } from './numbering.ts';
+import type { TopicPage } from './pages.ts';
+import type { TopicPlan } from './plan.ts';
+import type { LectureSource } from './source.ts';
+
+// A whole handout run on one Connection, through the real gateway and Automatic's Roles, where the writer's model fails
+// in a way another model of that Connection may get past.
+
+const source: LectureSource = {
+  id: 'src', name: 'heme.pdf', pageCount: 4,
+  pages: ['Heme metabolism', 'AIP: PBG deaminase deficiency', 'Lead inhibits ALA dehydratase and ferrochelatase', 'References'].map((text, i) => ({ page: i + 1, text, landscape: true })),
+};
+const plan: TopicPlan = { lecture: null, topics: [{ title: 'The porphyrias', from: 2, to: 3 }], skipped: [{ page: 1, reason: 'Title' }, { page: 4, reason: 'References' }] };
+const page: TopicPage = {
+  sections: [{ heading: 'Porphyrias', bullets: [{ text: 'Deficiency of [[⟨PBG deaminase⟩]] → acute intermittent porphyria.', contrast: null, pages: [2] }] }],
+  mnemonic: null,
+  lookalike: null,
+  usmle: null,
+  diagram: null,
+  checks: [{ stem: 'Which enzyme does lead inhibit?', options: null, answer: 'ALA dehydratase', explanation: 'Page 3.', pages: [3] }],
+  acKey: [],
+};
+const summary = { pages: [{ title: 'Summary', sections: page.sections, quiz: [page.checks[0]!, page.checks[0]!] }] };
+const toWrite = (): HandoutJob => ({
+  ...newHandoutJob('job', source),
+  done: ['inventory', 'plan', 'papers'],
+  numbering: decideNumbering(4, new Map([[1, null], [2, '2'], [3, '3'], [4, '4']])),
+  plan,
+  pages: [null],
+});
+/** Each request's own data: Verdicts on the Claims a check was sent, a summary, or a topic page. */
+const reply = (body: string) => {
+  if (!body.includes('You check')) return body.includes('Write the Summary pages') ? summary : page;
+  const ids = [...body.matchAll(/claim ([\w.-]+)/g)].map((m) => m[1]!);
+  return { verdicts: ids.map((claim) => ({ claim, verdict: 'supported', rationale: 'The page states it.', quote: null, fix: null })) };
+};
+const writing = (body: string) => body.includes('Write the page for topic');
+
+const PLAN = 'http://127.0.0.1:8780/chatgpt/v1';
+/** The ChatGPT plan's answer, as the Companion passes OpenAI's Responses reply on. */
+const planSays = (text: string) => ({
+  id: 'resp_1', object: 'response', created_at: 1, status: 'completed', model: 'm',
+  output: [{ type: 'message', id: 'm1', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text, annotations: [] }] }],
+  usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
+});
+/** OpenRouter's answer, an OpenAI chat completion. */
+const routerSays = (text: string) => ({
+  id: 'c1', object: 'chat.completion', created: 1, model: 'm',
+  choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }],
+  usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
+});
+
+/**
+ * Runs the handout's last three Stages on Automatic for these Connections. `fails` says which requests a model answers
+ * in the wrong shape; `heard` is the run's line, each request and each note it shows in the order they happen.
+ */
+function run(connections: Connections, options: { planModels?: string[]; fails: (model: string, body: string) => boolean }) {
+  const connected = new Set(Object.keys(connections) as ProviderId[]);
+  const automatic = automaticRoles(connected, { planModels: options.planModels ?? [] });
+  const heard: string[] = [];
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const body = String(init?.body);
+    const model = (JSON.parse(body) as { model: string }).model;
+    heard.push(`${new URL(url).host} ${model}`);
+    const text = options.fails(model, body) ? '{"sections":' : JSON.stringify(reply(body));
+    return new Response(JSON.stringify(url.startsWith(PLAN) ? planSays(text) : routerSays(text)), { headers: { 'content-type': 'application/json' } });
+  }) as typeof globalThis.fetch;
+  const gateway = createGateway({ connections, roles: automatic.roles, fallbacks: automatic.fallbacks, spares: automatic.spares, fetch });
+  const measure = async () => ({ overflow: [], diagramErrors: [] });
+  const done = runHandout(toWrite(), { gateway, pdf: async () => new Uint8Array(), image: async () => new Uint8Array([1]), save: async () => {}, measure, progress: (text) => heard.push(text) });
+  return { heard, done };
+}
+
+const PLAN_AND_CLAUDE: Connections = { chatgpt: { baseURL: PLAN }, anthropic: { apiKey: 'sk-ant-test' } };
+const MOVED = 'GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.';
+
+describe('a Stage whose model fails in a way another model of its Connection may get past', () => {
+  it('on a ChatGPT plan, finishes a page GPT-6.2 Sol answers in the wrong shape twice with GPT-6 Luna, says so at once, names both in the Job, and still checks every Claim', async () => {
+    const { heard, done } = run(PLAN_AND_CLAUDE, { planModels: ['gpt-6.2-sol', 'gpt-6-luna'], fails: (model, body) => model === 'gpt-6.2-sol' && writing(body) });
+    const job = await done;
+
+    expect(job.done).toEqual(['inventory', 'plan', 'papers', 'pages', 'build', 'factcheck']);
+    // The run's line says so before GPT-6 Luna is asked, and the Claude key beside the plan is never asked.
+    expect(heard.slice(0, 4)).toEqual(['127.0.0.1:8780 gpt-6.2-sol', '127.0.0.1:8780 gpt-6.2-sol', MOVED, '127.0.0.1:8780 gpt-6-luna']);
+    expect(heard.filter((h) => h.startsWith('api.anthropic.com'))).toEqual([]);
+    // The log names the move and the model that wrote the page.
+    expect(job.log.filter((e) => e.unit === 't1').map((e) => [e.kind, e.message])).toEqual([
+      ['fallback', MOVED],
+      ['call', 'GPT-6 Luna answered'],
+    ]);
+    expect(jobNumbers(job).stoodIn).toEqual([{ from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:gpt-6-luna', times: 1 }]);
+    // The move kept the writer's family, so the plan's verifier checks every Claim as it would have.
+    expect(job.verdicts.length).toBeGreaterThan(0);
+    expect(job.verdicts.every((v) => v.model === 'chatgpt:gpt-6.2-sol')).toBe(true);
+  });
+
+  it('stops the Stage, naming every model it tried, when each model of the plan fails, and asks no other Connection', async () => {
+    const { heard, done } = run(PLAN_AND_CLAUDE, { planModels: ['gpt-6.2-sol', 'gpt-6-luna'], fails: (_, body) => writing(body) });
+
+    await expect(done).rejects.toMatchObject({
+      problem: 'bad-output',
+      message: 'Knowsis tried GPT-6.2 Sol · high effort and GPT-6 Luna for this step. GPT-6 Luna returned an answer in the wrong shape twice. Try again, or pick another model for this Role.',
+    });
+    expect(heard.filter((h) => h.startsWith('api.anthropic.com'))).toEqual([]);
+  });
+
+  it('on OpenRouter, has a page Claude answers in the wrong shape twice written by Gemini rather than GPT, the verifier, so GPT still checks it', async () => {
+    const { done } = run({ openrouter: { apiKey: 'sk-or-test' } }, { fails: (model, body) => model === 'anthropic/claude-sonnet-5.5' && writing(body) });
+    const job = await done;
+
+    expect(job.log.find((e) => e.unit === 't1' && e.kind === 'call')?.model).toBe('openrouter:google/gemini-4-hydrogen');
+    expect(new Set(job.verdicts.map((v) => v.model))).toEqual(new Set(['openrouter:openai/gpt-6.2-sol']));
+  });
+
+  it('on OpenRouter, has a page the next models wrote in a family the check must avoid checked by a family that wrote none of it', async () => {
+    const { done } = run({ openrouter: { apiKey: 'sk-or-test' } }, { fails: (model, body) => model !== 'openai/gpt-6.2-sol' && writing(body) });
+    const job = await done;
+
+    // Claude and then Gemini fail, so GPT, the verifier's own family, writes the page, and Gemini, which wrote none of it, checks it.
+    expect(job.log.find((e) => e.unit === 't1' && e.kind === 'call')?.model).toBe('openrouter:openai/gpt-6.2-sol');
+    expect(job.log.find((e) => e.unit === 't1' && e.kind === 'fallback')?.message).toBe(
+      'Claude Sonnet 5.5 via OpenRouter did not give a usable answer, so Knowsis asked Gemini 4 Hydrogen via OpenRouter. Gemini 4 Hydrogen via OpenRouter did not give a usable answer, so Knowsis asked GPT-6.2 Sol via OpenRouter.',
+    );
+    expect(jobNumbers(job).stoodIn).toEqual([{ from: 'openrouter:anthropic/claude-sonnet-5.5', to: 'openrouter:openai/gpt-6.2-sol', times: 1 }]);
+    expect(job.verdicts.filter((v) => v.claimId.startsWith('t1.')).map((v) => v.model)).not.toContain('openrouter:openai/gpt-6.2-sol');
+  });
+});
