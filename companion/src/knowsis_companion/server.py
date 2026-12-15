@@ -435,21 +435,21 @@ def create_app(
     async def chatgpt_models(request: Request) -> dict:
         return await chatgpt_api.models(signin, request)
 
-    if pdf is not None:
-
-        @app.post("/pdf")
-        async def page_pdf(request: Request) -> Response:
-            # Only the Studio this App serves: the App loads the page in a web view of its own (scripts off, storage
-            # its own), and a page elsewhere has no reason to have it do that.
-            if request.headers.get("origin") not in own_origins(port):
-                raise HTTPException(403, "Only the Knowsis Studio that this App serves may make a PDF here.")
-            page = (await request.body()).decode("utf-8", "replace")
-            try:
-                made = await run_in_threadpool(pdf, page, f"http://127.0.0.1:{port}/")
-            except Exception as error:  # the maker's own sentence, or one for what it did not expect
-                log.warning("No PDF was made: %r", error)
-                raise HTTPException(500, str(error) if isinstance(error, PdfError) else "The Knowsis App could not make the PDF. Try again.") from None
-            return Response(made, media_type="application/pdf", headers={"Cache-Control": "no-store"})
+    @app.post("/pdf")
+    async def page_pdf(request: Request) -> Response:
+        # Only the Studio this App serves: the App loads the page in a web view of its own (scripts off, storage its
+        # own), and a page elsewhere has no reason to have it do that.
+        if request.headers.get("origin") not in own_origins(port):
+            raise HTTPException(403, "Only the Knowsis Studio that this App serves may make a PDF here.")
+        if pdf is None:  # registered all the same: the Studio mounted at / would answer a POST with 405
+            raise HTTPException(404, "This Knowsis App makes no PDF: the browser's print dialog does.")
+        page = (await request.body()).decode("utf-8", "replace")
+        try:
+            made = await run_in_threadpool(pdf, page, f"http://127.0.0.1:{port}/")
+        except Exception as error:  # the maker's own sentence, or one for what it did not expect
+            log.warning("No PDF was made: %r", error)
+            raise HTTPException(500, str(error) if isinstance(error, PdfError) else "The Knowsis App could not make the PDF. Try again.") from None
+        return Response(made, media_type="application/pdf", headers={"Cache-Control": "no-store"})
 
     if studio is not None:
         # Last, so every route above answers first. StaticFiles answers no path that leads out of the folder.

@@ -145,8 +145,10 @@ def test_the_studio_the_app_serves_has_the_app_make_a_pdf_of_a_page_and_no_other
     assert c.post("/pdf", content="<p>unreadable", headers=own).json() == {"detail": "The page did not finish loading, so no PDF was made. Try again."}
     broken = c.post("/pdf", content="<p>broken", headers=own)
     assert broken.status_code == 500 and "disk" not in broken.text
-    # Without a maker (Windows, or the Companion serving a browser), the Studio prints with the browser's dialog.
-    assert TestClient(create_app(fake_transcriber, studio=studio), base_url="http://127.0.0.1:8780").post("/pdf", content="<p>x", headers=own).status_code in (404, 405)
+    # Without a maker (Windows, or the Companion serving a browser), the Studio prints with the browser's dialog, which
+    # it does on a 404 only: with the Studio mounted at / and no route, a POST would answer 405.
+    for maker_less in (create_app(fake_transcriber, studio=studio), create_app(fake_transcriber)):
+        assert TestClient(maker_less, base_url="http://127.0.0.1:8780").post("/pdf", content="<p>x", headers=own).status_code == 404
 
 
 @pytest.mark.parametrize(
