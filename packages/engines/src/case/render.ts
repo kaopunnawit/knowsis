@@ -164,6 +164,12 @@ function buildCase(input: CaseDoc, view: 'student' | 'tutor' | 'pdf', presenter?
         ["var want = location.hash ? location.hash.slice(1) : 'start';\n  render(byId[want] !== undefined ? want : 'start');", PDF_BOOT],
       ]
     : [];
+  // A learner who comes back opens the slide they left (the engine saves it as they go; a slide the case no longer has opens
+  // the cover). A hash still wins, so a slide's QR code opens that slide. The tutor view starts on the cover, as the presenter
+  // expects, and the PDF builds every slide.
+  const reopenPatches: Patch[] = view === 'student'
+    ? [["var want = location.hash ? location.hash.slice(1) : 'start';", "var want = location.hash ? location.hash.slice(1) : LS.get('pos', 'start');"]]
+    : [];
   const script = [
     `window.ALI_BASE = ${JSON.stringify(doc.address)};`,
     // The presenter's details go on the PDF's cover only (never into the published site).
@@ -188,6 +194,7 @@ function buildCase(input: CaseDoc, view: 'student' | 'tutor' | 'pdf', presenter?
         `'<div class="score"><span id="scoreTxt"></span>' + (S.length > FIRST_BONUS ? '<button type="button" class="btn primary" id="morePractice">More practice (' + (S.length - FIRST_BONUS) + ')</button>' : '')`,
       ],
       ...pdfPatches,
+      ...reopenPatches,
     ]),
   ].join('\n');
   const style = view === 'pdf' ? `${css}\n${PDF_CSS}` : css;

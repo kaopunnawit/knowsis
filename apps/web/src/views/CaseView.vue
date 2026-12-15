@@ -10,7 +10,7 @@ import RunProgress from '../components/RunProgress.vue';
 import { gateway } from '../ai.ts';
 import { casePage, casePdfHtml, caseRepoName, caseSiteFiles, caseUrl, checkCasePdfSize } from '../cases.ts';
 import { errorText } from '../errors.ts';
-import { COURSE_NOTICE, download, printCasePdf } from '../files.ts';
+import { COURSE_NOTICE, download, openPage, printCasePdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listCases, opened, putFile, saveCase, showing, updateJob } from '../jobs.ts';
 import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
@@ -161,7 +161,7 @@ async function run() {
   }
 }
 
-const preview = (view: 'student' | 'tutor') => job.value && window.open(caseUrl(job.value, view), '_blank');
+const preview = (view: 'student' | 'tutor') => job.value && openPage(caseUrl(job.value, view));
 
 /** One web page file at a time. The page is made at once, so the guard holds for a moment after the save: a double click saves one file. */
 const saving = ref(false);
