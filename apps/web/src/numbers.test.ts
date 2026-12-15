@@ -42,14 +42,14 @@ describe('the line of numbers on a finished handout', () => {
     expect(numbersLine(n({ cost: { usd: 0.5, unpriced: ['openai:a', 'openai:b'] } }))).toMatch(/ · cost unknown for openai:a, openai:b$/);
   });
 
-  it('ends by naming each model that answered in place of a Role’s own, what it did and how often', () => {
+  it('ends by naming each model that answered in place of a Role’s own, and how many of each Role’s requests', () => {
     const stoodIn = [
       { from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:gpt-6-luna', times: { writer: 3, verifier: 2 } },
       { from: 'chatgpt:gpt-6.2-sol', to: 'chatgpt:a-model-of-tomorrow', times: { planner: 1 } },
       { from: 'google:gemini-4-carbon', to: 'google:gemini-4-neon', times: { vision: 1, writer: 4, verifier: 1 } },
     ];
     expect(numbersLine(n({ cost: free, stoodIn }))).toBe(
-      'Made in 4 min · 212 claims checked · 3 Flags · no model cost · GPT-6 Luna wrote for GPT-6.2 Sol 3 times, and checked for it twice · a-model-of-tomorrow planned for GPT-6.2 Sol once · Gemini 4 Neon read pages for Gemini 4 Carbon once, wrote for it 4 times, and checked for it once',
+      'Made in 4 min · 212 claims checked · 3 Flags · no model cost · GPT-6 Luna answered 3 writing requests for GPT-6.2 Sol, and 2 checking requests · a-model-of-tomorrow answered 1 planning request for GPT-6.2 Sol · Gemini 4 Neon answered 1 page-reading request for Gemini 4 Carbon, 4 writing requests, and 1 checking request',
     );
   });
 });

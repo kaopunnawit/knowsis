@@ -246,7 +246,7 @@ const planSays = (data: unknown) => ({
   usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
 });
 
-test('the ChatGPT plan: once GPT-6.2 Sol answers a page in the wrong shape twice, GPT-6 Luna writes the run’s pages, the run says so, the handout finishes and names it, and the Claude key is never asked', async ({ page, browser }) => {
+test('the ChatGPT plan: when GPT-6.2 Sol answers pages in the wrong shape, GPT-6 Luna writes them, the run says so, leaves GPT-6.2 Sol after its second failure, the handout finishes and names it, and the Claude key is never asked', async ({ page, browser }) => {
   await startWith(page, { connections: ANTHROPIC });
   const claudeAsked: string[] = [];
   await page.route('https://api.anthropic.com/**', (route) => (claudeAsked.push(route.request().url()), route.abort()));
@@ -282,9 +282,9 @@ test('the ChatGPT plan: once GPT-6.2 Sol answers a page in the wrong shape twice
   await expect(page.getByRole('heading', { name: 'GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.' })).toBeVisible({ timeout: 60_000 });
   release();
   await expect(page.locator('.step.done')).toHaveCount(6, { timeout: 60_000 });
-  // The three pages, the summary and the hooks: once GPT-6 Luna has answered, the run's later writer requests start there.
-  await expect(page.locator('.lede').filter({ hasText: 'claims checked' })).toContainText('GPT-6 Luna wrote for GPT-6.2 Sol 5 times');
-  expect(solWrote).toBe(2);
+  // The three pages, the summary and the hooks: GPT-6.2 Sol fails the first two pages, so the run's later writer requests start at GPT-6 Luna.
+  await expect(page.locator('.lede').filter({ hasText: 'claims checked' })).toContainText('GPT-6 Luna answered 5 writing requests for GPT-6.2 Sol');
+  expect(solWrote).toBe(4);
   const log = await page.evaluate(async () => (await (await import(/* @vite-ignore */ '/knowsis/src/jobs.ts')).listJobs())[0].log as Array<{ kind: string; unit?: string; model?: string }>);
   expect(log.filter((e) => e.kind === 'call' && e.unit?.startsWith('t')).map((e) => e.model)).toEqual(['chatgpt:gpt-6-luna', 'chatgpt:gpt-6-luna', 'chatgpt:gpt-6-luna']);
   expect(claudeAsked).toEqual([]);

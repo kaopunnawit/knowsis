@@ -11,13 +11,12 @@ export const label = (named: string) => {
   return findModel({ provider: named.slice(0, at) as never, model: named.slice(at + 1) })?.label ?? named.slice(at + 1);
 };
 
-/** What a model did in place of a Role's own: "GPT-6 Luna wrote for GPT-6.2 Sol". */
-const DID: Record<Role, string> = { planner: 'planned', writer: 'wrote', verifier: 'checked', transcriber: 'transcribed', vision: 'read pages', coder: 'wrote code', fast: 'answered' };
-const often = (n: number) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
-/** "GPT-6 Luna wrote for GPT-6.2 Sol 3 times, and checked for it twice". */
+/** What a Role's requests are called, as in "3 writing requests". */
+const ASKS: Record<Role, string> = { planner: 'planning', writer: 'writing', verifier: 'checking', transcriber: 'transcribing', vision: 'page-reading', coder: 'coding', fast: 'small' };
+/** "GPT-6 Luna answered 3 writing requests for GPT-6.2 Sol, and 2 checking requests". */
 const stoodInFor = ({ from, to, times }: ReturnType<typeof jobNumbers>['stoodIn'][number]) => {
-  const did = (Object.entries(times) as Array<[Role, number]>).map(([role, n], i) => `${DID[role]} for ${i ? 'it' : label(from)} ${often(n)}`);
-  return `${label(to)} ${did.length > 1 ? `${did.slice(0, -1).join(', ')}, and ${did.at(-1)}` : did[0]}`;
+  const asks = (Object.entries(times) as Array<[Role, number]>).map(([role, n], i) => `${n} ${ASKS[role]} request${n === 1 ? '' : 's'}${i ? '' : ` for ${label(from)}`}`);
+  return `${label(to)} answered ${asks.length > 1 ? `${asks.slice(0, -1).join(', ')}, and ${asks.at(-1)}` : asks[0]}`;
 };
 
 /** The one line a finished Job shows: what it took, in the words of the issue, then each model that answered in place of a Role's own. */
