@@ -1,7 +1,10 @@
 import type { Segment } from './transcribe.ts';
 
-/** The Knowsis App: the Companion answers on this computer. Knowsis Web: it does not. */
-export const COMPANION = 'http://127.0.0.1:8780';
+/**
+ * The Knowsis App: the Companion answers on this computer. Knowsis Web: it does not. The Studio built for the App
+ * (`vite build --mode app`) is served by the App itself, so it asks at its own address.
+ */
+export const COMPANION = import.meta.env?.MODE === 'app' ? location.origin : 'http://127.0.0.1:8780';
 
 export interface CompanionJob {
   status: string;

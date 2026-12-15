@@ -60,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("doctor", help="show detected GPUs and usable speech-to-text backends")
     s = commands.add_parser("serve", help="serve the local API that Knowsis Studio uses (the Knowsis App)")
     s.add_argument("--port", type=int, default=8780)
+    s.add_argument("--studio", type=Path, help="a built Knowsis Studio to serve at / (pnpm build:app makes apps/web/dist-app)")
     t = commands.add_parser("transcribe", help="transcribe a video or audio file into JSON, SRT and text")
     t.add_argument("input", help="video or audio file")
     t.add_argument("--backend", default="auto", choices=list(BACKENDS))
@@ -73,6 +74,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         from .server import serve
 
-        serve(port=args.port)
+        serve(port=args.port, studio=args.studio)
         return 0
     return doctor() if args.command == "doctor" else run_transcribe(args)

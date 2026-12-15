@@ -77,6 +77,52 @@ def test_answers_only_this_computer_s_own_names_so_a_rebound_domain_cannot_reach
     assert c.get("/health", headers={"Host": "rebound.example:8780"}).status_code == 400
 
 
+def test_the_studio_at_the_app_s_own_address_is_knowsis_and_a_page_at_another_port_is_not():
+    c = client()
+    for own in ("http://127.0.0.1:8780", "http://localhost:8780", "http://[::1]:8780"):
+        assert c.get("/health", headers={"Origin": own}).status_code == 200
+    for other in ("http://127.0.0.1:3000", "http://localhost:8781", "http://127.0.0.1"):
+        assert c.get("/health", headers={"Origin": other}).status_code == 403
+    # The Studio sends the file itself, so it names no file on this computer either.
+    assert c.post("/transcribe", data={"path": __file__}, headers={"Origin": "http://127.0.0.1:8780"}).status_code == 403
+
+
+@pytest.fixture
+def studio(tmp_path):
+    built = tmp_path / "dist-app"
+    (built / "assets").mkdir(parents=True)
+    (built / "index.html").write_text("<!doctype html><title>Knowsis Studio</title>")
+    (built / "assets" / "index-abc123.js").write_text("console.log('studio')")
+    (tmp_path / "secret.txt").write_text("not the Studio's")
+    (built / "assets" / "linked.txt").symlink_to(tmp_path / "secret.txt")
+    return built
+
+
+def test_serves_the_built_studio_at_its_root_beside_the_api(studio):
+    c = TestClient(create_app(fake_transcriber, studio=studio), base_url="http://127.0.0.1:8780")
+    page = c.get("/")
+    assert page.status_code == 200 and "<title>Knowsis Studio</title>" in page.text and page.headers["content-type"].startswith("text/html")
+    script = c.get("/assets/index-abc123.js")
+    assert script.text == "console.log('studio')" and script.headers["cache-control"] == "no-cache"
+    assert c.get("/assets/index-abc123.js", headers={"If-None-Match": script.headers["etag"]}).status_code == 304
+    assert c.get("/health").json()["runMode"] == "Knowsis App"
+    assert c.get("/transcribe/nothing-here").status_code == 404 and c.get("/transcribe/nothing-here").json() == {"detail": "No such transcription."}
+    job = c.post("/transcribe", files={"file": ("lecture.mp4", b"x", "video/mp4")}, headers={"Origin": "http://127.0.0.1:8780"})
+    assert job.status_code == 200 and "id" in job.json()
+    assert c.get("/missing.js").status_code == 404
+    # Nothing outside the folder: not by dots, escaped or not, and not by a link inside it that leads out.
+    for path in ("/../secret.txt", "/%2e%2e/secret.txt", "/assets/%2e%2e/%2e%2e/secret.txt", "/assets/linked.txt", "//etc/passwd"):
+        answer = c.get(path)
+        assert answer.status_code == 404 and "not the Studio's" not in answer.text and "root:" not in answer.text
+    # Another website still may not use it, and a rebound domain still cannot reach it.
+    assert c.get("/", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert c.get("/", headers={"Host": "rebound.example:8780"}).status_code == 400
+
+
+def test_without_a_built_studio_the_root_answers_nothing_as_before():
+    assert client().get("/").status_code == 404
+
+
 def test_takes_a_file_path_only_from_this_computer_not_from_a_web_page():
     c = client()
     assert c.post("/transcribe", data={"path": __file__}, headers={"Origin": KNOWSIS}).status_code == 403

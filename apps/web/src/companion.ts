@@ -17,6 +17,9 @@ type Reach = 'asking' | 'blocked';
 
 export const local = reactive<{ checked: boolean; version?: string; capabilities?: Capabilities; reach?: Reach }>({ checked: false });
 
+/** This Studio is the one the Knowsis App serves at its own address (`pnpm build:app`), not Knowsis Web. */
+export const IN_APP = import.meta.env.MODE === 'app';
+
 /**
  * The first Knowsis App that answers a ChatGPT plan's request in full: 0.1.2 returns an empty answer for it (fixed in
  * 0.1.3, #449), which a Stage reads as an answer in the wrong shape. Only the plan needs it; transcribing on this
@@ -88,6 +91,9 @@ async function detect(check: number): Promise<void> {
     local.version = body.version;
     delete local.reach;
   } catch (error) {
+    // In the Knowsis App this page came from the App, so the App is there: a check that failed (a busy moment) is tried
+    // again, and no screen says to get the App or to let the browser reach it.
+    if (IN_APP) return void setTimeout(() => check === checks && void detectCompanion(), 2000);
     const state = (await (permission ??= queryPermission()))?.state;
     if (check !== checks) return newest;
     delete local.version;
@@ -97,9 +103,8 @@ async function detect(check: number): Promise<void> {
     if (state === 'denied') local.reach = 'blocked';
     else if (state === 'prompt' && error instanceof DOMException && error.name === 'TimeoutError') local.reach = 'asking';
     else delete local.reach;
-  } finally {
-    if (check === checks) local.checked = true;
   }
+  if (check === checks) local.checked = true;
   if (local.version) void readCapabilities();
   // The ChatGPT plan is the Companion's: read when one answers, and read again, which forgets it, when that one is gone.
   // The check ends once it is read, so a person signed in with ChatGPT is not asked to connect an AI meanwhile (#411).
