@@ -1,6 +1,7 @@
 import { checkPublishGate } from '@knowsis/core';
 import { renderSpotTest } from '@knowsis/engines';
 import { type SpotItem, type SpotJob, type TextRun, pageId, paperYear, photoId, readStation, spotDoc, spotLabel } from '@knowsis/pipelines';
+import { fileDataUrl } from './files.ts';
 import { fileUrl } from './jobs.ts';
 import { openPdf, toJpeg } from './pdf.ts';
 
@@ -128,8 +129,8 @@ export async function readSpotPdf(bytes: Uint8Array, signal?: AbortSignal): Prom
 export const spotTitle = (fileName: string) =>
   spotLabel({ id: 'key', name: fileName, path: '', year: paperYear(fileName), kind: 'key', pages: [] }) ?? fileName.replace(/\.pdf$/i, '');
 
-/** The test as one printable page. Its pictures, the key's and the handout pages it shows, are this browser's stored files. */
-export async function spotHtml(job: SpotJob): Promise<string> {
+/** The test as one printable page. Its pictures, the key's and the handout pages it shows, are this browser's stored files: object URLs, or with `inline` data URLs, which a file can carry. */
+export async function spotHtml(job: SpotJob, inline = false): Promise<string> {
   const stored: Array<[id: string, key: string]> = [
     ...job.stations.map((s): [string, string] => [photoId(s.page), `photo:${job.id}:${s.page}`]),
     ...job.written.flatMap((w) => w?.lecture ?? []).map((ref): [string, string] => [pageId(ref), `full:${job.id}:${ref.source}:${ref.page}`]),
@@ -137,8 +138,8 @@ export async function spotHtml(job: SpotJob): Promise<string> {
   const urls = new Map<string, string>();
   for (const [id, key] of stored) {
     if (urls.has(id)) continue;
-    const url = await fileUrl(key);
-    if (!url) throw new Error(`The picture ${key} is missing from this browser, so nothing was printed. Start the test again.`);
+    const url = await (inline ? fileDataUrl(key) : fileUrl(key));
+    if (!url) throw new Error(`The picture ${key} is missing from this browser, so nothing was ${inline ? 'saved' : 'printed'}. Start the test again.`);
     urls.set(id, url);
   }
   return renderSpotTest(spotDoc(job), (id) => urls.get(id));
