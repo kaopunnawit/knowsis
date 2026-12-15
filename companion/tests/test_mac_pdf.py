@@ -206,3 +206,36 @@ def test_a_page_with_no_page_boxes_prints_its_text_at_the_size_chrome_does_as_a_
 
     flowing, boxed = on_the_main_loop(lambda: [make_pdf(f"{rule}{page}", "http://127.0.0.1:9/") for page in (line, f'<div class="page">{line}</div>')])
     assert width(flowing) == pytest.approx(width(boxed), rel=0.01)
+
+
+def test_a_pdf_is_made_while_a_save_panel_holds_the_app_in_a_modal_session(mac):
+    """The Save panel of the PDF before (pywebview runs it with runModal) must not hold up the next PDF."""
+    import AppKit
+    import Foundation
+    from PyObjCTools import AppHelper
+
+    from knowsis_companion.mac_pdf import make_pdf, on_main
+
+    app, opened = AppKit.NSApplication.sharedApplication(), threading.Event()
+
+    def save_panel():  # a stand-in, off screen: the same app-modal session as the real panel's
+        window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            Foundation.NSMakeRect(-20000, -20000, 200, 100), AppKit.NSWindowStyleMaskBorderless, AppKit.NSBackingStoreBuffered, False
+        )
+        window.setReleasedWhenClosed_(False)
+        AppHelper.callAfter(opened.set)
+        app.runModalForWindow_(window)
+        window.close()
+
+    def work():
+        AppHelper.callAfter(save_panel)
+        assert opened.wait(5)
+        try:
+            started = time.monotonic()
+            pdfs = [make_pdf(f"<style>@page {{ size: A4 }}</style>{page}", "http://127.0.0.1:9/") for page in ('<div class="page">x</div>', "<p>x")]
+            return pdfs, time.monotonic() - started
+        finally:
+            on_main(app.stopModal)
+
+    pdfs, seconds = on_the_main_loop(work)
+    assert all(pdf.startswith(b"%PDF") for pdf in pdfs) and seconds < 10
