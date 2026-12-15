@@ -182,6 +182,14 @@
     return () => [...pg.childNodes].slice(n).forEach((x) => x.remove());
   };
 
+  /* Shrinks el to the fraction m of its size, laid out at 1/m of the width as CSS zoom lays it out. A transform does it,
+     not zoom: WebKit (Safari and the Knowsis App's window) never draws text below 9 px, so below a zoom of about 0.8 the
+     text stopped shrinking and the page overflowed. The negative margin gives back the height the scaled box no longer fills. */
+  function scale(el, m) {
+    Object.assign(el.style, { transformOrigin: '0 0', transform: m < 1 ? `scale(${m})` : '', width: m < 1 ? `${100 / m}%` : '', marginBottom: '' });
+    if (m < 1) el.style.marginBottom = `${(m - 1) * el.offsetHeight}px`;
+  }
+
   /* A table wider than its column is scaled down; the grids it sits in stack first so it keeps room (print.js unclip). */
   function unclip(sec) {
     const wraps = [...sec.querySelectorAll('.tblwrap')];
@@ -190,24 +198,26 @@
       let g = w;
       while (wide(w) && (g = g.parentElement.closest('.two, .cols2, .cols3, .figpair')) && sec.contains(g)) g.classList.add('tstack');
     });
-    wraps.filter(wide).forEach((w) => (w.style.zoom = Math.floor((w.clientWidth / w.scrollWidth) * 1000) / 1000));
+    wraps.filter(wide).forEach((w) => scale(w, Math.floor((w.clientWidth / w.scrollWidth) * 1000) / 1000));
     const clipped = wraps.filter(wide).length;
     if (clipped) sec.setAttribute('data-tclip', clipped);
   }
-  /* A concept page is never split: its card shrinks (CSS zoom, binary search) until the page holds it. */
+  /* A concept page is never split: its card shrinks (binary search) until the page holds it. */
   function fit(sec) {
     const pg = sec.parentElement, inner = sec.firstElementChild;
-    inner.style.zoom = 1;
+    scale(inner, 1);
     unclip(sec);
     if (fits(pg)) return 1;
+    /* The negative margin of the scaled card must not collapse through the page's section. */
+    sec.style.display = 'flow-root';
     let lo = 0.35, hi = 1;
     for (let i = 0; i < 12; i++) {
       const m = (lo + hi) / 2;
-      inner.style.zoom = m;
+      scale(inner, m);
       if (fits(pg)) lo = m;
       else hi = m;
     }
-    inner.style.zoom = lo;
+    scale(inner, lo);
     sec.setAttribute('data-zoom', lo.toFixed(3));
     return lo;
   }

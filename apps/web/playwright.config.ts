@@ -34,7 +34,7 @@ export default defineConfig({
     { name: 'phone', use: { ...devices['Pixel 7'] }, testIgnore: /\.app\.spec/ },
     { name: 'app', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 860 }, baseURL: `${APP}/` }, testMatch: /\.app\.spec/ },
     // Safari Private Browsing is a WebKit context with no stored state, which is what every Playwright context is.
-    { name: 'webkit', use: { ...devices['iPad (gen 11)'] }, testMatch: /private-browsing|playground-webkit/ },
+    { name: 'webkit', use: { ...devices['iPad (gen 11)'] }, testMatch: /private-browsing|playground-webkit|deck-fit/ },
   ],
   webServer: [
     { command: `pnpm exec vite --port ${new URL(SERVER).port} --strictPort`, url: `${SERVER}/knowsis/`, reuseExistingServer: !process.env.CI },
