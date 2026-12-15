@@ -119,6 +119,50 @@ def test_serves_the_built_studio_at_its_root_beside_the_api(studio):
     assert c.get("/", headers={"Host": "rebound.example:8780"}).status_code == 400
 
 
+def test_the_studio_the_app_serves_has_the_app_make_a_pdf_of_a_page_and_no_other_page_may(studio):
+    made = []
+
+    def pdf(page, address):
+        made.append((page, address))
+        if "unreadable" in page:
+            raise server.PdfError("The page did not finish loading, so no PDF was made. Try again.")
+        if "broken" in page:
+            raise OSError("a disk full of other things")
+        return b"%PDF-1.7 the page"
+
+    c = TestClient(create_app(fake_transcriber, studio=studio, pdf=pdf), base_url="http://127.0.0.1:8780")
+    own = {"Origin": "http://127.0.0.1:8780", "Content-Type": "text/html"}
+    answer = c.post("/pdf", content="<!doctype html><p>ก the page", headers=own)
+    assert answer.status_code == 200 and answer.content == b"%PDF-1.7 the page" and answer.headers["content-type"] == "application/pdf"
+    assert made == [("<!doctype html><p>ก the page", "http://127.0.0.1:8780/")]
+    # The website, another website, a page at another port and a program that names no origin may not.
+    for headers in ({"Origin": "https://knowsis.vercel.app"}, {"Origin": "https://evil.example"}, {"Origin": "http://127.0.0.1:3000"}, {}):
+        assert c.post("/pdf", content="<p>x", headers=headers).status_code == 403
+    assert len(made) == 1
+    assert c.post("/pdf", content="<p>unreadable", headers=own).json() == {"detail": "The page did not finish loading, so no PDF was made. Try again."}
+    broken = c.post("/pdf", content="<p>broken", headers=own)
+    assert broken.status_code == 500 and "disk" not in broken.text
+    # Without a maker (Windows, or the Companion serving a browser), the Studio prints with the browser's dialog.
+    assert TestClient(create_app(fake_transcriber, studio=studio), base_url="http://127.0.0.1:8780").post("/pdf", content="<p>x", headers=own).status_code in (404, 405)
+
+
+@pytest.mark.parametrize(
+    "css, size",
+    [
+        ("@page { size: A4; margin: 0 }", (595.3, 841.9)),
+        ("@page {\n  size: A4;\n  margin: 12mm 12mm 13mm;\n  @bottom-left { content: 'x' }\n}", (595.3, 841.9)),
+        ("@page { size: A4 landscape; }", (841.9, 595.3)),
+        ("@page { size: 1280px 720px; margin: 0; }", (960.0, 540.0)),
+        ("@page { margin: 16mm }", (595.3, 841.9)),
+        ("body { size: 10px 10px }", (595.3, 841.9)),
+    ],
+)
+def test_a_pdf_has_the_paper_its_page_s_own_page_rule_names(css, size):
+    from knowsis_companion.mac_pdf import page_size
+
+    assert tuple(round(n, 1) for n in page_size(f"<style>{css}</style><p>x")) == size
+
+
 def test_without_a_built_studio_the_root_answers_nothing_as_before():
     assert client().get("/").status_code == 404
 

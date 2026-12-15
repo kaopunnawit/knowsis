@@ -27,7 +27,7 @@ from typing import BinaryIO, Callable
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
@@ -35,6 +35,7 @@ from starlette.staticfiles import StaticFiles
 from . import __version__, chatgpt_api, hardware, sources
 from .asr import BACKENDS, AsrOptions, Segment, resolve_backend, whisper_cpp_variants
 from .chatgpt import ChatGPT, SignInError, Unavailable
+from .mac_pdf import PdfError
 from .models import DEFAULT_PROMPT
 from .sources import BROWSERS, LABELS, NO_AUDIO, Fetcher, Source, SourceError
 
@@ -210,8 +211,11 @@ def create_app(
     chatgpt: ChatGPT | None = None,
     port: int = PORT,
     studio: Path | None = None,
+    pdf: Callable[[str, str], bytes] | None = None,
 ) -> FastAPI:
-    """`studio`: a built Studio's folder (pnpm build:app), served at the root; without one the root answers 404."""
+    """`studio`: a built Studio's folder (pnpm build:app), served at the root; without one the root answers 404.
+    `pdf(page, address)`: the PDF of a laid-out page, which the App's window on a Mac makes (mac_pdf.py); without it
+    POST /pdf answers 404, and the Studio prints with the browser's own dialog."""
     app = FastAPI(title="Knowsis Companion", version=__version__, lifespan=lifespan)
     # OpenAI sends the browser back to 127.0.0.1 by number, never to "localhost".
     signin = chatgpt or ChatGPT(f"http://127.0.0.1:{port}/auth/callback")
@@ -429,18 +433,35 @@ def create_app(
     async def chatgpt_models(request: Request) -> dict:
         return await chatgpt_api.models(signin, request)
 
+    if pdf is not None:
+
+        @app.post("/pdf")
+        async def page_pdf(request: Request) -> Response:
+            # Only the Studio this App serves: the App loads the page in a web view of its own (scripts off, storage
+            # its own), and a page elsewhere has no reason to have it do that.
+            if request.headers.get("origin") not in own_origins(port):
+                raise HTTPException(403, "Only the Knowsis Studio that this App serves may make a PDF here.")
+            page = (await request.body()).decode("utf-8", "replace")
+            try:
+                made = await run_in_threadpool(pdf, page, f"http://127.0.0.1:{port}/")
+            except Exception as error:  # the maker's own sentence, or one for what it did not expect
+                log.warning("No PDF was made: %r", error)
+                raise HTTPException(500, str(error) if isinstance(error, PdfError) else "The Knowsis App could not make the PDF. Try again.") from None
+            return Response(made, media_type="application/pdf", headers={"Cache-Control": "no-store"})
+
     if studio is not None:
         # Last, so every route above answers first. StaticFiles answers no path that leads out of the folder.
         app.mount("/", StudioFiles(directory=studio, html=True), name="studio")
     return app
 
 
-def server(port: int = PORT, studio: Path | None = None):
+def server(port: int = PORT, studio: Path | None = None, pdf: Callable[[str, str], bytes] | None = None):
     """What `serve` runs, as a uvicorn Server: the Knowsis App on macOS runs it on a thread beside its window, and
     setting its `should_exit` stops it. uvicorn listens for signals only on the main thread, so it leaves them alone."""
     import uvicorn
 
-    return uvicorn.Server(uvicorn.Config(create_app(port=port, studio=studio), host="127.0.0.1", port=port, log_level="info"))
+    app = create_app(port=port, studio=studio, pdf=pdf)
+    return uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="info"))
 
 
 def serve(host: str = "127.0.0.1", port: int = PORT, studio: Path | None = None) -> None:

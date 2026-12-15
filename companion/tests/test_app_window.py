@@ -59,8 +59,8 @@ class Window:
 class Companion:
     """The server, on its thread: it starts, or finds its port taken, and runs until it is told to stop."""
 
-    def __init__(self, port=PORT, studio=None, starts=True):
-        self.config, self.studio, self.starts = SimpleNamespace(port=port), studio, starts
+    def __init__(self, port=PORT, studio=None, pdf=None, starts=True):
+        self.config, self.studio, self.pdf, self.starts = SimpleNamespace(port=port), studio, pdf, starts
         self.started = self.should_exit = False
 
     def run(self):
@@ -90,7 +90,8 @@ def open_app(monkeypatch, tmp_path, platform="darwin", starts=True, answer=False
     monkeypatch.setattr(app, "web_view", lambda: True)
     studio = studio_in_app(tmp_path)
     companions, ended = [], []
-    monkeypatch.setattr(knowsis_companion.server, "server", lambda port, studio: companions.append(Companion(port=port, studio=studio, starts=starts)) or companions[-1])
+    monkeypatch.setattr(app, "choose_folders_too", lambda: None)  # pywebview's own panel, which needs a real window
+    monkeypatch.setattr(knowsis_companion.server, "server", lambda port, studio, pdf: companions.append(Companion(port=port, studio=studio, pdf=pdf, starts=starts)) or companions[-1])
     monkeypatch.setenv("KNOWSIS_PORT", str(PORT))
     monkeypatch.setattr(knowsis_companion.server, "end_transcriptions", lambda: ended.append(time.monotonic()))
     fake = SimpleNamespace(settings={"ALLOW_DOWNLOADS": False}, windows=[])
@@ -121,6 +122,10 @@ def test_the_app_shows_the_studio_it_serves_in_its_own_window_and_closing_it_sto
     # Storage that lasts from one run to the next, and a download asks where to save instead of leaving the Studio.
     assert opened.webview.options == {"private_mode": False, "storage_path": None}
     assert opened.webview.settings["ALLOW_DOWNLOADS"] is True
+    # WKWebView prints no page in a frame, which is how the Studio prints, so on a Mac the App makes its PDFs.
+    from knowsis_companion.mac_pdf import make_pdf
+
+    assert opened.companion.pdf is make_pdf
     # The close button and Quit: the server stops, and so does every transcription, before Quit ends the process.
     assert opened.companion.should_exit and opened.ended
 
@@ -129,6 +134,7 @@ def test_on_windows_the_studio_s_storage_is_in_the_knowsis_folder(frozen, monkey
     monkeypatch.setenv("KNOWSIS_HOME", str(tmp_path / "home"))
     opened = open_app(monkeypatch, tmp_path, platform="win32")
     assert opened.webview.options == {"private_mode": False, "storage_path": str(tmp_path / "home" / "window")}
+    assert opened.companion.pdf is None  # WebView2 prints the Studio's frames itself
 
 
 def test_with_its_port_taken_the_window_says_another_knowsis_app_runs_and_asks_about_no_update(frozen, latest, monkeypatch, tmp_path):

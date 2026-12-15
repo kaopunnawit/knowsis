@@ -541,6 +541,29 @@ def web_view() -> bool:
     return sys.platform == "darwin" and on_screen()
 
 
+def choose_folders_too() -> None:
+    """pywebview's file panel chooses only files, so the Studio's "Choose a folder" (an input with webkitdirectory) got
+    nothing in the Mac window. Its web view's delegate becomes a subclass whose panel chooses a folder for such an
+    input, and WebKit hands the page every file in it with its path in the folder, as Safari does. A subclass, so the
+    method keeps the signature of its completion handler, which PyObjC needs to call it."""
+    import AppKit
+    import objc
+    from webview.platforms.cocoa import BrowserView
+
+    class KnowsisOpenPanel(BrowserView.BrowserDelegate):
+        def webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(self, webview, parameters, frame, handler):
+            if not parameters.allowsDirectories():
+                return objc.super(KnowsisOpenPanel, self).webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(
+                    webview, parameters, frame, handler
+                )
+            panel = AppKit.NSOpenPanel.openPanel()
+            panel.setCanChooseDirectories_(True)
+            panel.setCanChooseFiles_(False)
+            handler(panel.URLs() if panel.runModal() == AppKit.NSModalResponseOK else None)
+
+    BrowserView.BrowserDelegate = KnowsisOpenPanel
+
+
 def studio_window(studio: Path) -> int:
     """The Studio the App serves, in the App's own window (pywebview). Closing the window, or Quit, stops the server and
     the transcriptions it runs. On a Mac an update is asked about in a pop-up of the window and installed in place (class
@@ -549,9 +572,14 @@ def studio_window(studio: Path) -> int:
 
     from knowsis_companion.server import PAGE, end_transcriptions, server
 
+    if sys.platform == "darwin":  # WKWebView prints no page in a frame, which is how the Studio prints: the App does
+        from knowsis_companion.mac_pdf import make_pdf
+
+        choose_folders_too()
     # KNOWSIS_PORT: another port than the Knowsis App's, for a check of a built App beside the one a person uses. The
     # port is part of the Studio's origin, so the Studio there has storage of its own.
-    companion = server(port=int(os.environ.get("KNOWSIS_PORT") or 8780), studio=studio)
+    port = int(os.environ.get("KNOWSIS_PORT") or 8780)
+    companion = server(port=port, studio=studio, pdf=make_pdf if sys.platform == "darwin" else None)
     serving = threading.Thread(target=companion.run, daemon=True)
     serving.start()
     while not companion.started and serving.is_alive():  # so that the window's first load finds the Studio

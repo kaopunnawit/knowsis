@@ -10,7 +10,7 @@ import RunProgress from '../components/RunProgress.vue';
 import { gateway } from '../ai.ts';
 import { casePdfHtml, caseRepoName, caseSiteFiles, caseUrl, checkCasePdfSize } from '../cases.ts';
 import { errorText } from '../errors.ts';
-import { download, printCasePdf } from '../files.ts';
+import { download, openPage, printCasePdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listCases, opened, putFile, saveCase, showing, updateJob } from '../jobs.ts';
 import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
@@ -161,7 +161,7 @@ async function run() {
   }
 }
 
-const preview = (view: 'student' | 'tutor') => job.value && window.open(caseUrl(job.value, view), '_blank');
+const preview = (view: 'student' | 'tutor') => job.value && openPage(caseUrl(job.value, view));
 
 // Hand-in PDF dialog: presenter details live only in ephemeral component state, never saved into CaseJob or published.
 const pdfDialog = ref<HTMLDialogElement>();

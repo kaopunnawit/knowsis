@@ -1,6 +1,7 @@
 import { type HandoutJob, type JobFile, handoutHtml } from '@knowsis/pipelines';
 import studyCss from '../../../prompts/handout/study/study.css?raw';
 import studyJs from '../../../prompts/handout/study/study.js?raw';
+import { IN_APP } from './companion.ts';
 import { fileUrl } from './jobs.ts';
 import { pictures, slug } from './job-zip.ts';
 
@@ -88,6 +89,8 @@ async function printFrame(
     frame.remove();
     throw new Error(refusal);
   }
+  const made = IN_APP && (await madeByTheApp(doc).catch((error: unknown) => (frame.remove(), Promise.reject(error))));
+  if (made) return frame.remove();
   const title = document.title;
   document.title = doc.title || title;
   try {
@@ -96,6 +99,40 @@ async function printFrame(
     document.title = title;
   }
   setTimeout(() => frame.remove(), 60_000);
+}
+
+/**
+ * In the Knowsis App's window on a Mac, which prints no page in a frame, the App makes the PDF: the page the frame laid
+ * out goes to it with its pictures inlined and its scripts left out, and the PDF downloads, named as Chrome names it.
+ * False where the App makes none (on Windows, or in a browser): the browser's print dialog opens instead.
+ */
+async function madeByTheApp(doc: Document): Promise<boolean> {
+  const page = doc.documentElement.cloneNode(true) as HTMLElement;
+  for (const script of page.querySelectorAll('script')) script.remove();
+  for (const picture of page.querySelectorAll('img[src^="blob:"]')) picture.setAttribute('src', await dataUrl(await (await fetch(picture.getAttribute('src')!)).blob()));
+  const made = await fetch('/pdf', { method: 'POST', headers: { 'content-type': 'text/html' }, body: `<!doctype html>${page.outerHTML}` });
+  if (made.status === 404) return false;
+  if (!made.ok) throw new Error(((await made.json().catch(() => undefined)) as { detail?: string } | undefined)?.detail ?? 'The Knowsis App could not make the PDF. Try again.');
+  download(`${doc.title || 'Knowsis'}.pdf`, await made.blob());
+  return true;
+}
+
+/**
+ * Opens a page the Studio made, a deck or a case to try, in a new tab. The Knowsis App's window opens no tabs, so there
+ * it covers the Studio until its Close button.
+ */
+export function openPage(url: string): void {
+  if (!IN_APP) {
+    window.open(url, '_blank');
+    return;
+  }
+  const over = document.createElement('dialog');
+  over.className = 'page-over';
+  over.innerHTML = '<form method="dialog"><button class="btn">Close</button></form><iframe title="The page"></iframe>';
+  over.querySelector('iframe')!.src = url;
+  over.addEventListener('close', () => over.remove());
+  document.body.append(over);
+  over.showModal();
 }
 
 /** Prints a document once its template (the handout's) has fitted every `.page` to A4. */
