@@ -83,12 +83,11 @@ describe('lecture notes', () => {
 describe('Thai text in the printable notes', () => {
   const html = notesHtml(lecture());
 
-  it('carries IBM Plex Sans Thai inside the page, for Thai letters only, and the policy lets the page read fonts held as data and nothing else', () => {
-    const faces = [...html.matchAll(/@font-face \{ font-family: "IBM Plex Sans Thai"; font-weight: (\d+); src: url\("data:font\/woff2;base64,([^"]+)"\) format\("woff2"\); unicode-range: ([^}]+) \}/g)];
-    expect(faces.map(([, weight]) => Number(weight))).toEqual([400, 700]);
-    // The handout's own faces (its test pins their bytes to the font package), not a second copy.
-    expect(html).toContain(THAI_FACES);
-    for (const [, , , range] of faces) expect(range!.trim()).toBe('U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC');
+  it('carries IBM Plex Sans Thai inside the page for WebKit only, for Thai letters only, and the policy lets the page read fonts held as data and nothing else', () => {
+    // The handout's own faces (its test pins their bytes to the font package), not a second copy, and nowhere but in the rule only WebKit applies.
+    expect(html).toContain(`@supports (font: -apple-system-body) { ${THAI_FACES}}`);
+    expect(html.split(THAI_FACES)).toHaveLength(2);
+    for (const [, range] of html.matchAll(/unicode-range: ([^}]+) \}/g)) expect(range!.trim()).toBe('U+02D7, U+0303, U+0331, U+0E01-0E5B, U+200C-200D, U+25CC');
     expect(html).toContain("content=\"default-src 'none'; style-src 'unsafe-inline'; font-src data:\"");
   });
 

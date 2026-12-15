@@ -71,10 +71,13 @@ export function notesMarkdown(lecture: LectureFormat): string {
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-// Thai is set in IBM Plex Sans Thai, held in the page as data like the handout's (#248). The system face the stack fell to,
-// Thonburi on a Mac, prints to a PDF whose Thai text a viewer cannot search or copy: WebKit writes its marks as other characters.
-// The face's range holds Thai letters only, so Latin text keeps the faces it had.
-const PRINT_CSS = `${THAI_FACES}@page { size: A4; margin: 16mm }
+// Thai in WebKit (Safari, the Knowsis App's PDF) falls to Thonburi, and the PDF it prints holds the wrong characters: a search
+// for common Thai words finds nothing and a copied line comes out as other characters. So the handout's IBM Plex Sans Thai,
+// held in the page as data, is declared for WebKit only: `font: -apple-system-body` is true there and false in Chrome and Edge,
+// which print Thonburi's Thai right and read Plex's tone marks over a vowel back wrong. The face holds Thai letters only,
+// so Latin text keeps the faces it had.
+const PRINT_CSS = `@supports (font: -apple-system-body) { ${THAI_FACES}}
+@page { size: A4; margin: 16mm }
 * { box-sizing: border-box }
 body { margin: 0; color: #18202c; font: 11pt/1.55 "IBM Plex Sans", "IBM Plex Sans Thai", "Noto Sans Thai", Thonburi, system-ui, sans-serif; overflow-wrap: anywhere }
 main { max-width: 760px; margin: 0 auto; padding: 16px }
