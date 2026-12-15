@@ -20,7 +20,7 @@ import FlagReview, { type ReviewedClaim } from '../components/FlagReview.vue';
 import PublishDialog from '../components/PublishDialog.vue';
 import { modelLabel, roles } from '../ai.ts';
 import { PROMAX } from '../brand.ts';
-import { download, fileStem, fitPreview, jobFile, printDocument, studyPage } from '../files.ts';
+import { SLIDES_NOTICE, download, downloadStudyPage, fileStem, fitPreview, jobFile, printDocument, studyPage } from '../files.ts';
 import { sendToAnki } from '../anki.ts';
 import { pictures } from '../job-zip.ts';
 import { fileBytes, fileUrl, listJobs, loadJob, unlessDeleted, updateJob } from '../jobs.ts';
@@ -117,6 +117,20 @@ async function exportPdf() {
     await printDocument(preview.value);
   } catch (e) {
     printError.value = e instanceof Error ? e.message : String(e);
+  }
+}
+
+const saving = ref(false);
+async function downloadPage() {
+  if (!job.value || !gate.value.ok || saving.value) return;
+  saving.value = true;
+  printError.value = undefined;
+  try {
+    await downloadStudyPage(job.value);
+  } catch (e) {
+    printError.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -240,12 +254,14 @@ async function downloadZip() {
         <p v-if="job.published" class="lede" role="status">
           Published at <a :href="job.published.url" target="_blank" rel="noopener">{{ job.published.url }}</a><template v-if="stillBuilding">; GitHub Pages is still building, so the link works in a few minutes</template>.
         </p>
+        <p class="lede">{{ SLIDES_NOTICE }}</p>
       </div>
       <div class="actions">
         <button class="btn btn-quiet" type="button" title="This handout's data and page images in one file, for the evals harness" @click="downloadJobFile">Job file</button>
         <button class="btn" type="button" @click="downloadReport">Download report</button>
         <button class="btn" type="button" @click="openAnki">Exports</button>
         <button class="btn" type="button" :disabled="!gate.ok" :title="lockReason" @click="exportPdf">Print to PDF</button>
+        <button class="btn" type="button" :disabled="!gate.ok || saving" :title="lockReason" @click="downloadPage">Download web page</button>
         <button class="btn btn-primary" type="button" :disabled="!gate.ok || Boolean(busy)" :title="lockReason" @click="openPublish">{{ busy ?? 'Publish' }}</button>
       </div>
     </header>

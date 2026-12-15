@@ -35,14 +35,21 @@ async function dataUrl(blob: Blob): Promise<string> {
   });
 }
 
+/** A stored picture as a data URL, so the page that shows it needs no other file; undefined when it is not stored. */
+export async function fileDataUrl(key: string): Promise<string | undefined> {
+  const url = await fileUrl(key);
+  if (!url) return undefined;
+  const data = await dataUrl(await (await fetch(url)).blob());
+  URL.revokeObjectURL(url);
+  return data;
+}
+
 /** Stored pictures as data URLs, by name. */
 async function dataUrls<Name>(stored: Array<[name: Name, key: string]>): Promise<Map<Name, string>> {
   const urls = new Map<Name, string>();
   for (const [name, key] of stored) {
-    const url = await fileUrl(key);
-    if (!url) continue;
-    urls.set(name, await dataUrl(await (await fetch(url)).blob()));
-    URL.revokeObjectURL(url);
+    const url = await fileDataUrl(key);
+    if (url) urls.set(name, url);
   }
   return urls;
 }
@@ -55,6 +62,14 @@ export async function studyPage(job: HandoutJob): Promise<string> {
   const urls = await dataUrls(pictures(job));
   return handoutHtml(job, (name) => urls.get(name), { css: studyCss, js: studyJs });
 }
+
+/** Saves the handout as its study page, one self-contained HTML file named like its other downloads. */
+export async function downloadStudyPage(job: HandoutJob): Promise<void> {
+  download(`${fileStem(job)}-handout.html`, await studyPage(job), 'text/html');
+}
+
+/** Said beside a web page file that holds the lecturers' slides, in the words of what the Publish dialog asks consent for. */
+export const SLIDES_NOTICE = 'A downloaded web page holds the lecturers’ slides. Share it only where that is permitted.';
 
 /** The Job and the page images its fact-check reads, as one file for the evals harness (evals/README.md). */
 export async function jobFile(job: HandoutJob): Promise<string> {
