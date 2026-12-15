@@ -15,8 +15,12 @@ const SHARED = [
 
 type Example = { id: string; kind: string; title: string; url: string; term: string; course: string };
 const DATA = JSON.parse(readFileSync(new URL('../../../data/gallery.json', import.meta.url), 'utf8')) as { examples: Example[] };
-// The Gallery is bundled, so each test serves the data file with the shared list it needs, and the real list may hold any number of entries.
-const serve = (page: Page, shared: unknown[]) => page.route('**/data/gallery.json?import*', (route) => route.fulfill({ contentType: 'text/javascript', body: `export default ${JSON.stringify({ ...DATA, shared })}` }));
+// The Gallery is bundled, so each test serves the data file with the shared list it needs (and a picture for each made-up entry), and the real list may hold any number of entries.
+const THUMB = readFileSync(new URL('../public/gallery/cvs-peer-tutoring.jpg', import.meta.url));
+async function serve(page: Page, shared: unknown[]) {
+  await page.route('**/data/gallery.json?import*', (route) => route.fulfill({ contentType: 'text/javascript', body: `export default ${JSON.stringify({ ...DATA, shared })}` }));
+  await page.route('**/gallery/fx-*.jpg', (route) => route.fulfill({ contentType: 'image/jpeg', body: THUMB }));
+}
 // What the screen holds, worked out here from the data file: cases, games and flashcards, by term, then by course.
 const MISC = DATA.examples.filter((e) => ['case', 'game', 'flashcard'].includes(e.kind));
 const terms = [...new Set(MISC.map((e) => e.term))].sort();
@@ -64,7 +68,6 @@ test('Shared by students says what it holds and, with nothing listed yet, how to
 
 test('Shared by students lists what students shared by year, semester and subject, with who shared it and a PDF where there is one', async ({ page }) => {
   await serve(page, SHARED);
-  await page.route('**/gallery/fx-*.jpg', (route) => route.fulfill({ contentType: 'image/jpeg', body: readFileSync(new URL('../public/gallery/cvs-peer-tutoring.jpg', import.meta.url)) }));
   await page.goto('#/misc');
   const shared = page.getByRole('region', { name: 'Shared by students' });
   await expect(shared).toContainText(HEAD);
@@ -86,6 +89,14 @@ test('Shared by students lists what students shared by year, semester and subjec
   await expect(shared.getByRole('link', { name: 'Share with other students' })).toHaveAttribute('href', SHARE);
   // The owner's own examples above are untouched, and the shared entries are not among them.
   await expect(page.locator('a.shot')).toHaveCount(MISC.length + 3);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test('a name with no spaces, at its longest, wraps inside its card at phone width', async ({ page }) => {
+  await serve(page, [{ ...heart, by: 'N'.repeat(60) }]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('#/misc');
+  await expect(page.getByRole('region', { name: 'Shared by students' })).toContainText(`Shared by ${'N'.repeat(60)}`);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
 

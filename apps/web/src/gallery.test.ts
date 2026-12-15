@@ -52,6 +52,8 @@ describe('data/gallery.json', () => {
     const bad = (over: object, others: object[] = []) => () => parseGallery({ collections: [], examples: [example], shared: [{ ...shared, ...over }, ...others] });
     expect(bad({ by: ' ' })).toThrow('shared.0.by');
     expect(bad({ by: undefined })).toThrow('shared.0.by');
+    expect(bad({ by: 'N'.repeat(61) })).toThrow('shared.0.by: a name to show is at most 60 characters');
+    expect(bad({ by: 'N'.repeat(60) })).not.toThrow();
     expect(bad({ added: '14 Dec 2026' })).toThrow('shared.0.added');
     expect(bad({ added: '2026-02-31' })).toThrow('shared.0.added');
     expect(bad({ pdf: 'http://example.org/a.pdf' })).toThrow('shared.0.pdf: a PDF opens an https address');

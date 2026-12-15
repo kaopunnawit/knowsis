@@ -46,7 +46,8 @@ const Example = z.object({
 });
 /** What a student offered: an example and who made it, when the owner listed it and, optionally, the same material as a PDF. */
 const Shared = Example.extend({
-  by: Text,
+  /** The name or handle shown as "Shared by", short enough for a card at phone width. */
+  by: Text.max(60, 'a name to show is at most 60 characters'),
   added: z.iso.date('the day it was listed, such as 2026-12-14'),
   pdf: z.string().refine(isHttps, 'a PDF opens an https address').optional(),
 });

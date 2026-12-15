@@ -34,7 +34,7 @@ const groups = byCourse(GALLERY.shared).flatMap((t) => t.courses.map((c) => ({ .
 .course { display: flex; flex-direction: column; gap: 10px; }
 li { display: flex; flex-direction: column; gap: 6px; }
 li > .shot { flex: 1; }
-.by { margin: 0; font-size: 13px; color: var(--ink-2); }
+.by { margin: 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .invite { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
 .invite p { margin: 0; max-width: 64ch; }
 </style>
