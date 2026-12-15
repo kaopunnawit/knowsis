@@ -81,7 +81,7 @@ test('Shared by students lists what students shared by year, semester and subjec
   await expect(heartCard.locator('a.shot')).toHaveAttribute('href', heart.url);
   await expect(heartCard.locator('a.shot')).toHaveAttribute('target', '_blank');
   await expect(heartCard).toContainText('Shared by Mali Example, 2026-12-14');
-  const pdf = heartCard.getByRole('link', { name: /^PDF/ });
+  const pdf = heartCard.getByRole('link', { name: 'PDF of Heart handouts (opens in a new tab)' });
   await expect(pdf).toHaveAttribute('href', heart.pdf);
   await expect(pdf).toHaveAttribute('target', '_blank');
   await expect(pdf).toHaveAttribute('rel', /\bnoopener\b/);

@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const { chromium } = createRequire(new URL('../../apps/web/package.json', import.meta.url))('@playwright/test');
-const { examples, shared } = JSON.parse(readFileSync(new URL('../../data/gallery.json', import.meta.url), 'utf8'));
+const { examples, shared = [] } = JSON.parse(readFileSync(new URL('../../data/gallery.json', import.meta.url), 'utf8'));
 const out = new URL('../../apps/web/public/gallery/', import.meta.url);
 const only = process.argv[2];
 const chosen = [...examples, ...shared].filter((e) => !only || e.id === only);

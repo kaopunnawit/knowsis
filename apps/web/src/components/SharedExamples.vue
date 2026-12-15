@@ -18,7 +18,7 @@ const groups = byCourse(GALLERY.shared).flatMap((t) => t.courses.map((c) => ({ .
           <ExampleCard :example="e" :level="4" />
           <p class="by">
             Shared by {{ e.by }}, {{ e.added }}
-            <template v-if="e.pdf"> · <a :href="e.pdf" target="_blank" rel="noopener">PDF<span class="sr"> (opens in a new tab)</span></a></template>
+            <template v-if="e.pdf"> · <a :href="e.pdf" target="_blank" rel="noopener">PDF<span class="sr"> of {{ e.title }} (opens in a new tab)</span></a></template>
           </p>
         </li>
       </ul>
