@@ -20,10 +20,12 @@
     for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
     return (h >>> 0).toString(36);
   };
-  const keep = () => {
+  const keep = (id) => {
     if (!KEY) return;
-    const out = {};
-    for (const id in ST) out[id] = { ...ST[id], fp: fpOf(MAP[id]) };
+    let out = {};
+    try { out = JSON.parse(localStorage.getItem(KEY)); } catch {}
+    if (!out || typeof out !== 'object' || Array.isArray(out)) out = {};
+    out[id] = { ...ST[id], fp: fpOf(MAP[id]) };
     try { localStorage.setItem(KEY, JSON.stringify(out)); } catch {}
   };
   if (KEY) {
@@ -188,7 +190,7 @@
       st.sel = null;
     } else if (action === 'back') { st.step = Math.max(1, st.step - 1); st.sel = null; }
     else if (action === 'reset') { st.caseId = null; st.step = 0; st.sel = null; }
-    keep();
+    keep(id);
     renderWidget(el);
     const btn = el.querySelector(action === 'case' ? `[data-a="case"][data-k="${st.caseId}"]` : `[data-a="${action}"]`);
     if (btn && !btn.disabled) try { btn.focus({ preventScroll: true }); } catch {}
@@ -198,7 +200,7 @@
     if (!nodeId || !SAFE_ID.test(nodeId)) return;
     const st = getState(el.getAttribute('data-flow'));
     st.sel = st.sel === nodeId ? null : nodeId;
-    keep();
+    keep(el.getAttribute('data-flow'));
     renderWidget(el);
     const g = el.querySelector(`.fx-node[data-n="${nodeId}"]`);
     if (g) try { g.focus({ preventScroll: true }); } catch {}
