@@ -109,10 +109,10 @@ describe('deck Engine', () => {
     expect(() => renderDeck({ ...FIXTURE, key: 'cvs 1' }, 'student')).toThrow(/letters, digits and hyphens/);
   });
 
-  it('reads the engine files exactly as copied from ns-peer-tutoring at ff3df6e, with the sub-points of cellbio-peer-tutoring at 287655a and Knowsis’s two fixes to them (#371)', () => {
+  it('reads the engine files exactly as copied from ns-peer-tutoring at ff3df6e, with the sub-points of cellbio-peer-tutoring at 287655a and Knowsis’s two fixes to them (#371), and the saved state of cellbio-peer-tutoring at 5a719c3 in deck-app.js', () => {
     const pinned: Record<string, string> = {
       'base.css': 'fe8f91ac098a2ce86c6fbac6aa9ee1a61abe37fc54078b97ed81223aedc78990',
-      'deck-app.js': '6c547de9ecac0552410ef731aa62adbdf26a1f5b600681637c6c7a61ebfca03b',
+      'deck-app.js': '74502c3d802f6fb0c85820a114181f52ffda21c16c338821caeffdf1ea10151d',
       'deck-body.html': 'd0d5a6e4cf8a09382f14101ab765cffc48c9f5ab79dac96d9cad9208b50bd815',
       'deck.css': 'e69676afc10bcdd2d8d360311f62b45f4ec79da47e34f089b3f062f15200dc39',
       'lib.js': 'e026d1db16edf3129d66d9f790ae41f2c763a24d378cfcad24ba4f9e2455a9c4',

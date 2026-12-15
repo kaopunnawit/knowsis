@@ -57,3 +57,69 @@ test('renders the student and tutor decks from deck data, and the tutor deck fol
     expect((await tutor.locator('header.bar').boundingBox())!.height, `header at ${width}`).toBeLessThan(160);
   }
 });
+
+test('a learner who leaves and comes back finds the blanks, picks and answers they opened, and Reset progress clears them', async ({ context }) => {
+  const url = 'e2e/deck/fixture.html?view=student';
+  const first = await context.newPage();
+  await first.goto(`${url}#R-C1`);
+  await first.keyboard.press(' ');
+  await first.keyboard.press(' ');
+  await expect(first.locator('#stage .cz.on')).toHaveCount(2);
+  await first.keyboard.press('ArrowRight');
+  await first.locator('#stage .opt', { hasText: 'Glossopharyngeal nerve' }).click();
+  await first.keyboard.press('ArrowRight');
+  await first.keyboard.press('t');
+  await first.keyboard.press('ArrowRight');
+  await first.keyboard.press(' ');
+  await expect(first.locator('#stage .qcard.rev')).toHaveCount(1);
+  await first.close();
+
+  // Back later, from the plain address: the deck opens on the last card and keeps what was done on each.
+  const back = await context.newPage();
+  await back.goto(url);
+  await expect(back.locator('#pos')).toContainText('R3');
+  await expect(back.locator('#stage .qcard.rev')).toHaveCount(1);
+  await back.keyboard.press('ArrowLeft');
+  await expect(back.locator('#stage .opt.sel')).toContainText('True');
+  await expect(back.locator('#stage .qcard.rev')).toHaveCount(0);
+  await back.keyboard.press('ArrowLeft');
+  await expect(back.locator('#stage .opt.sel')).toContainText('Glossopharyngeal nerve');
+  await expect(back.locator('#stage .qcard.rev')).toHaveCount(1);
+  await back.keyboard.press('ArrowLeft');
+  await expect(back.locator('#stage .cz.on')).toHaveCount(2);
+
+  // Another deck on the same origin starts clean, and the tutor deck shows no pick of the learner's, nor keeps its own.
+  const other = await context.newPage();
+  await other.goto(`${url}&deck=long#R-C1`);
+  await expect(other.locator('#stage .cz')).not.toHaveCount(0);
+  await expect(other.locator('#stage .cz.on')).toHaveCount(0);
+  await other.keyboard.press('ArrowRight');
+  await expect(other.locator('#stage .qcard.rev')).toHaveCount(0);
+  const tutor = await context.newPage();
+  await tutor.goto('e2e/deck/fixture.html?view=tutor#R1');
+  await expect(tutor.locator('#stage .opt.sel')).toHaveCount(0);
+  await tutor.locator('#stage .opt', { hasText: 'Vagus nerve' }).click();
+  await expect(tutor.locator('#stage .opt.sel')).toHaveCount(1);
+  await tutor.reload();
+  await expect(tutor.locator('#stage .opt.sel')).toHaveCount(0);
+
+  // Reset progress hides everything again, and it stays hidden after another reload.
+  back.once('dialog', (dialog) => dialog.accept());
+  await back.locator('#resetBtn').click();
+  await expect(back.locator('#pos')).toContainText('Start');
+  expect(await back.evaluate(() => localStorage.getItem('cvs1-fixture:deck:state'))).toBeNull();
+  const after = await context.newPage();
+  await after.goto(`${url}#R-C1`);
+  for (const reload of [false, true]) {
+    if (reload) await after.reload();
+    await expect(after.locator('#stage .cz')).toHaveCount(3);
+    await expect(after.locator('#stage .cz.on')).toHaveCount(0);
+    await after.keyboard.press('ArrowRight');
+    await expect(after.locator('#stage .opt')).toHaveCount(4);
+    await expect(after.locator('#stage .opt.sel')).toHaveCount(0);
+    await expect(after.locator('#stage .qcard.rev')).toHaveCount(0);
+    await after.keyboard.press('ArrowLeft');
+  }
+  // The other deck was not touched by it.
+  expect(await other.evaluate(() => localStorage.getItem('cvs1-long:deck:pos'))).not.toBeNull();
+});

@@ -138,10 +138,12 @@
     var on = (state[id] || {}).cz || [], cz = czOf(card);
     for (var i = 0; i < cz.length; i++) cz[i].classList.toggle('on', on.indexOf(i) >= 0);
   }
+  function saveState() { LS.set('state', state); }
   function czSave(card, id) {
     var cz = czOf(card), on = [];
     for (var i = 0; i < cz.length; i++) if (cz[i].classList.contains('on')) on.push(i);
     (state[id] = state[id] || {}).cz = on;
+    saveState();
     if (view === 'present') updateReveal();
   }
   function flash(el) { el.classList.remove('last'); void el.offsetWidth; el.classList.add('last'); }
@@ -227,6 +229,7 @@
   function toggleReveal(id, card) {
     var st = state[id] = state[id] || {};
     st.rev = !st.rev;
+    saveState();
     if (card) {
       card.classList.toggle('rev', st.rev);
       var b = card.querySelector('.bshow'); if (b) b.textContent = st.rev ? 'Hide answer' : 'Show answer';
@@ -235,12 +238,14 @@
   }
   function resetItem(id) {
     state[id] = {};
+    saveState();
     if (view === 'present') renderStage();
   }
   function selectOpt(it, v, card) {
     var st = state[it.id] = state[it.id] || {};
     if (st.rev) return;
     st.sel = v;
+    saveState();
     var opts = card.querySelectorAll('.opt');
     for (var i = 0; i < opts.length; i++) {
       var ov = opts[i].getAttribute('data-v');
@@ -412,7 +417,7 @@
 
   function start(data) {
     data = data || {};
-    if (data.state) state = data.state;
+    state = data.state || LS.get('state', {}) || {};
     coreOnly = typeof data.coreOnly === 'boolean' ? data.coreOnly : !!LS.get('core', false);
     $('coreOnly').checked = coreOnly;
     buildSeq();
