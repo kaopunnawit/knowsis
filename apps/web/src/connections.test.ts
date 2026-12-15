@@ -348,6 +348,9 @@ describe('the main provider, which Automatic runs on', () => {
     await checkModels('local', true, ['llava:13b']);
     expect(checkModel.mock.calls.map(([c]) => c.model)).toEqual(['llava:13b']);
     expect(found.local?.said).toBe('llava:13b answered a test question and named the colours of two test pictures, so Knowsis will send it pages and pictures. That used 3 very small requests on your model server.');
+    // Forget takes what the check found off the card with the server.
+    remove('local');
+    expect(found.local).toBeUndefined();
   });
 
   it('joins a round already running, and asks nothing more once the server is forgotten', async () => {
