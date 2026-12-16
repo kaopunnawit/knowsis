@@ -279,6 +279,8 @@ def make_pdf(html: str, base: str) -> bytes:
             return composed(sheets, width, height)
         # WebKit prints a page that has no box wider than the paper at 1.25 times the paper's width in CSS pixels, then
         # shrinks it to the paper: 1px prints as 0.8pt, where Chrome prints 0.75pt. A zoom of the page makes up for it.
+        # Chrome's viewport for it is the paper inside its margins: the case sizes its pictures in vh.
+        on_main(lambda: _view["holder"].setContentSize_(Foundation.NSMakeSize((width - left - right) / PT["px"], (height - top - bottom) / PT["px"])))
         ask(f"document.documentElement.style.zoom = {0.75 / 0.8}; true")
         return whole(printed, int(ask(f"({PICTURES})(document.documentElement, -Infinity, Infinity)")))
     except BaseException:

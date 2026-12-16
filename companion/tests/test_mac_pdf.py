@@ -243,18 +243,29 @@ def test_the_studio_in_the_app_prints_the_long_tutor_deck(decks):
     assert [n for n, page in enumerate(pages, 1) if page["overflow"]] == []  # what DeckView refuses a PDF for
 
 
-def test_a_case_prints_whole_on_landscape_paper(decks):
-    """The case's slides are 1280 x 720 px: WebKit's print operation paginates them, on paper turned as its @page says."""
+def test_a_case_prints_each_slide_on_a_landscape_page_of_its_own_with_its_pictures(decks):
+    """The case's slides are 1280 x 720 px: WebKit's print operation paginates them, on paper turned as its @page says.
+    The case sizes its pictures in vh, and in a view one pixel tall they had no height: the PDF had none. A slide cuts
+    off what it cannot fit, in Chrome's print too, so the text each page must hold is what its slide always shows: its
+    place in the case, at its foot."""
     from knowsis_companion.mac_pdf import make_pdf
 
-    case = (decks / "case.html").read_text()
+    case, colors = (decks / "case.html").read_text(), {}
     for n, name in enumerate(sorted(set(re.findall(r"img/[\w.-]+\.(?:png|jpg)", case)))):
-        case = case.replace(name, jpeg(list(COLORS.values())[n % 3], 1600, 900 + n))  # as the Studio inlines them
-    sent, _, text = on_the_main_loop(lambda: laid_out(case, "data-ready"))
-    texts, paper, _ = pdf_pages(on_the_main_loop(lambda: make_pdf(sent, "http://127.0.0.1:9/")))
-    assert paper == (960.0, 540.0)
-    missing = chars(text) - chars("".join(texts))
-    assert not missing, f"the case's PDF lacks {''.join(sorted(missing.elements()))[:60]!r}"
+        colors[picture := jpeg(list(COLORS.values())[n % 3], 1600, 900 + n)] = list(COLORS)[n % 3]
+        case = case.replace(name, picture)  # as the Studio inlines them
+    sent, _, _ = on_the_main_loop(lambda: laid_out(case, "data-ready"))
+    slides = sent.split('<div class="pdf-page"')[1:]
+    pdf = on_the_main_loop(lambda: make_pdf(sent, "http://127.0.0.1:9/"))
+    texts, paper, _ = pdf_pages(pdf)
+    assert paper == (960.0, 540.0) and len(texts) == len(slides) == 13
+    assert sum(len(re.findall(r"<img ", slide)) for slide in slides) == 4
+    for n, (slide, text) in enumerate(zip(slides, texts)):
+        place = re.sub(r"<[^>]+>|\s", "", re.search(r'class="pos"[^>]*>(.*?)</div>', slide)[1])  # "Clot source · 3 / 11"
+        assert place in re.sub(r"\s", "", text), f"page {n + 1} lacks {place!r}"
+        shown = Counter(name for dot in dots(pdf, n, (480, 270)) for name, looks in LOOKS.items() if looks(*dot))
+        lost = [colors[src] for src in re.findall(r'<img src="([^"]+)"', slide) if shown[colors[src]] < 1000]
+        assert not lost, f"page {n + 1} lacks its {lost} picture"
 
 
 @pytest.mark.parametrize("page", ['<div class="page" style="height:297mm">{}</div>', "{}"], ids=["page boxes", "no page boxes"])
