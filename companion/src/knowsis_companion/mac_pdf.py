@@ -264,6 +264,9 @@ def make_pdf(html: str, base: str) -> bytes:
         end = time.monotonic() + WAIT
         until_loaded()
         wait_for(BROKEN)
+        # A web font that came after the first layout can leave a `columns:` box balanced for the font before it, as
+        # WebKit lays the box out again only in part: the page is laid out anew before its boxes are read.
+        ask("(r => { const d = r.style.display; r.style.display = 'none'; r.offsetHeight; r.style.display = d; return true; })(document.documentElement)")
         boxes = json.loads(ask(BOXES) or "[]")
         if over := [n for n, box in enumerate(boxes, 1) if box[6]]:  # the shot would cut it off
             raise PdfError(f"Page {over[0]} of the PDF came out longer than the Studio laid it out, so no PDF was made. Try again.")
