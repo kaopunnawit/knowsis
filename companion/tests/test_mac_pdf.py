@@ -400,7 +400,8 @@ def test_a_page_box_laid_out_longer_than_the_studio_s_fit_is_refused_and_not_cut
 
 
 def test_the_app_makes_pdf_after_pdf_each_of_its_own_page(mac):
-    """WebKit loads no page in a process's 64th web view: with a view for each PDF the App made none after its 63rd."""
+    """Each PDF holds its own page, made in the one web view the maker keeps; with a view for each PDF, one run of the
+    maker on a busy Mac refused every PDF after its 63rd (the 64th view's page never loaded)."""
     from knowsis_companion.mac_pdf import make_pdf
 
     pdfs = on_the_main_loop(lambda: [make_pdf(f'<div class="page">PAGE {n}</div>', "http://127.0.0.1:9/") for n in range(70)])

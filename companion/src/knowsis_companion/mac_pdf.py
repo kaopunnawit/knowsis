@@ -47,8 +47,8 @@ LOADED = (
     "location.href === {} && document.readyState === 'complete' && document.fonts.status === 'loaded' "
     "&& [...document.images].every(i => i.complete)"
 )
-# The maker's one web view and its window, made by the first PDF and kept, with one page in it at a time: WebKit loads no
-# page in a process's 64th web view, so with a view for each PDF the App made no PDF after its 63rd.
+# The maker's one web view and its window, made by the first PDF and kept, with one page in it at a time. A view for each
+# PDF started a WebKit process for each, took twice as long, and once, on a busy Mac, left the 64th view's page unloaded.
 _view: dict = {}
 _making, _pdfs = threading.Lock(), itertools.count()
 
