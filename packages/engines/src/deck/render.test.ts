@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { FIXTURE, FLOW_FIXTURE, SUB_FIXTURE, WIDE_FLOW_FIXTURE, XSS_FLOW_FIXTURE } from './deck.fixture.ts';
 import flowApp from './flow-app.js?raw';
-import { type DeckConcept, type DeckDoc, deckSlug, renderDeck, renderDeckPdf } from './render.ts';
+import { type DeckConcept, type DeckDoc, type DeckFigure, deckSlug, renderDeck, renderDeckPdf } from './render.ts';
 
 const student = renderDeck(FIXTURE, 'student');
 const tutor = renderDeck(FIXTURE, 'tutor');
@@ -136,6 +136,35 @@ describe('deck Engine', () => {
     const dir = new URL('../../../../prompts/peer-tutoring/engine/', import.meta.url);
     const actual = Object.fromEntries(Object.keys(pinned).map((f) => [f, createHash('sha256').update(readFileSync(new URL(f, dir))).digest('hex')]));
     expect(actual).toEqual(pinned);
+  });
+});
+
+describe('the fingerprint a saved card is kept or dropped by', () => {
+  // The page's own fpOf, cut out of the rendered page. It reads only the item it is given: a card's html.
+  const source = /function fpOf\(it\) \{[\s\S]*?\n  \}/.exec(student)?.[0];
+  if (!source) throw new Error('The rendered page has no fpOf(it) to run. Update this test with the engine.');
+  const fpOf = runInNewContext(`(${source})`) as (it: { t: 'c'; html: string }) => string;
+  /** The fingerprint of FIXTURE's card R-C1 with its slide changed as given. */
+  const fingerprint = (slide: Partial<DeckFigure>) => {
+    const doc: DeckDoc = structuredClone(FIXTURE);
+    const card = doc.sections[0]!.items[0] as DeckConcept;
+    card.figures[0] = { ...card.figures[0]!, ...slide };
+    return fpOf({ t: 'c', html: engine(renderDeck(doc, 'student')).card('R-C1') });
+  };
+
+  it('leaves only the blob: address of a slide out, so the Studio’s preview keeps a card’s blanks when opened again but not when the slide’s page, caption or size changed', () => {
+    const slide = { src: 'blob:https://knowsis.test/1111', caption: 'Reflex arc', source: 'Regulation slides, p.12', width: 1600, height: 900 };
+    const was = fingerprint(slide);
+    expect(fingerprint({ ...slide, src: 'blob:https://knowsis.test/2222' })).toBe(was);
+    for (const changed of [{ source: 'Regulation slides, p.13' }, { caption: 'Reflex arc, labelled' }, { width: 1200 }, { height: 1000 }]) {
+      expect(fingerprint({ ...slide, ...changed }), JSON.stringify(changed)).not.toBe(was);
+    }
+  });
+
+  it('keeps a published deck’s img/ path and a downloaded page’s data: URL of a slide in it', () => {
+    const gif = (data: string) => `data:image/gif;base64,${data}`;
+    expect(fingerprint({ src: 'img/reg-1.jpg' })).not.toBe(fingerprint({ src: 'img/reg-2.jpg' }));
+    expect(fingerprint({ src: gif('R0lGODlhAQABAAAAACw=') })).not.toBe(fingerprint({ src: gif('R0lGODlhAgABAAAAACw=') }));
   });
 });
 
