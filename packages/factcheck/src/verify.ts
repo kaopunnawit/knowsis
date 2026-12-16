@@ -89,8 +89,8 @@ function claimList(claims: Claim[], hint: boolean): string {
     .join('\n');
 }
 
-// A verifier may repeat an id as "claim t1.s1.b1", or in quotes or backticks.
-const idOf = (said: string) => said.trim().replace(/^claim\b[\s:]*/i, '').replace(/^[`'"]+|[`'":]+$/g, '');
+// A verifier may repeat an id as "claim t1.s1.b1", in quotes or backticks, or with the claim text after ": ". No id holds ": ".
+const idOf = (said: string) => said.trim().replace(/^claim\b[\s:]*/i, '').replace(/:\s.*$/s, '').replace(/^[`'"]+|[`'":]+$/g, '');
 const RANK = { supported: 0, uncertain: 1, unsupported: 2, contradicted: 3 } as const;
 
 async function check(
