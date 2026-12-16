@@ -16,12 +16,12 @@ import {
 import type { Role } from '@knowsis/core';
 import { computed, reactive, ref, watch } from 'vue';
 import LocalReport from '../components/LocalReport.vue';
-import { AUTOMATIC, ai, asking, automatic, automaticRunsOn, choosePreset, preset, roles } from '../ai.ts';
+import { AUTOMATIC, KNOWSIS_CLAUDE, ai, asking, automatic, automaticRunsOn, choosePreset, preset, roles } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, readPlan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
 import { REACH, local, oldApp } from '../companion.ts';
 import { CAVEAT, KEY_ROWS, type KeyProvider, checkModels, connected, drafts, editing, found, remove, report, save, saveLocal, setup, status, test, tests } from '../connections.ts';
-import { judge, judging, signIn, signOut } from '../judge.ts';
+import { hostedOn } from '../hosted.ts';
 import { PROFILES, profileId } from '../profiles.ts';
 import { TOKEN_URL, githubLogin, publishing } from '../publish.ts';
 
@@ -37,8 +37,9 @@ const ROLE_ROWS: Array<{ role: Role; label: string; does: string }> = [
 
 // One answer for ADR 0004, whether Automatic, a Preset or a pick of the person's own filled the writer and verifier.
 const family = computed(() => verifierFamily(roles.value));
-const PICKERS = [AUTOMATIC, ...PRESETS];
-const customised = computed(() => Object.keys(ai.choices.overrides).length);
+const PICKERS = computed(() => (hostedOn.value ? [KNOWSIS_CLAUDE] : [AUTOMATIC, ...PRESETS]));
+// A pick saved on this device is not used on Knowsis's Claude, so it is not counted there.
+const customised = computed(() => (hostedOn.value ? 0 : Object.keys(ai.choices.overrides).length));
 
 const value = (c: ModelChoice) => `${c.provider}|${c.model}`;
 
@@ -174,39 +175,23 @@ const ask = () => (asking.value = true);
         for. API keys and models on your computer are under Advanced.
       </p>
     </div>
-    <button v-if="!judging" class="btn" type="button" @click="ask">Choose how to connect</button>
+    <button v-if="!hostedOn" class="btn" type="button" @click="ask">Choose how to connect</button>
   </header>
 
-  <section v-if="judge.state === 'signed-out' || judging" class="section" aria-labelledby="judge-h">
+  <section v-if="hostedOn" class="section" aria-labelledby="hosted-h">
     <div class="section-h">
-      <h2 id="judge-h">Judge access</h2>
-      <span class="muted">For pitch judges</span>
+      <h2 id="hosted-h">Knowsis’s Claude</h2>
     </div>
     <div class="sheet rows">
       <div class="row">
         <div class="what">
-          <template v-if="judging">
-            <b>Judge mode: AI runs on Knowsis’s account</b>
-            <span class="meta">
-              Every Role uses the Balanced Preset, through Knowsis’s server to Anthropic and Google. Your own keys stay
-              saved on this device for when you sign out.
-            </span>
-          </template>
-          <template v-else>
-            <b>Have a judge code?</b>
-            <span class="meta">Enter it to try Knowsis on its own account, with no keys of your own.</span>
-            <form class="key-form" @submit.prevent="signIn(drafts.judge ?? ''), (drafts.judge = '')">
-              <label class="sr" for="judge-code">Judge code</label>
-              <input id="judge-code" v-model="drafts.judge" class="select" type="password" autocomplete="off" spellcheck="false" placeholder="Judge code" />
-              <button class="btn" type="submit">Sign in</button>
-            </form>
-            <span v-if="judge.message" class="meta" role="status">{{ judge.message }}</span>
-          </template>
+          <b>Every Role runs on Claude through Knowsis’s account</b>
+          <span class="meta">
+            This is so for everyone on this website, so there is nothing to connect. Your own connections stay saved on
+            this device, but this website does not use them.
+          </span>
         </div>
-        <template v-if="judging">
-          <span class="v v-ok">Signed in</span>
-          <button class="btn" type="button" @click="signOut">Sign out</button>
-        </template>
+        <span class="v v-ok">Ready</span>
       </div>
     </div>
   </section>
@@ -260,7 +245,7 @@ const ask = () => (asking.value = true);
         :key="p.id"
         type="button"
         :aria-pressed="p.id === preset.id"
-        :disabled="judging"
+        :disabled="hostedOn"
         @click="choosePreset(p.id)"
       >
         {{ p.name }}
@@ -268,7 +253,7 @@ const ask = () => (asking.value = true);
     </div>
     <div v-if="automatic.mains.length > 1" class="main-pick">
       <label for="main-provider"><b>Automatic runs on</b></label>
-      <select id="main-provider" class="select" :value="automatic.main" :disabled="judging" @change="ai.choices.main = ($event.target as HTMLSelectElement).value as ProviderId">
+      <select id="main-provider" class="select" :value="automatic.main" :disabled="hostedOn" @change="ai.choices.main = ($event.target as HTMLSelectElement).value as ProviderId">
         <option v-for="p in automatic.mains" :key="p" :value="p">{{ PROVIDERS[p] }}</option>
       </select>
       <span class="muted small">{{ preset.id === AUTOMATIC.id ? 'Every Role it can fill runs on this one.' : `Only the Automatic Preset uses this. The ${preset.name} Preset has its own models.` }}</span>
@@ -294,7 +279,7 @@ const ask = () => (asking.value = true);
                   class="select"
                   :aria-label="`${row.label} model`"
                   :value="roles[row.role] ? value(roles[row.role]!) : ''"
-                  :disabled="judging"
+                  :disabled="hostedOn"
                   @change="pick(row.role, ($event.target as HTMLSelectElement).value)"
                 >
                   <option v-if="!roles[row.role]" value="" disabled>Nothing connected fills this Role</option>

@@ -1361,7 +1361,7 @@ describe('keys', () => {
 });
 
 describe('own keys', () => {
-  // Recorded on main before judge mode existed: a person's own-key request must not change by a byte.
+  // Recorded on main before Knowsis’s Claude existed: a person's own-key request must not change by a byte.
   it('sends the same Anthropic and Gemini requests, byte for byte, straight to each provider', async () => {
     const sent: Array<{ url: string; headers: Record<string, string>; body: unknown }> = [];
     const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1402,49 +1402,50 @@ describe('own keys', () => {
   });
 });
 
-describe('judge mode', () => {
-  const hosted: Connections = { anthropic: { hosted: true }, google: { hosted: true } };
-  const balanced = PRESETS.find((p) => p.id === 'balanced')!;
+describe('Knowsis’s Claude', () => {
+  const hosted: Connections = { anthropic: { hosted: true } };
+  const sonnet = { provider: 'anthropic' as const, model: 'claude-sonnet-5-5' };
+  const roles = { writer: sonnet, verifier: { provider: 'anthropic' as const, model: 'claude-haiku-5-5' } };
   afterEach(() => vi.unstubAllGlobals());
 
   it('sends each request to Knowsis’s own proxy with no key and no browser-access header', async () => {
     vi.stubGlobal('location', { origin: 'https://knowsis.vercel.app' });
-    const { fetch, seen } = fakeFetch((req) => ({ json: req.url.includes('anthropic') ? claude(json(topic)) : gemini(json(topic)) }));
-    const gateway = createGateway({ connections: hosted, roles: balanced.roles, fetch });
+    const { fetch, seen } = fakeFetch(() => ({ json: claude(json(topic)) }));
+    const gateway = createGateway({ connections: hosted, roles, fetch });
 
     await gateway.generate(request);
     await gateway.generate({ ...request, role: 'verifier' });
 
-    expect(seen.map((s) => s.url)).toEqual([
-      'https://knowsis.vercel.app/api/anthropic/messages',
-      'https://knowsis.vercel.app/api/gemini/models/gemini-4-hydrogen:generateContent',
-    ]);
+    expect(seen.map((s) => s.url)).toEqual(['https://knowsis.vercel.app/api/anthropic/messages', 'https://knowsis.vercel.app/api/anthropic/messages']);
+    expect(seen.map((s) => (s.body as { model: string }).model)).toEqual(['claude-sonnet-5-5', 'claude-haiku-5-5']);
     for (const s of seen) {
       expect(s.headers['anthropic-dangerous-direct-browser-access']).toBeUndefined();
-      expect(Object.values(s.headers).join(' ')).not.toMatch(/sk-ant|AIza/);
+      expect(Object.values(s.headers).join(' ')).not.toMatch(/sk-ant/);
     }
     expect(seen[0]!.headers['anthropic-version']).toBe('2023-06-01');
   });
 
-  it('stops a request too large for the proxy before sending it', async () => {
+  it('stops a request too large for the proxy before sending it, and says to try a sample or a smaller PDF', async () => {
     vi.stubGlobal('location', { origin: 'https://knowsis.vercel.app' });
     const { fetch, seen } = fakeFetch(() => ({ json: claude(json(topic)) }));
     const pdf = { type: 'pdf' as const, data: new Uint8Array(3_400_000), name: 'lecture.pdf', pages: [] };
 
-    const error = await createGateway({ connections: hosted, roles: balanced.roles, fetch })
-      .generate({ ...request, role: 'planner', content: [pdf] })
+    const error = await createGateway({ connections: hosted, roles, fetch })
+      .generate({ ...request, content: [pdf] })
       .catch((e: unknown) => e);
 
-    expect(error).toMatchObject({ problem: 'too-large', provider: 'anthropic' });
+    expect(error).toMatchObject({ problem: 'too-large', provider: 'anthropic', message: expect.stringContaining('over about 4 MB') });
+    expect(String((error as Error).message)).toContain('sample or a smaller PDF');
+    expect(String((error as Error).message)).not.toMatch(/judge|key/i);
     expect(seen).toHaveLength(0);
   });
 
-  it('asks for the judge code again once the session has ended', async () => {
+  it.each([401, 402, 403])('does not tell a person to add a key when Knowsis’s own account is refused with %i', async (status) => {
     vi.stubGlobal('location', { origin: 'https://knowsis.vercel.app' });
-    const { fetch, seen } = fakeFetch(() => ({ status: 401, json: { error: { message: 'Judge mode has ended on this device.' } } }));
-    const error = await createGateway({ connections: hosted, roles: balanced.roles, fetch }).generate(request).catch((e: unknown) => e);
+    const { fetch, seen } = fakeFetch(() => ({ status, json: { error: { message: 'invalid x-api-key' } } }));
+    const error = await createGateway({ connections: hosted, roles, fetch }).generate(request).catch((e: unknown) => e);
     expect(seen).toHaveLength(1);
-    expect(error).toMatchObject({ problem: 'missing-key', provider: 'anthropic' });
+    expect(error).toMatchObject({ problem: 'no-credit', provider: 'anthropic', message: 'Knowsis’s Claude cannot take requests right now. Try again later.' });
   });
 });
 

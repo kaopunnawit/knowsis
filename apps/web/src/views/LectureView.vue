@@ -33,7 +33,7 @@ import { APP_DOWNLOAD } from '../app-download.ts';
 import { APP, DIGESTED } from '../brand.ts';
 import { download, printDocument } from '../files.ts';
 import { REACH, detectCompanion, local, splitBrowsers, transcribeFile, transcribeLink } from '../companion.ts';
-import { judge } from '../judge.ts';
+import { hosted, hostedOn } from '../hosted.ts';
 import { label, numbersLine } from '../numbers.ts';
 import { SAYS } from '../halt-words.ts';
 import { fileBytes, listJobs, listLectures, loadJob, opened, saveLecture, showing, unlessDeleted, updateJob } from '../jobs.ts';
@@ -99,12 +99,14 @@ const t = (sec: number) => stamp(Math.floor(sec));
 const canFetch = computed(() => !!local.capabilities?.cookieBrowsers || appTranscribes.value);
 /**
  * What the Knowsis App does, said where it does not answer. With the transcriber Role empty, it is one of two ways to
- * fill it; until the site has said whether this is a judge's session, no key is asked for, as on Home.
+ * fill it, or the only one on Knowsis's Claude; until the site has said which this is, no key is asked for, as on Home.
  */
 const appWay = computed(() =>
-  roles.value.transcriber || judge.state === 'checking'
+  roles.value.transcriber || hosted.state === 'checking'
     ? `A lecture file, or a link that needs your sign-in, is transcribed on this computer by the ${APP}.`
-    : `To transcribe a lecture, add a Google Gemini key in AI connections, or use the ${APP}, which transcribes on this computer.`,
+    : hostedOn.value
+      ? `A lecture link or file needs the ${APP}, which transcribes on this computer.`
+      : `To transcribe a lecture, add a Google Gemini key in AI connections, or use the ${APP}, which transcribes on this computer.`,
 );
 const browserName = (name: string) => name[0]!.toUpperCase() + name.slice(1);
 

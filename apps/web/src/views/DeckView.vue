@@ -16,7 +16,7 @@ import { errorText } from '../errors.ts';
 import { SLIDES_NOTICE, download, openPage, printDeckPdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listDecks, opened, putFile, saveDeck, showing, updateJob } from '../jobs.ts';
-import { JUDGE_ROUTE, judge, judging } from '../judge.ts';
+import { HOSTED_ROUTE, hosted, hostedOn } from '../hosted.ts';
 import { numbersLine } from '../numbers.ts';
 import { pickedPapers, readPaperFiles } from '../papers.ts';
 import { renderPdf } from '../pdf.ts';
@@ -349,8 +349,8 @@ async function downloadZip() {
   <section v-if="!job || starting" class="sheet pad start" aria-labelledby="deck-start-h" @input="acted = true">
     <h2 id="deck-start-h">Start from your course files</h2>
     <p class="muted">Each PDF is drawn in this browser.
-      <template v-if="judging">In judge mode the PDFs and their pages {{ JUDGE_ROUTE }}.</template>
-      <template v-else-if="judge.state !== 'checking'">The files and their pages stay on this device; only the models in your Preset see them.</template>
+      <template v-if="hostedOn">On this website the PDFs and their pages {{ HOSTED_ROUTE }}.</template>
+      <template v-else-if="hosted.state !== 'checking'">The files and their pages stay on this device; only the models in your Preset see them.</template>
     </p>
     <label class="field">
       <span>Course or block</span>

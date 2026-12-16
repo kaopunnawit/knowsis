@@ -9,8 +9,8 @@ import { DIGESTED, KNOWSIS, PROMAX } from '../brand.ts';
 import { plan } from '../chatgpt.ts';
 import { IN_APP, oldAppCause } from '../companion.ts';
 import { GALLERY, type Kind } from '../gallery.ts';
+import { hosted, hostedOn } from '../hosted.ts';
 import type { AnyJob } from '../job-zip.ts';
-import { judge, judging } from '../judge.ts';
 import { SAMPLES } from '../samples.ts';
 
 // Automatic names only what is connected, so a Role it cannot fill is the thing to say (`stuck`). The transcriber stops
@@ -75,10 +75,10 @@ watch(
     <p class="eyebrow">{{ KNOWSIS }} Studio</p>
     <h1>What do you want to make today?</h1>
     <p class="lede">Start from your own lecture. Every claim cites its source, a model checks it, and nothing is shared until you approve it.</p>
-    <!-- Nothing is said until the site has answered whether this is a judge's session, so a judge never sees "First step". -->
+    <!-- Nothing is said until the site has answered whether Claude runs on Knowsis's account, so nobody there sees "First step". -->
     <p class="status">
-      <template v-if="judge.state === 'checking'" />
-      <template v-else-if="judging"><span class="v v-ok">Judge mode</span><span>The AI runs on Knowsis’s account. Tap a sample to watch a handout build.</span></template>
+      <template v-if="hosted.state === 'checking'" />
+      <template v-else-if="hostedOn"><span class="v v-ok">Ready</span><span>Every Role runs on Knowsis’s Claude, so there is nothing to connect. Tap a sample to watch a handout build.<template v-if="noTranscriber"> A Lecture link needs the Knowsis App, which transcribes on this computer.</template><template v-else-if="appTranscribes"> The Knowsis App transcribes a lecture on this computer.</template></span></template>
       <template v-else-if="stop === 'connect'"><span class="v v-warn">First step</span><span>No AI is connected yet. {{ oldAppCause }} <RouterLink :to="CONNECT">Connect an AI</RouterLink> with your ChatGPT plan, a key or a local model.</span></template>
       <template v-else-if="stop === 'missing'"><span class="v v-warn">One more step</span><span>Your models run on {{ missing.join(' and ') }}, which {{ missing.length > 1 ? 'are' : 'is' }} not connected. {{ oldPlan }} <RouterLink to="/connections">Connect {{ missing.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
       <template v-else-if="stop === 'unlisted'"><span class="v v-warn">One more step</span><span>Your Roles use {{ new Intl.ListFormat('en-GB').format(unlisted) }}, which your local model server did not list at its last test. <RouterLink to="/connections">Test it again, download {{ unlisted.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
@@ -92,7 +92,7 @@ watch(
       AI connections. A ChatGPT sign-in belongs to the Knowsis App, so it is here already.
       <button class="btn btn-quiet" type="button" @click="seen">Got it</button>
     </p>
-    <p v-if="judge.state !== 'checking' && !stop" class="try">
+    <p v-if="hosted.state !== 'checking' && !stop" class="try">
       <span>Try a sample handout:</span>
       <RouterLink v-for="s in SAMPLES" :key="s.id" class="btn" :to="{ path: '/handout', query: { sample: s.id } }" :aria-label="`Try the ${s.label} sample handout`">{{ s.label }}</RouterLink>
     </p>
