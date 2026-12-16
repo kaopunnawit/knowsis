@@ -3,13 +3,13 @@ import { type LectureSource, SPOT_STAGES, type SpotJob, type SpotStage, jobNumbe
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import RunControls from '../components/RunControls.vue';
-import { gateway } from '../ai.ts';
+import { gateway, knowsisClaudeRuns } from '../ai.ts';
 import RunProgress from '../components/RunProgress.vue';
 import { errorText } from '../errors.ts';
 import { SPOT_NOTICE, download, printSpotTest } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listSpots, opened, putFile, saveSpot, showing, updateJob } from '../jobs.ts';
-import { HOSTED_ROUTE, hosted, hostedOn } from '../hosted.ts';
+import { HOSTED_ROUTE, hosted } from '../hosted.ts';
 import { slug } from '../job-zip.ts';
 import { numbersLine } from '../numbers.ts';
 import { renderPdf } from '../pdf.ts';
@@ -206,7 +206,7 @@ async function downloadPage() {
   <section v-if="!job || starting" class="sheet pad start" aria-labelledby="spot-start-h" @input="acted = true">
     <h2 id="spot-start-h">Start from the key and the handouts</h2>
     <p class="muted">Each PDF is read in this browser.
-      <template v-if="hostedOn">On this website the pages {{ HOSTED_ROUTE }}.</template><template v-else-if="hosted.state !== 'checking'">The files stay on this device.</template>
+      <template v-if="knowsisClaudeRuns">With Knowsis’s Claude the pages {{ HOSTED_ROUTE }}.</template><template v-else-if="hosted.state !== 'checking'">The files stay on this device.</template>
     </p>
     <label class="field"><span>Answer key (PDF, one station a page)</span><input type="file" accept="application/pdf" :disabled="running" @change="pickKey" /></label>
     <label class="field"><span>Title</span><input v-model="title" class="select" placeholder="Mock spot 82" :disabled="running" /></label>

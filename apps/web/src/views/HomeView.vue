@@ -4,12 +4,12 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import ExampleCard from '../components/ExampleCard.vue';
 import PillarArt from '../components/PillarArt.vue';
-import { CONNECT, ai, anyConnection, appTranscribes, doing, missing, stuck, unfilled, unlisted } from '../ai.ts';
+import { CONNECT, ai, anyConnection, appTranscribes, doing, knowsisClaudeRuns, missing, stuck, unfilled, unlisted } from '../ai.ts';
 import { DIGESTED, KNOWSIS, PROMAX } from '../brand.ts';
 import { plan } from '../chatgpt.ts';
 import { IN_APP, oldAppCause } from '../companion.ts';
 import { GALLERY, type Kind } from '../gallery.ts';
-import { hosted, hostedOn } from '../hosted.ts';
+import { hosted } from '../hosted.ts';
 import type { AnyJob } from '../job-zip.ts';
 import { SAMPLES } from '../samples.ts';
 
@@ -78,7 +78,7 @@ watch(
     <!-- Nothing is said until the site has answered whether Claude runs on Knowsis's account, so nobody there sees "First step". -->
     <p class="status">
       <template v-if="hosted.state === 'checking'" />
-      <template v-else-if="hostedOn"><span class="v v-ok">Ready</span><span>Every Role runs on Knowsis’s Claude, so there is nothing to connect. Tap a sample to watch a handout build.<template v-if="noTranscriber"> A Lecture link needs the Knowsis App, which transcribes on this computer.</template><template v-else-if="appTranscribes"> The Knowsis App transcribes a lecture on this computer.</template></span></template>
+      <template v-else-if="knowsisClaudeRuns"><span class="v v-ok">Ready</span><span>Every Role runs on Knowsis’s Claude, so there is nothing to connect.<template v-if="IN_APP"> Your own AI takes over once you connect one.</template> Tap a sample to watch a handout build.<template v-if="noTranscriber"> A Lecture link needs the Knowsis App, which transcribes on this computer.</template><template v-else-if="appTranscribes"> The Knowsis App transcribes a lecture on this computer.</template></span></template>
       <template v-else-if="stop === 'connect'"><span class="v v-warn">First step</span><span>No AI is connected yet. {{ oldAppCause }} <RouterLink :to="CONNECT">Connect an AI</RouterLink> with your ChatGPT plan, a key or a local model.</span></template>
       <template v-else-if="stop === 'missing'"><span class="v v-warn">One more step</span><span>Your models run on {{ missing.join(' and ') }}, which {{ missing.length > 1 ? 'are' : 'is' }} not connected. {{ oldPlan }} <RouterLink to="/connections">Connect {{ missing.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
       <template v-else-if="stop === 'unlisted'"><span class="v v-warn">One more step</span><span>Your Roles use {{ new Intl.ListFormat('en-GB').format(unlisted) }}, which your local model server did not list at its last test. <RouterLink to="/connections">Test it again, download {{ unlisted.length > 1 ? 'them' : 'it' }} or pick another Preset</RouterLink>.</span></template>
