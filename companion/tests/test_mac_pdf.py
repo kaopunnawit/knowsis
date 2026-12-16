@@ -410,6 +410,32 @@ def test_a_page_box_laid_out_longer_than_the_studio_s_fit_is_refused_and_not_cut
     assert len(pdf_pages(on_the_main_loop(lambda: make_pdf(page.replace("FIT", " data-overflow"), "http://127.0.0.1:9/")))[0]) == 2
 
 
+def test_a_page_whose_boxes_go_unread_is_refused_and_not_sent_to_the_print_operation(mac, monkeypatch):
+    """Unread, a deck's page boxes sent it to WebKit's print operation, which lays `columns:` out as one column: a PDF
+    short of its text and no refusal."""
+    from knowsis_companion import mac_pdf
+
+    monkeypatch.setattr(mac_pdf, "BOXES", "(() => { throw new Error() })()")  # WebKit answers nothing, as after its 5 s
+    with pytest.raises(mac_pdf.PdfError, match="^The Knowsis App could not read the page, so no PDF was made. Try again.$"):
+        on_the_main_loop(lambda: mac_pdf.make_pdf('<div class="page">x</div>', "http://127.0.0.1:9/"))
+
+
+def test_a_pdf_is_made_or_refused_within_its_time_however_many_page_boxes_it_has(mac, monkeypatch):
+    """Each box's shot may wait 30 s for WebKit, so on a slow Mac a long deck took many minutes while no other PDF could
+    start. Here each look at the clock takes a second."""
+    import itertools
+
+    from knowsis_companion import mac_pdf
+
+    def work():
+        mac_pdf.make_pdf("<p>x", "http://127.0.0.1:9/")  # WebKit started, as by the App's window
+        monkeypatch.setattr(time, "monotonic", itertools.count().__next__)
+        mac_pdf.make_pdf('<style>.page { height: 50mm }</style>' + '<div class="page">x</div>' * 200, "http://127.0.0.1:9/")
+
+    with pytest.raises(mac_pdf.PdfError, match="^The PDF did not finish in time, so no PDF was made. Try again.$"):
+        on_the_main_loop(work)
+
+
 def test_the_app_makes_pdf_after_pdf_each_of_its_own_page(mac):
     """Each PDF holds its own page, made in the one web view the maker keeps; with a view for each PDF, one run of the
     maker on a busy Mac refused every PDF after its 63rd (the 64th view's page never loaded)."""

@@ -269,7 +269,8 @@ def make_pdf(html: str, base: str) -> bytes:
         # A web font that came after the first layout can leave a `columns:` box balanced for the font before it, as
         # WebKit lays the box out again only in part: the page is laid out anew before its boxes are read.
         ask("(r => { const d = r.style.display; r.style.display = 'none'; r.offsetHeight; r.style.display = d; return true; })(document.documentElement)")
-        boxes = json.loads(ask(BOXES) or "[]")
+        if (boxes := json.loads(ask(BOXES) or "null")) is None:  # unread, a deck would go to the print operation
+            raise PdfError("The Knowsis App could not read the page, so no PDF was made. Try again.")
         if over := [n for n, box in enumerate(boxes, 1) if box[6]]:  # the shot would cut it off
             raise PdfError(f"Page {over[0]} of the PDF came out longer than the Studio laid it out, so no PDF was made. Try again.")
         if boxes:
@@ -278,6 +279,8 @@ def make_pdf(html: str, base: str) -> bytes:
             until_loaded()  # the strips' own fonts
             sheets = []
             for n, (x, y, w, h, links, pictures, _) in enumerate(boxes):
+                if time.monotonic() > end:  # a shot may wait 30 s for WebKit
+                    raise PdfError("The PDF did not finish in time, so no PDF was made. Try again.")
                 pieces = [(whole(lambda: shot(x, y, w, h), pictures), left, top), *([(shot(*strips[n]), left, height - bottom)] if strips else [])]
                 px = PT["px"]
                 sheets.append((pieces, [(left + lx * px, top + ly * px, lw * px, lh * px, url) for lx, ly, lw, lh, url in links]))
