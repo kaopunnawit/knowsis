@@ -529,3 +529,35 @@ test('a tab is not redrawn when it is shown again with nothing new saved, nor wh
   await expect(b.locator('#stage .opt.sel')).toContainText('Facial nerve');
   expect(await same()).toBe(false);
 });
+
+test('a tab on the republished deck takes the saves of a tab left on the old deck only for the cards that did not change, when it hears of them and when it is shown again', async ({ context }) => {
+  const url = 'e2e/deck/fixture.html?view=student';
+  // The old deck's R2 and R3 are other questions in the republished one (a question was added before R2); R1 is the same.
+  const old = await context.newPage();
+  await old.goto(`${url}#R2`);
+  const heard = await context.newPage();
+  await heard.goto(`${url}&deck=republished#R3`);
+  const frozen = await frozenTab(context, `${url}&deck=republished#R3`);
+
+  await old.keyboard.press('f');
+  await old.keyboard.press('ArrowRight');
+  await old.keyboard.press(' ');
+  await expect(old.locator('#stage .qcard.rev')).toHaveCount(1);
+  await old.evaluate(() => (location.hash = '#R1'));
+  await old.keyboard.press('2');
+  await expect(old.locator('#stage .opt.sel')).toContainText('Glossopharyngeal nerve');
+  expect(Object.keys((await saved(old))!).sort()).toEqual(['R1', 'R2', 'R3']);
+
+  await shownAgain(frozen, 'visibilitychange');
+  for (const [name, tab] of [['the tab that heard the save', heard], ['the tab that was shown again', frozen]] as const) {
+    // R1 is the last save, so its pick showing means the tab has taken everything the old tab saved.
+    await tab.evaluate(() => (location.hash = '#R1'));
+    await expect(tab.locator('#stage .opt.sel'), name).toContainText('Glossopharyngeal nerve');
+    for (const id of ['R2', 'R3']) {
+      await tab.evaluate((hash) => (location.hash = hash), `#${id}`);
+      await expect(tab.locator('#pos')).toContainText(id);
+      await expect(tab.locator('#stage .opt.sel'), `${name}: ${id} shows a pick`).toHaveCount(0);
+      await expect(tab.locator('#stage .qcard.rev'), `${name}: ${id} shows its answer`).toHaveCount(0);
+    }
+  }
+});
