@@ -170,7 +170,8 @@ const ask = () => (asking.value = true);
     <div>
       <p class="crumbs"><span>Settings</span></p>
       <h1>AI connections</h1>
-      <p class="lede">
+      <p v-if="hostedOn" class="lede">On this website Knowsis’s Claude runs every Role, so there is nothing to connect. The Knowsis App uses your own AI.</p>
+      <p v-else class="lede">
         Connect an AI so Knowsis can make material for you. Most people sign in with the ChatGPT plan they already pay
         for. API keys and models on your computer are under Advanced.
       </p>
@@ -196,7 +197,7 @@ const ask = () => (asking.value = true);
     </div>
   </section>
 
-  <section class="sheet rows recommended chatgpt" aria-labelledby="chatgpt-h">
+  <section v-if="!hostedOn" class="sheet rows recommended chatgpt" aria-labelledby="chatgpt-h">
     <div class="row">
       <div class="what">
         <h2><span id="chatgpt-h">{{ CHATGPT_WAY.name }}</span> <span class="tag recommended">Recommended</span></h2>
