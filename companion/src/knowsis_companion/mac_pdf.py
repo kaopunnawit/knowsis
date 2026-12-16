@@ -155,6 +155,7 @@ def make_pdf(html: str, base: str) -> bytes:
 
     import AppKit
     import Foundation
+    import objc
     import WebKit
 
     width, height = page_size(html)
@@ -259,47 +260,45 @@ def make_pdf(html: str, base: str) -> bytes:
             time.sleep(0.05)
         return pdf
 
-    _making.acquire()
-    try:
-        address = f"{base}#pdf-{next(_pdfs)}"
-        on_main(load)
-        end = time.monotonic() + WAIT
-        until_loaded()
-        wait_for(BROKEN)
-        # A web font that came after the first layout can leave a `columns:` box balanced for the font before it, as
-        # WebKit lays the box out again only in part: the page is laid out anew before its boxes are read.
-        ask("(r => { const d = r.style.display; r.style.display = 'none'; r.offsetHeight; r.style.display = d; return true; })(document.documentElement)")
-        if (boxes := json.loads(ask(BOXES) or "null")) is None:  # unread, a deck would go to the print operation
-            raise PdfError("The Knowsis App could not read the page, so no PDF was made. Try again.")
-        if over := [n for n, box in enumerate(boxes, 1) if box[6]]:  # the shot would cut it off
-            raise PdfError(f"Page {over[0]} of the PDF came out longer than the Studio laid it out, so no PDF was made. Try again.")
-        if boxes:
-            feet = footer(html, len(boxes))
-            strips = json.loads(ask(f"{FEET}({json.dumps([*feet, (width - left - right) / PT['px'], bottom / PT['px']])})")) if feet else []
-            until_loaded()  # the strips' own fonts
-            sheets = []
-            for n, (x, y, w, h, links, pictures, _) in enumerate(boxes):
-                if time.monotonic() > end:  # a shot may wait 30 s for WebKit
-                    raise PdfError("The PDF did not finish in time, so no PDF was made. Try again.")
-                pieces = [(whole(lambda: shot(x, y, w, h), pictures), left, top), *([(shot(*strips[n]), left, height - bottom)] if strips else [])]
-                px = PT["px"]
-                sheets.append((pieces, [(left + lx * px, top + ly * px, lw * px, lh * px, url) for lx, ly, lw, lh, url in links]))
-            return composed(sheets, width, height)
-        # WebKit prints a page that has no box wider than the paper at 1.25 times the paper's width in CSS pixels, then
-        # shrinks it to the paper: 1px prints as 0.8pt, where Chrome prints 0.75pt. A zoom of the page makes up for it.
-        # Chrome's viewport for it is the paper inside its margins: the case sizes its pictures in vh.
-        on_main(lambda: _view["holder"].setContentSize_(Foundation.NSMakeSize((width - left - right) / PT["px"], (height - top - bottom) / PT["px"])))
-        ask(f"document.documentElement.style.zoom = {0.75 / 0.8}; true")
-        return whole(printed, int(ask(f"({PICTURES})(document.documentElement, -Infinity, Infinity)")))
-    except BaseException:
-        if _view:  # a PDF that failed may leave its page or print operation mid-way: the next PDF makes a view of its own
-            from PyObjCTools import AppHelper
+    with _making, objc.autorelease_pool():  # the server's threads have none: each PDF kept its Cocoa objects
+        try:
+            address = f"{base}#pdf-{next(_pdfs)}"
+            on_main(load)
+            end = time.monotonic() + WAIT
+            until_loaded()
+            wait_for(BROKEN)
+            # A web font that came after the first layout can leave a `columns:` box balanced for the font before it, as
+            # WebKit lays the box out again only in part: the page is laid out anew before its boxes are read.
+            ask("(r => { const d = r.style.display; r.style.display = 'none'; r.offsetHeight; r.style.display = d; return true; })(document.documentElement)")
+            if (boxes := json.loads(ask(BOXES) or "null")) is None:  # unread, a deck would go to the print operation
+                raise PdfError("The Knowsis App could not read the page, so no PDF was made. Try again.")
+            if over := [n for n, box in enumerate(boxes, 1) if box[6]]:  # the shot would cut it off
+                raise PdfError(f"Page {over[0]} of the PDF came out longer than the Studio laid it out, so no PDF was made. Try again.")
+            if boxes:
+                feet = footer(html, len(boxes))
+                strips = json.loads(ask(f"{FEET}({json.dumps([*feet, (width - left - right) / PT['px'], bottom / PT['px']])})")) if feet else []
+                until_loaded()  # the strips' own fonts
+                sheets = []
+                for n, (x, y, w, h, links, pictures, _) in enumerate(boxes):
+                    if time.monotonic() > end:  # a shot may wait 30 s for WebKit
+                        raise PdfError("The PDF did not finish in time, so no PDF was made. Try again.")
+                    pieces = [(whole(lambda: shot(x, y, w, h), pictures), left, top), *([(shot(*strips[n]), left, height - bottom)] if strips else [])]
+                    px = PT["px"]
+                    sheets.append((pieces, [(left + lx * px, top + ly * px, lw * px, lh * px, url) for lx, ly, lw, lh, url in links]))
+                return composed(sheets, width, height)
+            # WebKit prints a page that has no box wider than the paper at 1.25 times the paper's width in CSS pixels, then
+            # shrinks it to the paper: 1px prints as 0.8pt, where Chrome prints 0.75pt. A zoom of the page makes up for it.
+            # Chrome's viewport for it is the paper inside its margins: the case sizes its pictures in vh.
+            on_main(lambda: _view["holder"].setContentSize_(Foundation.NSMakeSize((width - left - right) / PT["px"], (height - top - bottom) / PT["px"])))
+            ask(f"document.documentElement.style.zoom = {0.75 / 0.8}; true")
+            return whole(printed, int(ask(f"({PICTURES})(document.documentElement, -Infinity, Infinity)")))
+        except BaseException:
+            if _view:  # a PDF that failed may leave its page or print operation mid-way: the next PDF makes a view of its own
+                from PyObjCTools import AppHelper
 
-            AppHelper.callAfter(_view.pop("holder").close)
-            _view.clear()
-        raise
-    finally:
-        _making.release()
+                AppHelper.callAfter(_view.pop("holder").close)
+                _view.clear()
+            raise
 
 
 def pictures_in(pdf: bytes) -> int:
