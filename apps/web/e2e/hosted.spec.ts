@@ -45,7 +45,6 @@ test('anyone runs on Knowsis’s Claude with no code or sign-in, and a saved own
   await expect(page.getByLabel('Writer model')).toBeDisabled();
   await expect(page.getByLabel('Writer model')).toHaveValue('anthropic|claude-sonnet-5-5');
   await expect(page.getByRole('button', { name: 'Choose how to connect' })).toHaveCount(0);
-  await page.screenshot({ path: `test-results/hosted-${test.info().project.name}.png`, fullPage: true });
 
   await send(page);
   expect(direct).toHaveLength(0);
