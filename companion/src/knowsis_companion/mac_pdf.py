@@ -9,6 +9,7 @@ from __future__ import annotations
 import itertools
 import json
 import re
+import shutil
 import tempfile
 import threading
 from collections import Counter
@@ -96,9 +97,10 @@ def on_main(act, wait: float = 30):
 _ended, _defining, _printing = None, threading.Lock(), set()
 
 
-def ended_delegate():
+def ended_delegate(folder: str):
     """A print operation's delegate that sets its `event` once the operation has run to its end (AppKit's own
-    callback): the file is whole then, and the operation has let go of its window."""
+    callback): the file is whole then, and the operation has let go of its window. A print its PDF has `left`, cut off
+    by the time limit, runs on: the delegate removes its `folder` then."""
     global _ended
     with _defining:  # Objective-C refuses a second class of the same name: two first PDFs at once would define two
         if _ended is None:
@@ -111,10 +113,12 @@ def ended_delegate():
                     self.success = bool(success)
                     self.event.set()
                     _printing.discard(self)
+                    if self.left:
+                        shutil.rmtree(self.folder, ignore_errors=True)
 
             _ended = KnowsisPrintEnded
     delegate = _ended.alloc().init()
-    delegate.event, delegate.success = threading.Event(), False
+    delegate.event, delegate.success, delegate.folder, delegate.left = threading.Event(), False, folder, False
     _printing.add(delegate)  # AppKit does not keep it, and a print cut off by the time limit calls it after the refusal
     return delegate
 
@@ -224,9 +228,9 @@ def make_pdf(html: str, base: str) -> bytes:
 
     def printed() -> bytes:
         """The page through WebKit's print operation, which paginates it."""
-        with tempfile.TemporaryDirectory(prefix="knowsis-pdf-") as folder:
+        ended = ended_delegate(folder := tempfile.mkdtemp(prefix="knowsis-pdf-"))
+        try:
             out = Path(folder, "page.pdf")
-            ended = ended_delegate()
 
             def print_it():
                 info = AppKit.NSPrintInfo.sharedPrintInfo().copy()
@@ -252,6 +256,12 @@ def make_pdf(html: str, base: str) -> bytes:
             if not ended.event.wait(max(1, end - time.monotonic())) or not ended.success or not out.exists():
                 raise PdfError("The PDF was not written. Try again.")
             return out.read_bytes()
+        finally:
+            # With its folder gone, a print that runs on fails, and AppKit shows "Print: Error while printing." over the App.
+            # `left` is set before the event is read, as the delegate sets the event before it reads `left`: one removes it.
+            ended.left = True
+            if ended.event.is_set():
+                shutil.rmtree(folder, ignore_errors=True)
 
     def whole(make, pictures: list) -> bytes:
         """What `make` answers once it holds the page's pictures. WebKit draws a large picture only from a copy decoded
