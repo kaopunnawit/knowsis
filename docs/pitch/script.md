@@ -7,7 +7,7 @@ The demo shows three live slices (docs/PLAN.md, decision 3): Handout ProMax with
 ## Before going on
 
 1. **Pre-run Jobs, on the pitch laptop, in the browser that will be shown.** A finished handout with its Flags still to review, a finished lecture (CVS EP.1) with a handout to check against, and one deck. A 98-minute lecture does not transcribe on stage, and a real handout run is not something to wait for there. Jobs live in that browser only: make them there, or move them with **Export ZIP** and **Import ZIP** in the Library.
-2. **Keys.** The Best quality Preset needs an Anthropic key and a Google key, each tested on AI connections so the row reads Connected. Judges who want to try it get a judge code.
+2. **Keys.** The website needs none: every Role runs on Claude through Knowsis's account, and a judge who wants to try it opens knowsis.vercel.app with no code. The Knowsis App uses your own keys: its Best quality Preset needs an Anthropic key and a Google key, each tested on AI connections so the row reads Connected.
 3. **The local slice** needs the PC with the GPU, Ollama running, and the Fully local Preset's models already downloaded. Home must read Ready on that Preset before the pitch.
 4. **Run it twice end to end** on that laptop, on the venue's network if possible, with a stopwatch.
 5. **The fallback** is the recording in `docs/pitch/recording/` (recorded replies, no sound) and the appendix slides. If a live step stalls for more than five seconds, say what it is doing, press Pause, and move to the pre-run Job.
@@ -45,5 +45,5 @@ The demo shows three live slices (docs/PLAN.md, decision 3): Handout ProMax with
 
 - **Does it work on a Mac?** Yes. The Knowsis App is a `.dmg` for Apple silicon, opened from Chrome, Edge or Firefox. Safari cannot reach the App, and that is not planned (#435).
 - **Can I use my subscription?** ChatGPT Plus or Pro, through the Knowsis App's official sign-in; the first real sign-in is still to be done (#61). Claude and Gemini plans cannot be used inside another app, so the Skill Pack runs the same Pipelines inside Claude Code or Gemini's own tools.
-- **Where does my lecture go?** With your own key, to the model provider you chose and nowhere else; lectures, handouts and Jobs are kept in your browser. In judge mode the request goes through Knowsis's own site to the provider. On the Fully local Preset nothing leaves the computer.
+- **Where does my lecture go?** On the website, through Knowsis's own site to Anthropic, on Knowsis's account; Knowsis stores and logs no lecture. In the Knowsis App with your own key, to the model provider you chose and nowhere else. Lectures, handouts and Jobs are kept in your browser. On the Fully local Preset nothing leaves the computer.
 - **What stops a wrong handout being published?** Publish and export open only when every high Flag has a decision, and the decision is logged under the reviewer's name.
