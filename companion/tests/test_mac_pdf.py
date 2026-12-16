@@ -70,6 +70,17 @@ def jpeg(rgb: tuple[int, int, int], width: int = 2400, height: int = 1600) -> st
     return f"data:image/jpeg;base64,{base64.b64encode(bytes(picture.representationUsingType_properties_(AppKit.NSBitmapImageFileTypeJPEG, {}))).decode()}"
 
 
+def png(rgba: tuple[int, int, int, int], width: int, height: int) -> str:
+    """A picture of one colour with transparency, as a data address."""
+    import AppKit
+
+    picture = AppKit.NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+        None, width, height, 8, 4, True, False, AppKit.NSDeviceRGBColorSpace, width * 4, 32
+    )
+    picture.bitmapData()[:] = bytes(rgba) * (width * height)
+    return f"data:image/png;base64,{base64.b64encode(bytes(picture.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, {}))).decode()}"
+
+
 def chars(text: str) -> Counter:
     """A text's letters, digits and signs as a PDF's text gives them back: no white space, invisible characters or
     combining marks (Thai vowel and tone marks among them), and ligatures undone."""
@@ -362,7 +373,7 @@ def test_a_pdf_found_short_of_a_picture_is_made_again(mac, monkeypatch, each):
 
     def first_short(pdf):
         looks.append(pdf)
-        return 0 if len(looks) == 1 else real(pdf)
+        return Counter() if len(looks) == 1 else real(pdf)
 
     monkeypatch.setattr(mac_pdf, "pictures_in", first_short)
     page = f'<style>@page {{ size: A4; margin: 0 }} .page {{ height: 297mm }}</style>{each.format(f"<img src={jpeg((220, 40, 40), 800, 450)!r} style=width:50%>")}'
@@ -413,17 +424,58 @@ def test_after_webkit_hung_on_a_pdf_the_next_pdf_is_made(mac, monkeypatch):
 def test_a_page_box_s_pictures_are_those_it_shows_and_a_transparent_one_is_one(mac):
     """The maker makes a page box's shot again until it holds the box's pictures: counting a transparent picture's mask as
     a picture would let a shot that lost another pass, and counting a hidden picture would refuse the PDF."""
-    import AppKit
-
     from knowsis_companion.mac_pdf import make_pdf, pictures_in
 
-    clear = AppKit.NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
-        None, 600, 400, 8, 4, True, False, AppKit.NSDeviceRGBColorSpace, 2400, 32
-    )
-    clear.bitmapData()[:] = bytes([40, 40, 220, 128]) * (600 * 400)
-    png = f"data:image/png;base64,{base64.b64encode(bytes(clear.representationUsingType_properties_(AppKit.NSBitmapImageFileTypePNG, {}))).decode()}"
-    page = f'<style>@page {{ size: A4; margin: 0 }}</style><div class="page"><img src="{png}"><img src="{jpeg((220, 40, 40), 600, 400)}"><img src="{jpeg((20, 220, 230), 600, 400)}" style="visibility: hidden"></div>'
-    assert pictures_in(on_the_main_loop(lambda: make_pdf(page, "http://127.0.0.1:9/"))) == 2
+    page = f'<style>@page {{ size: A4; margin: 0 }}</style><div class="page"><img src="{png((40, 40, 220, 128), 600, 400)}"><img src="{jpeg((220, 40, 40), 600, 400)}"><img src="{jpeg((20, 220, 230), 600, 400)}" style="visibility: hidden"></div>'
+    assert pictures_in(on_the_main_loop(lambda: make_pdf(page, "http://127.0.0.1:9/"))) == Counter({(400, 600): 2})
+
+
+def test_a_shot_that_lost_its_one_picture_is_made_again_though_a_background_pattern_is_an_image_too(mac, monkeypatch):
+    """WebKit writes a background's pattern as an image of the PDF (the handout's dotted notes, the spot test's dashes),
+    so a shot that lost a box's one picture held as many images as the box shows pictures, and passed."""
+    from knowsis_companion import mac_pdf
+
+    notes = '<div style="height: 20mm; background: radial-gradient(circle, #d4dbe4 .42pt, transparent .52pt) 2.5mm 4.5mm / 5mm 5mm"></div>'
+    page = f'<style>@page {{ size: A4; margin: 0 }} .page {{ height: 297mm }}</style><div class="page">{notes}PICTURE</div>'
+    real, looks = mac_pdf.pictures_in, []
+
+    def work():
+        lost = mac_pdf.make_pdf(page.replace("PICTURE", ""), "http://127.0.0.1:9/")  # what a shot that lost the picture holds
+
+        def first_lost(pdf):
+            looks.append(pdf)
+            return real(lost if len(looks) == 1 else pdf)
+
+        monkeypatch.setattr(mac_pdf, "pictures_in", first_lost)
+        return lost, mac_pdf.make_pdf(page.replace("PICTURE", f'<img src="{jpeg((220, 40, 40), 800, 450)}" style="width: 50%">'), "http://127.0.0.1:9/")
+
+    lost, pdf = on_the_main_loop(work)
+    assert re.search(rb"/Subtype\s*/Image\b", lost), "the pattern is no image of the PDF: this test shows nothing"
+    assert len(looks) >= 2 and colored_dots(pdf) > 1000
+
+
+@pytest.mark.parametrize("each", ['<div class="page">{}</div>', '<div style="break-after: page">{}</div>'], ids=["page boxes", "no page boxes"])
+@pytest.mark.parametrize("odd", ["two transparent pictures of one size", "the same bytes at two addresses", "no width", "scale(0)", "out of the page sideways"])
+def test_a_page_whose_pictures_coregraphics_writes_its_own_way_is_made(mac, monkeypatch, each, odd):
+    """These were refused every time, after the whole wait. CoreGraphics writes two transparent pictures of one size with
+    one mask between them (in a page box), and the same bytes once; a picture drawn at no size or out of the page draws
+    nothing. Each page also shows a picture of its own colour, which its PDF must hold."""
+    from knowsis_companion import mac_pdf
+
+    monkeypatch.setattr(mac_pdf, "WAIT", 5)
+    cyan = jpeg(COLORS["cyan"], 640, 400)
+    pictures, drawn = {
+        "two transparent pictures of one size": ([(png((*COLORS["magenta"], 255), 800, 450), ""), (png((*COLORS["cyan"], 255), 800, 450), "")], {"magenta", "cyan"}),
+        "the same bytes at two addresses": ([(cyan, ""), (cyan.replace("image/jpeg;", "image/jpeg;name=b;"), "")], {"cyan"}),
+        "no width": ([(cyan, "width: 0")], set()),
+        "scale(0)": ([(cyan, "transform: scale(0)")], set()),
+        "out of the page sideways": ([(cyan, "position: relative; left: 2000px")], set()),
+    }[odd]
+    shown = "".join(f'<div style="overflow: hidden"><img src="{src}" style="width: 30%; {style}"></div>' for src, style in pictures)
+    page = f'<style>@page {{ size: A4; margin: 0 }} .page {{ height: 297mm }}</style>{each.format(f"<p>x</p><img src={jpeg((220, 40, 40), 800, 450)!r} style=width:30%>{shown}")}'
+    pdf = on_the_main_loop(lambda: mac_pdf.make_pdf(page, "http://127.0.0.1:9/"))
+    colours = Counter(name for dot in dots(pdf, 0) for name, looks in LOOKS.items() if looks(*dot))
+    assert colored_dots(pdf) > 1000 and {name for name in ("magenta", "cyan") if colours[name] > 300} == drawn
 
 
 def test_a_page_box_as_wide_as_its_page_stays_inside_the_page_rule_s_margins(mac):

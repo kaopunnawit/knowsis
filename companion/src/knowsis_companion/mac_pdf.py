@@ -11,6 +11,7 @@ import json
 import re
 import tempfile
 import threading
+from collections import Counter
 from pathlib import Path
 
 PT = {"mm": 72 / 25.4, "cm": 72 / 2.54, "in": 72.0, "px": 0.75, "pt": 1.0}
@@ -21,18 +22,20 @@ WAIT = 120  # seconds a page has to load and print
 # a broken picture from one still being read: both can say they are complete and have no width yet.
 BROKEN = """await Promise.all([...document.images].map(p => p.decode().catch(() => { p.after(p.alt); p.style.display = 'none'; })));
   return true"""
-# How many pictures a part of the page shows, from `top` to `bottom`: its PDF must hold each. A picture shown twice is
-# one, and an SVG picture draws as shapes.
-PICTURES = """(e, top, bottom) => new Set([...e.querySelectorAll('img')].filter(i => { const p = i.getBoundingClientRect();
-  return i.naturalWidth && p.bottom > top && p.top < bottom && i.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-    && !/^data:image\\/svg|\\.svg([?#]|$)/i.test(i.currentSrc); }).map(i => i.currentSrc)).size"""
+# The pictures a part of the page draws, between `top` and `bottom` and `left` and `right`: its PDF must hold each, at its
+# size in pixels, the shorter side first. A picture shown twice, or under two addresses, is one; one drawn at no size or
+# out of the part is none; an SVG picture draws as shapes.
+PICTURES = """(e, top, bottom, left, right) => [...new Map([...e.querySelectorAll('img')].filter(i => { const p = i.getBoundingClientRect();
+  return i.naturalWidth && p.width && p.height && p.bottom > top && p.top < bottom && p.right > left && p.left < right
+    && i.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !/^data:image\\/svg|\\.svg([?#]|$)/i.test(i.currentSrc); })
+  .map(i => [i.currentSrc.replace(/^data:[^,]*,/, ''), [i.naturalWidth, i.naturalHeight].sort((a, b) => a - b)])).values()]"""
 # Where each page box of a page cut into pages (the deck's .pg, the handout's and the spot test's .page) is, in CSS
 # pixels, the links in it, from the box's corner, its pictures, and whether it holds more than it shows although the
 # Studio's fit placed it (the fit marks a box it could not place with data-overflow).
 BOXES = f"""JSON.stringify([...document.querySelectorAll('.pg, .page')].map(e => {{ const r = e.getBoundingClientRect();
   return [r.left + scrollX, r.top + scrollY, r.width, r.height, [...e.querySelectorAll('a[href^="http"]')].map(a => {{
     const l = a.getBoundingClientRect(); return [l.left - r.left, l.top - r.top, l.width, l.height, a.href]; }}),
-    ({PICTURES})(e, r.top, r.bottom), e.scrollHeight > e.clientHeight + 1 && !e.hasAttribute('data-overflow')]; }}))"""
+    ({PICTURES})(e, r.top, r.bottom, r.left, r.right), e.scrollHeight > e.clientHeight + 1 && !e.hasAttribute('data-overflow')]; }}))"""
 # The running footer that Chrome draws in an @page rule's bottom margin boxes (the deck's course line and "n / N") and
 # WebKit leaves out: a strip per page below the page's own, laid out by the page, each strip's two sides styled as the
 # rule's @bottom-left and @bottom-right boxes say.
@@ -250,11 +253,11 @@ def make_pdf(html: str, base: str) -> bytes:
                 raise PdfError("The PDF was not written. Try again.")
             return out.read_bytes()
 
-    def whole(make, pictures: int) -> bytes:
+    def whole(make, pictures: list) -> bytes:
         """What `make` answers once it holds the page's pictures. WebKit draws a large picture only from a copy decoded
         at the size it draws it at, and leaves out one that has none yet, which it decodes then: so a PDF short of a
         picture is made again."""
-        while pictures_in(pdf := make()) < pictures:
+        while Counter(map(tuple, pictures)) - pictures_in(pdf := make()):
             if time.monotonic() > end:
                 raise PdfError("A picture of the page did not come out in the PDF, so no PDF was made. Try again.")
             time.sleep(0.05)
@@ -291,7 +294,7 @@ def make_pdf(html: str, base: str) -> bytes:
             # Chrome's viewport for it is the paper inside its margins: the case sizes its pictures in vh.
             on_main(lambda: _view["holder"].setContentSize_(Foundation.NSMakeSize((width - left - right) / PT["px"], (height - top - bottom) / PT["px"])))
             ask(f"document.documentElement.style.zoom = {0.75 / 0.8}; true")
-            return whole(printed, int(ask(f"({PICTURES})(document.documentElement, -Infinity, Infinity)")))
+            return whole(printed, json.loads(ask(f"JSON.stringify(({PICTURES})(document.documentElement, -Infinity, Infinity, 0, innerWidth))")))
         except BaseException:
             if _view:  # a PDF that failed may leave its page or print operation mid-way: the next PDF makes a view of its own
                 from PyObjCTools import AppHelper
@@ -301,10 +304,13 @@ def make_pdf(html: str, base: str) -> bytes:
             raise
 
 
-def pictures_in(pdf: bytes) -> int:
-    """How many pictures a PDF that CoreGraphics wrote draws: it writes each once, and a picture's transparency as one
-    image more, which the first names as its /SMask."""
-    return len(re.findall(rb"/Subtype\s*/Image\b", pdf)) - len(re.findall(rb"/SMask\s+\d+\s+\d+\s+R", pdf))
+def pictures_in(pdf: bytes) -> Counter:
+    """The pictures a PDF that CoreGraphics wrote holds, by size in pixels, the shorter side first. It writes a picture
+    once, at its own size whatever the size it is drawn at, and its transparency as an image the picture names as its
+    /SMask, which is no picture; WebKit's own images (a background's pattern, a shadow) are rarely a picture's size."""
+    objects = re.findall(rb"(\d+) 0 obj\s*<<(.*?)>>\s*(?:stream|endobj)", pdf, re.S)
+    masks = set(re.findall(rb"/SMask\s+(\d+)\s+0\s+R", pdf))
+    return Counter(tuple(sorted(int(re.search(rb"/%s\s+(\d+)" % side, d)[1]) for side in (b"Width", b"Height"))) for n, d in objects if n not in masks and re.search(rb"/Subtype\s*/Image\b", d))
 
 
 def composed(sheets, width: float, height: float) -> bytes:
