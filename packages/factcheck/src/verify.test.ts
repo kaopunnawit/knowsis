@@ -103,6 +103,25 @@ describe('blind verifier', () => {
     expect(verdicts[0]).toMatchObject({ claimId: 'claim.say', verdict: 'contradicted' });
   });
 
+  it('never gives "-1.say" the Verdict that the verifier wrote for "claim-1.say: text"', async () => {
+    const pair: Claim[] = [{ ...claims[0]!, id: 'claim-1.say' }, { ...claims[1]!, id: '-1.say' }];
+    const gateway = recordedGateway({
+      'factcheck.evidence': () => ({ verdicts: [{ claim: `claim-1.say: ${claims[0]!.text}`, verdict: 'supported', rationale: 'Page 31 says so.', quote: null, fix: null }] }),
+    });
+    const { verdicts } = await verifyClaims(gateway, { groups: [{ claims: pair, pages }], outside: [] });
+    expect(verdicts.map((v) => [v.claimId, v.verdict])).toEqual([['claim-1.say', 'supported'], ['-1.say', 'uncertain']]);
+    expect(verdicts[1]!.rationale).toBe('The verifier returned no verdict for this claim.');
+  });
+
+  it('reads "claim.say: text" as the Verdict of the claim whose own id is "claim.say"', async () => {
+    const own: Claim = { ...claims[0]!, id: 'claim.say' };
+    const gateway = recordedGateway({
+      'factcheck.evidence': () => ({ verdicts: [{ claim: `claim.say: ${own.text}`, verdict: 'contradicted', rationale: 'The page says otherwise.', quote: null, fix: null }] }),
+    });
+    const { verdicts } = await verifyClaims(gateway, { groups: [{ claims: [own], pages }], outside: [] });
+    expect(verdicts[0]).toMatchObject({ claimId: 'claim.say', verdict: 'contradicted' });
+  });
+
   it('marks a claim the verifier skipped as uncertain', async () => {
     const gateway = recordedGateway({ 'factcheck.evidence': () => ({ verdicts: [] }) });
     const { verdicts } = await verifyClaims(gateway, { groups: [{ claims: claims.slice(0, 1), pages }], outside: [] });
