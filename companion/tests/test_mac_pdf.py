@@ -563,17 +563,25 @@ import AppKit
 from test_mac_pdf import jpeg, on_the_main_loop
 from knowsis_companion import mac_pdf
 AppKit.NSAlert.runModal = lambda alert: print("alert:", alert.informativeText()) or 1000  # said here, never shown
+in_time = mac_pdf.ended_delegate
 picture = jpeg((230, 20, 230), 1600, 900)
 long = "<style>@page { size: A4; margin: 10mm }</style>" + "".join(f"<h2>{n}</h2><p>{'Lorem ipsum dolor sit amet. ' * 120}</p><img src='{picture}' style='width: 80%'>" for n in range(700))
+class OutOfTime:  # a print's event whose wait gives up at once: the print is cut off as it starts, on a Mac of any speed
+    def __init__(self, event):
+        self.set, self.is_set, self.wait = event.set, event.is_set, lambda timeout=None: False
+def out_of_time(folder):
+    delegate = in_time(folder)
+    delegate.event = OutOfTime(delegate.event)
+    return delegate
 def work():
     mac_pdf.make_pdf("<p>first</p>", "http://127.0.0.1:9/")
-    mac_pdf.WAIT = 1
+    mac_pdf.ended_delegate = out_of_time
     try:
         mac_pdf.make_pdf(long, "http://127.0.0.1:9/")
         print("not cut off")
     except mac_pdf.PdfError as error:
         print("refused:", error, "| prints held", len(mac_pdf._printing))
-    mac_pdf.WAIT = 120
+    mac_pdf.ended_delegate = in_time
     for _ in range(2):
         mac_pdf.make_pdf("<p>next</p>", "http://127.0.0.1:9/")
     end = time.monotonic() + 60
@@ -597,6 +605,19 @@ def test_a_print_cut_off_by_the_time_limit_is_refused_and_the_app_lives_on_with_
     assert run.returncode == 0, f"the process died ({run.returncode}): {run.stderr[-500:]}"
     assert run.stdout.splitlines() == ["refused: The PDF was not written. Try again. | prints held 1", "held 0 alerts 0", "lived"]
     assert not list(tmp_path.glob("knowsis-pdf-*"))
+
+
+@pytest.mark.parametrize("left", [False, True], ids=["its PDF still reads it", "its PDF was refused"])
+def test_a_print_that_ended_removes_its_folder_only_when_its_pdf_has_left_it(mac, tmp_path, left):
+    """AppKit's call of the delegate, made here: a print that ended in time leaves its folder to the maker, which reads
+    the file next; one whose PDF was refused removes it."""
+    from knowsis_companion.mac_pdf import _printing, ended_delegate
+
+    (tmp_path / "page.pdf").write_bytes(b"%PDF")
+    delegate = ended_delegate(str(tmp_path))
+    delegate.left = left
+    delegate.printOperationDidRun_success_contextInfo_(None, True, None)
+    assert delegate.event.is_set() and delegate not in _printing and (tmp_path / "page.pdf").exists() is not left
 
 
 def test_a_printed_pdf_leaves_no_folder_behind(mac, monkeypatch, tmp_path):

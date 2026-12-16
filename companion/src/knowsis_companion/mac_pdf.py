@@ -258,6 +258,7 @@ def make_pdf(html: str, base: str) -> bytes:
             return out.read_bytes()
         finally:
             # With its folder gone, a print that runs on fails, and AppKit shows "Print: Error while printing." over the App.
+            # `left` is set before the event is read, as the delegate sets the event before it reads `left`: one removes it.
             ended.left = True
             if ended.event.is_set():
                 shutil.rmtree(folder, ignore_errors=True)
