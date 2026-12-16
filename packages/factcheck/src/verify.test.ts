@@ -50,6 +50,39 @@ describe('blind verifier', () => {
     expect(verdicts.map((v) => [v.claimId, v.verdict])).toEqual([['t1.s1.b1', 'supported'], ['t1.s1.b2', 'contradicted']]);
   });
 
+  // Claude Sonnet writes the id with the claim text after it, and the second ask repeats the habit.
+  it('reads a Verdict whose id the verifier wrote with the claim text after it', async () => {
+    const gateway = recordedGateway({
+      'factcheck.evidence': () => ({ verdicts: [
+        { claim: `t1.s1.b1: ${claims[0]!.text}`, verdict: 'supported', rationale: 'Page 31 says so.', quote: null, fix: null },
+        { claim: `claim t1.s1.b2: ${claims[1]!.text}`, verdict: 'contradicted', rationale: 'Page 34 names ALA dehydratase.', quote: null, fix: null },
+      ] }),
+    });
+    const { verdicts } = await verifyClaims(gateway, { groups: [{ claims, pages }], outside: [] });
+    expect(verdicts.map((v) => [v.claimId, v.verdict])).toEqual([['t1.s1.b1', 'supported'], ['t1.s1.b2', 'contradicted']]);
+  });
+
+  it('reads a Verdict whose claim text after the id holds ": " itself', async () => {
+    const quiz: Claim = { id: 'q2.o.0', text: 'Question: Cause? Answer: Embolism', citations: [cite(31)], outsideKnowledge: false };
+    const gateway = recordedGateway({
+      'factcheck.evidence': () => ({ verdicts: [{ claim: `q2.o.0: ${quiz.text}`, verdict: 'unsupported', rationale: 'Page 31 does not name a cause.', quote: null, fix: null }] }),
+    });
+    const { verdicts } = await verifyClaims(gateway, { groups: [{ claims: [quiz], pages }], outside: [] });
+    expect(verdicts.map((v) => [v.claimId, v.verdict])).toEqual([['q2.o.0', 'unsupported']]);
+  });
+
+  it('never gives a claim the Verdict of another whose id starts with its id', async () => {
+    const lines: Claim[] = [{ ...claims[0]!, id: 'A-C1.l1' }, { ...claims[1]!, id: 'A-C1.l10' }];
+    const gateway = recordedGateway({
+      'factcheck.evidence': () => ({ verdicts: [
+        { claim: `A-C1.l10: ${claims[1]!.text}`, verdict: 'contradicted', rationale: 'Page 34 names ALA dehydratase.', quote: null, fix: null },
+        { claim: `A-C1.l1: ${claims[0]!.text}`, verdict: 'supported', rationale: 'Page 31 says so.', quote: null, fix: null },
+      ] }),
+    });
+    const { verdicts } = await verifyClaims(gateway, { groups: [{ claims: lines, pages }], outside: [] });
+    expect(verdicts.map((v) => [v.claimId, v.verdict])).toEqual([['A-C1.l1', 'supported'], ['A-C1.l10', 'contradicted']]);
+  });
+
   it('keeps the most severe Verdict when the verifier answers one claim twice', async () => {
     const gateway = recordedGateway({
       'factcheck.evidence': [{ verdicts: [
