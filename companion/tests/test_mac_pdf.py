@@ -352,6 +352,64 @@ def test_every_large_picture_is_in_the_pdf_every_time(mac, each):
     assert [[colored_dots(pdf, n) > 1000 for n in range(3)] for pdf in pdfs] == [[True] * 3] * 3
 
 
+@pytest.mark.parametrize("each", ['<div class="page">{}</div>', '<div style="break-after: page">{}</div>'], ids=["page boxes", "no page boxes"])
+def test_a_pdf_found_short_of_a_picture_is_made_again(mac, monkeypatch, each):
+    """WebKit's race above does not come on demand: here the maker's first look at what it made finds no picture, as
+    it finds in a PDF made before WebKit decoded it."""
+    from knowsis_companion import mac_pdf
+
+    real, looks = mac_pdf.pictures_in, []
+
+    def first_short(pdf):
+        looks.append(pdf)
+        return 0 if len(looks) == 1 else real(pdf)
+
+    monkeypatch.setattr(mac_pdf, "pictures_in", first_short)
+    page = f'<style>@page {{ size: A4; margin: 0 }} .page {{ height: 297mm }}</style>{each.format(f"<img src={jpeg((220, 40, 40), 800, 450)!r} style=width:50%>")}'
+    pdf = on_the_main_loop(lambda: mac_pdf.make_pdf(page, "http://127.0.0.1:9/"))
+    assert len(looks) >= 2 and colored_dots(pdf) > 1000
+
+
+def test_the_maker_s_page_counts_as_shown_after_it_loaded(mac):
+    """Hidden, the maker's page dropped to background priority some 2 s after it loaded, and a busy Mac then gave it no
+    time. WebKit tells the page whether it counts as shown."""
+    from knowsis_companion import mac_pdf
+
+    def work():
+        mac_pdf.make_pdf('<div class="page">x</div>', "http://127.0.0.1:9/")
+        time.sleep(3)
+        got, box = threading.Event(), {}
+        mac_pdf.on_main(lambda: mac_pdf._view["web"].evaluateJavaScript_completionHandler_("document.visibilityState", lambda v, e: box.update(v=v) or got.set()))
+        got.wait(5)
+        return box.get("v")
+
+    assert on_the_main_loop(work) == "visible"
+
+
+def test_after_webkit_hung_on_a_pdf_the_next_pdf_is_made(mac, monkeypatch):
+    """A PDF that failed may leave the maker's view mid-way: with its web process hung (stopped here), a view kept
+    refused every PDF after it, so the maker makes a view of its own after a failure."""
+    import os
+    import signal
+
+    from knowsis_companion import mac_pdf
+
+    monkeypatch.setattr(mac_pdf, "WAIT", 3)
+
+    def work():
+        mac_pdf.make_pdf("<p>x", "http://127.0.0.1:9/")
+        hung = mac_pdf.on_main(lambda: mac_pdf._view["web"]._webProcessIdentifier())
+        os.kill(hung, signal.SIGSTOP)
+        try:
+            with pytest.raises(mac_pdf.PdfError):
+                mac_pdf.make_pdf('<div class="page">A</div>', "http://127.0.0.1:9/")
+            return [mac_pdf.make_pdf(f'<div class="page">{n}</div>', "http://127.0.0.1:9/") for n in "BC"]
+        finally:
+            os.kill(hung, signal.SIGCONT)
+
+    assert [pdf_pages(pdf)[0][0].strip() for pdf in on_the_main_loop(work)] == ["B", "C"]
+
+
 def test_a_page_box_s_pictures_are_those_it_shows_and_a_transparent_one_is_one(mac):
     """The maker makes a page box's shot again until it holds the box's pictures: counting a transparent picture's mask as
     a picture would let a shot that lost another pass, and counting a hidden picture would refuse the PDF."""
