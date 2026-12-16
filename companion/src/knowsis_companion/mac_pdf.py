@@ -281,6 +281,13 @@ def make_pdf(html: str, base: str) -> bytes:
         # shrinks it to the paper: 1px prints as 0.8pt, where Chrome prints 0.75pt. A zoom of the page makes up for it.
         ask(f"document.documentElement.style.zoom = {0.75 / 0.8}; true")
         return whole(printed, int(ask(f"({PICTURES})(document.documentElement, -Infinity, Infinity)")))
+    except BaseException:
+        if _view:  # a PDF that failed may leave its page or print operation mid-way: the next PDF makes a view of its own
+            from PyObjCTools import AppHelper
+
+            AppHelper.callAfter(_view.pop("holder").close)
+            _view.clear()
+        raise
     finally:
         _making.release()
 
