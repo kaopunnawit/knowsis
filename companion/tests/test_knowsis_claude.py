@@ -121,7 +121,10 @@ def test_answers_only_a_page_of_knowsis_and_sends_nothing_on_for_any_other(metho
         return httpx.Response(200, json={"provider": "anthropic"})
 
     c = app_with(site)
-    ask = lambda headers: c.request(method, path, content=json.dumps(ASK), headers=headers)  # noqa: E731
+
+    def ask(headers):
+        return c.request(method, path, content=json.dumps(ASK), headers=headers)
+
     # Another website, a program with no origin, and an image or form on any page: refused before anything goes out.
     assert ask({"Origin": "https://evil.example"}).status_code == 403
     assert ask({}).status_code == 403
