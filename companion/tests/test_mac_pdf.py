@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -344,7 +345,7 @@ def test_two_first_pdfs_at_once_each_get_the_print_operation_s_delegate(mac):
     """The App's first two PDFs of pages with no boxes (lecture notes and a case) may start together, on two threads."""
     first = (
         "import threading\nfrom knowsis_companion.mac_pdf import ended_delegate\nstart, errors = threading.Barrier(2), []\n"
-        "def made():\n    start.wait()\n    try:\n        ended_delegate()\n    except Exception as error:\n        errors.append(repr(error))\n"
+        "def made():\n    start.wait()\n    try:\n        ended_delegate('')\n    except Exception as error:\n        errors.append(repr(error))\n"
         "both = [threading.Thread(target=made) for _ in range(2)]\nfor t in both: t.start()\nfor t in both: t.join()\nprint(errors)"
     )
     assert subprocess.run([sys.executable, "-c", first], capture_output=True, text=True, check=True).stdout.strip() == "[]"
@@ -553,3 +554,101 @@ def test_the_app_makes_pdf_after_pdf_each_of_its_own_page(mac):
 
     pdfs = on_the_main_loop(lambda: [make_pdf(f'<div class="page">PAGE {n}</div>', "http://127.0.0.1:9/") for n in range(70)])
     assert [pdf_pages(pdf)[0][0].strip() for pdf in pdfs] == [f"PAGE {n}" for n in range(70)]
+
+
+CUT_OFF = """
+import sys, time
+sys.path.insert(0, "tests")
+import AppKit
+from test_mac_pdf import jpeg, on_the_main_loop
+from knowsis_companion import mac_pdf
+AppKit.NSAlert.runModal = lambda alert: print("alert:", alert.informativeText()) or 1000  # said here, never shown
+picture = jpeg((230, 20, 230), 1600, 900)
+long = "<style>@page { size: A4; margin: 10mm }</style>" + "".join(f"<h2>{n}</h2><p>{'Lorem ipsum dolor sit amet. ' * 120}</p><img src='{picture}' style='width: 80%'>" for n in range(700))
+def work():
+    mac_pdf.make_pdf("<p>first</p>", "http://127.0.0.1:9/")
+    mac_pdf.WAIT = 1
+    try:
+        mac_pdf.make_pdf(long, "http://127.0.0.1:9/")
+        print("not cut off")
+    except mac_pdf.PdfError as error:
+        print("refused:", error, "| prints held", len(mac_pdf._printing))
+    mac_pdf.WAIT = 120
+    for _ in range(2):
+        mac_pdf.make_pdf("<p>next</p>", "http://127.0.0.1:9/")
+    end = time.monotonic() + 60
+    while mac_pdf._printing and time.monotonic() < end:  # the cut-off print runs on to its end
+        time.sleep(0.1)
+    time.sleep(1)
+    print("held", len(mac_pdf._printing), "alerts", mac_pdf.on_main(lambda: sum("Alert" in w.className() for w in AppKit.NSApp.windows())))
+on_the_main_loop(work)
+print("lived")
+"""
+
+
+def test_a_print_cut_off_by_the_time_limit_is_refused_and_the_app_lives_on_with_no_alert(mac, tmp_path):
+    """A print cut off by the time limit runs on. AppKit calls its delegate when it ends and does not keep it: a freed
+    one crashed the App, so the maker holds it until then. With the print's folder gone by then, AppKit showed "Print:
+    Error while printing." over the App. In a process of its own, so that a crash is an exit code; an alert is printed
+    there, not shown."""
+    run = subprocess.run(
+        [sys.executable, "-c", CUT_OFF], capture_output=True, text=True, timeout=300, cwd=REPO / "companion", env={**os.environ, "TMPDIR": str(tmp_path)}
+    )
+    assert run.returncode == 0, f"the process died ({run.returncode}): {run.stderr[-500:]}"
+    assert run.stdout.splitlines() == ["refused: The PDF was not written. Try again. | prints held 1", "held 0 alerts 0", "lived"]
+    assert not list(tmp_path.glob("knowsis-pdf-*"))
+
+
+def test_a_printed_pdf_leaves_no_folder_behind(mac, monkeypatch, tmp_path):
+    import tempfile
+
+    from knowsis_companion.mac_pdf import make_pdf
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    assert on_the_main_loop(lambda: make_pdf("<p>notes</p>", "http://127.0.0.1:9/")).startswith(b"%PDF")
+    assert not list(tmp_path.glob("knowsis-pdf-*"))
+
+
+def test_pdfs_asked_at_once_each_hold_their_own_page(mac):
+    """The maker has one web view: requests at once take turns."""
+    from knowsis_companion.mac_pdf import PdfError, make_pdf
+
+    def work():
+        make_pdf("<p>first</p>", "http://127.0.0.1:9/")
+        first_words = {}
+
+        def one(word: str):
+            try:
+                first_words[word] = pdf_pages(make_pdf(f'<div class="page">{word}</div>' * 30, "http://127.0.0.1:9/"))[0][0].strip()
+            except PdfError as error:
+                first_words[word] = str(error)
+
+        asked = [threading.Thread(target=one, args=(word,)) for word in ("ALPHA", "BRAVO", "CHARLIE")]
+        for thread in asked:
+            thread.start()
+        for thread in asked:
+            thread.join(120)
+        return first_words
+
+    assert on_the_main_loop(work) == {"ALPHA": "ALPHA", "BRAVO": "BRAVO", "CHARLIE": "CHARLIE"}
+
+
+@pytest.mark.parametrize("each", ['<div class="page">{}</div>', "{}"], ids=["page boxes", "no page boxes"])
+def test_a_picture_turned_by_its_exif_is_made(mac, monkeypatch, each):
+    """The page says an EXIF-turned picture's size as it is shown; CoreGraphics writes it as it is stored."""
+    import Foundation
+    import Quartz
+
+    from knowsis_companion import mac_pdf
+
+    stored = base64.b64decode(jpeg(COLORS["magenta"], 1200, 800).split(",", 1)[1])
+    source = Quartz.CGImageSourceCreateWithData(Foundation.NSData.dataWithBytes_length_(stored, len(stored)), None)
+    out = Foundation.NSMutableData.data()
+    turned = Quartz.CGImageDestinationCreateWithData(out, "public.jpeg", 1, None)
+    Quartz.CGImageDestinationAddImageFromSource(turned, source, 0, {Quartz.kCGImagePropertyOrientation: 6})
+    Quartz.CGImageDestinationFinalize(turned)
+    picture = "data:image/jpeg;base64," + base64.b64encode(bytes(out)).decode()
+    monkeypatch.setattr(mac_pdf, "WAIT", 5)
+    page = "<style>@page { size: A4; margin: 0 } .page { height: 297mm }</style>" + each.format(f'<img src="{picture}" style="width: 200px">')
+    pdf = on_the_main_loop(lambda: mac_pdf.make_pdf(page, "http://127.0.0.1:9/"))
+    assert sum(1 for dot in dots(pdf, 0) if LOOKS["magenta"](*dot)) > 300
