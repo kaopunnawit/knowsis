@@ -43,6 +43,13 @@ describe('the steps on Knowsis’s Claude, where there is nothing to connect', (
       expect(START.map(shown)).toEqual(START);
     }
     hosted.state = 'on';
-    expect(HOW.deck.slice(1).map(shown)).toEqual(HOW.deck.slice(1));
+    const plain = HOW.deck.filter((step) => !step.hosted);
+    expect(plain.map(shown)).toEqual(plain);
+  });
+
+  it('say the checker is Claude too, and no step says another AI family', () => {
+    hosted.state = 'on';
+    for (const step of [...HOW.lecture, ...HOW.deck, ...HOW.handout, ...START].map(shown)) expect(step.text, step.title).not.toMatch(/another AI family/);
+    for (const pillar of ['deck', 'handout'] as const) expect(HOW[pillar].map(shown).map((step) => step.text).join(' '), pillar).toMatch(/the checker is Claude too, the same AI family as the writer/);
   });
 });
