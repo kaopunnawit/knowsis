@@ -90,7 +90,7 @@ def on_main(act, wait: float = 30):
     return box.get("value")
 
 
-_ended, _defining = None, threading.Lock()
+_ended, _defining, _printing = None, threading.Lock(), set()
 
 
 def ended_delegate():
@@ -107,10 +107,12 @@ def ended_delegate():
                 def printOperationDidRun_success_contextInfo_(self, operation, success, context):
                     self.success = bool(success)
                     self.event.set()
+                    _printing.discard(self)
 
             _ended = KnowsisPrintEnded
     delegate = _ended.alloc().init()
     delegate.event, delegate.success = threading.Event(), False
+    _printing.add(delegate)  # AppKit does not keep it, and a print cut off by the time limit calls it after the refusal
     return delegate
 
 
