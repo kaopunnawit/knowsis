@@ -8,7 +8,7 @@ import { pullModel } from './pull.ts';
 import { recordedGateway } from './recorded.ts';
 
 type Seen = { url: string; headers: Record<string, string>; body: unknown };
-type Reply = { status?: number; json: unknown } | 'network-error';
+type Reply = { status?: number; json: unknown; headers?: Record<string, string> } | 'network-error';
 
 function fakeFetch(reply: (request: Seen) => Reply) {
   const seen: Seen[] = [];
@@ -22,7 +22,7 @@ function fakeFetch(reply: (request: Seen) => Reply) {
     if (answer === 'network-error') throw new TypeError('Failed to fetch');
     return new Response(JSON.stringify(answer.json), {
       status: answer.status ?? 200,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...answer.headers },
     });
   };
   return { fetch: fetch as typeof globalThis.fetch, seen };
@@ -1446,6 +1446,40 @@ describe('Knowsis’s Claude', () => {
     const error = await createGateway({ connections: hosted, roles, fetch }).generate(request).catch((e: unknown) => e);
     expect(seen).toHaveLength(1);
     expect(error).toMatchObject({ problem: 'no-credit', provider: 'anthropic', message: 'Knowsis’s Claude cannot take requests right now. Try again later.' });
+  });
+
+  describe('a 429', () => {
+    afterEach(() => void vi.useRealTimers());
+    const spendLimit = { type: 'error', error: { type: 'rate_limit_error', message: 'You have reached your specified workspace API usage limits.', details: { error_code: 'enforced_spend_limit_reached' } } };
+    const ordinary = { type: 'error', error: { type: 'rate_limit_error', message: 'This request would exceed your rate limit.' } };
+    /** One request on Knowsis's Claude, with every retry's wait run at once. */
+    const ask = async (fetch: typeof globalThis.fetch) => {
+      vi.stubGlobal('location', { origin: 'https://knowsis.vercel.app' });
+      vi.useFakeTimers();
+      const outcome = createGateway({ connections: hosted, roles, fetch }).generate(request).then((a) => a.data, (e: unknown) => e);
+      await vi.runAllTimersAsync();
+      return outcome;
+    };
+
+    it('that says the Console spend limit is reached is not retried, and says the spending limit', async () => {
+      const { fetch, seen } = fakeFetch(() => ({ status: 429, json: spendLimit }));
+      const outcome = await ask(fetch);
+      expect(seen).toHaveLength(1);
+      expect(outcome).toMatchObject({ problem: 'no-credit', provider: 'anthropic', message: 'Knowsis’s Claude has reached its spending limit for now. Try again later.' });
+    });
+
+    it('with a retry-after is still waited out, and the answer comes', async () => {
+      const { fetch, seen } = fakeFetch((s) => (seen.length === 1 ? { status: 429, json: ordinary, headers: { 'retry-after': '2' } } : { json: claude(json(topic)) }));
+      expect(await ask(fetch)).toEqual(topic);
+      expect(seen).toHaveLength(2);
+    });
+
+    it('whose body is not JSON is not the spending limit', async () => {
+      let sent = 0;
+      const fetch = (async () => (sent++, new Response('Too Many Requests', { status: 429, headers: { 'content-type': 'text/plain' } }))) as typeof globalThis.fetch;
+      expect(await ask(fetch)).toMatchObject({ problem: 'rate-limit' });
+      expect(sent).toBe(3);
+    });
   });
 });
 
