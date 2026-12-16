@@ -743,7 +743,7 @@ describe('automaticRoles: models the catalog does not know, by their checks, dri
     }
     // The walk asked models, so a picture that never went anywhere did not pass it by accident.
     expect(requests).toBeGreaterThan(10_000);
-  }, 120_000);
+  }, 600_000); // about 400,000 requests: a minute on a quiet machine, and past two on a busy one, where it failed a landing by time alone
 
   it('the plan lists only a model the catalog does not know, and a Claude key wrote a Claim after the plan refused: the check goes to the plan model with a picture only after its check saw it read one', async () => {
     const connections = { chatgpt: { baseURL: PLAN }, anthropic: { apiKey: 'test' } };
