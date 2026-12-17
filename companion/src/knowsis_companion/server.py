@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO, Callable
 
+import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
@@ -32,7 +33,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
-from . import __version__, chatgpt_api, hardware, sources
+from . import __version__, chatgpt_api, hardware, knowsis_claude, sources
 from .asr import BACKENDS, AsrOptions, Segment, resolve_backend, whisper_cpp_variants
 from .chatgpt import ChatGPT, SignInError, Unavailable
 from .models import DEFAULT_PROMPT
@@ -113,8 +114,9 @@ def remove(folder: Path, waits: tuple[float, ...] = (0.2, 1, 3, 10)) -> None:
 in_use: dict[Path, threading.Event] = {}
 
 
-# The ChatGPT plan requests being answered for the Studio, from the request's arrival until its answer has been sent.
-# A plan request can run for many minutes and the Studio never retries it, so the Knowsis App updates only between them.
+# The ChatGPT plan and Knowsis's Claude requests being answered for the Studio, from the request's arrival until its
+# answer has been sent. A model request can run for many minutes and the Studio never retries it, so the Knowsis App
+# updates only between them.
 answering: set[object] = set()
 
 
@@ -211,8 +213,10 @@ def create_app(
     chatgpt: ChatGPT | None = None,
     port: int = PORT,
     studio: Path | None = None,
+    site: httpx.AsyncClient | None = None,
 ) -> FastAPI:
-    """`studio`: a built Studio's folder (pnpm build:app), served at the root; without one the root answers 404."""
+    """`studio`: a built Studio's folder (pnpm build:app), served at the root; without one the root answers 404.
+    `site`: the client for knowsis.vercel.app, where Knowsis's Claude runs (knowsis_claude.py); replaced in tests."""
     # No /docs, /redoc or /openapi.json: FastAPI's own pages load scripts from a CDN, and a page at this address is trusted.
     app = FastAPI(title="Knowsis Companion", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     # OpenAI sends the browser back to 127.0.0.1 by number, never to "localhost".
@@ -390,16 +394,16 @@ def create_app(
         return {"signedIn": False, "revoked": signin.sign_out()}
 
     async def from_knowsis(request: Request) -> None:
-        # The two routes below spend the person's ChatGPT plan, so they answer only a page of Knowsis. A request that
+        # The routes below spend a ChatGPT plan or Knowsis's Claude, so they answer only a page of Knowsis. A request that
         # names no origin (a program on this computer, or an image or a link on any page) is refused here, unlike on
         # the rest of the Companion, unless the browser says it comes from a page at this same address: a browser
         # names no origin on a GET to a page's own address, and Sec-Fetch-Site is a header no page can set. The Host
-        # check above keeps a rebound domain's pages out. This check and the two routes are async: they never wait in
+        # check above keeps a rebound domain's pages out. This check and these routes are async: they never wait in
         # the thread pool that /health and the other routes need.
         origin = request.headers.get("origin")
         same_page = origin is None and request.headers.get("sec-fetch-site") == "same-origin"
         if origin not in allowed and not same_page:
-            raise chatgpt_api.Refused(403, "Only Knowsis Studio may use the ChatGPT sign-in for AI through the Companion.")
+            raise chatgpt_api.Refused(403, "Only Knowsis Studio may use the Companion for AI.")
 
     @app.exception_handler(chatgpt_api.Refused)
     async def refused(request: Request, error: chatgpt_api.Refused) -> JSONResponse:
@@ -430,6 +434,16 @@ def create_app(
     @app.get("/chatgpt/v1/models", dependencies=[Depends(from_knowsis)])
     async def chatgpt_models(request: Request) -> dict:
         return await chatgpt_api.models(signin, request)
+
+    claude = site or httpx.AsyncClient(base_url=knowsis_claude.SITE, timeout=knowsis_claude.WAIT)
+
+    @app.get("/api/hosted", dependencies=[Depends(from_knowsis)])
+    async def hosted(request: Request):
+        return await knowsis_claude.pass_on(claude, request, "/api/hosted", answering)
+
+    @app.post("/api/anthropic/messages", dependencies=[Depends(from_knowsis)])
+    async def claude_messages(request: Request):
+        return await knowsis_claude.pass_on(claude, request, "/api/anthropic/messages", answering)
 
     if studio is not None:
         # Last, so every route above answers first. StaticFiles answers no path that leads out of the folder.

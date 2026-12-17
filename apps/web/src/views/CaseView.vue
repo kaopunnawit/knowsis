@@ -7,13 +7,13 @@ import MadeWith from '../components/MadeWith.vue';
 import PublishDialog from '../components/PublishDialog.vue';
 import RunControls from '../components/RunControls.vue';
 import RunProgress from '../components/RunProgress.vue';
-import { gateway } from '../ai.ts';
+import { gateway, knowsisClaudeRuns } from '../ai.ts';
 import { casePage, casePdfHtml, caseRepoName, caseSiteFiles, caseUrl, checkCasePdfSize } from '../cases.ts';
 import { errorText } from '../errors.ts';
 import { COURSE_NOTICE, download, openPage, printCasePdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listCases, opened, putFile, saveCase, showing, updateJob } from '../jobs.ts';
-import { HOSTED_ROUTE, hosted, hostedOn } from '../hosted.ts';
+import { HOSTED_ROUTE, hosted } from '../hosted.ts';
 import { numbersLine } from '../numbers.ts';
 import { renderPdf } from '../pdf.ts';
 import { githubLogin, pagesUrl, publishToPages, publishing, siteZip } from '../publish.ts';
@@ -302,7 +302,7 @@ function downloadZip() {
   <section v-if="!job || starting" class="sheet pad start" aria-labelledby="case-start-h" @input="acted = true">
     <h2 id="case-start-h">Start from your case and course files</h2>
     <p class="muted">Each PDF is drawn in this browser.
-      <template v-if="hostedOn">On this website the PDFs and their pages {{ HOSTED_ROUTE }}. Personal details are never entered here.</template>
+      <template v-if="knowsisClaudeRuns">With Knowsis’s Claude the PDFs and their pages {{ HOSTED_ROUTE }}. Personal details are never entered here.</template>
       <template v-else-if="hosted.state !== 'checking'">The files stay on this device; personal details are never entered here.</template>
     </p>
     <label class="field"><span>Course or activity</span><input v-model="course" class="select" placeholder="CVS I · Case 4" :disabled="running" /></label>

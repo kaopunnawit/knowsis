@@ -392,6 +392,19 @@ function servedByProviderFallback(metadata: unknown): string | undefined {
 const HOSTED_LIMIT = 4_400_000;
 
 /**
+ * Anthropic's 429 for a Console spend limit: it names `enforced_spend_limit_reached` in `error.details.error_code` and sets no
+ * retry-after, and retries fail until access resumes. A body that is not JSON is not this case.
+ */
+async function spendLimitReached(response: Response): Promise<boolean> {
+  try {
+    const body = (await response.clone().json()) as { error?: { details?: { error_code?: unknown } } } | null;
+    return body?.error?.details?.error_code === 'enforced_spend_limit_reached';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Knowsis's Claude: requests go to Knowsis's own /api/anthropic function, which adds Knowsis's key on the server. The
  * browser sends a placeholder key and no browser-access header.
  */
@@ -407,6 +420,7 @@ function hosted(fetch = globalThis.fetch) {
       const response = await fetch(input, init);
       // A refusal of Knowsis's own key or account is not the person's to fix, so `explain` must not tell them to add a key.
       if ([401, 402, 403].includes(response.status)) throw new GatewayError('no-credit', 'Knowsis’s Claude cannot take requests right now. Try again later.', 'anthropic');
+      if (response.status === 429 && (await spendLimitReached(response))) throw new GatewayError('no-credit', 'Knowsis’s Claude has reached its spending limit for now. Try again later.', 'anthropic');
       return response;
     },
   };

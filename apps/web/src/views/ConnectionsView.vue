@@ -16,12 +16,11 @@ import {
 import type { Role } from '@knowsis/core';
 import { computed, reactive, ref, watch } from 'vue';
 import LocalReport from '../components/LocalReport.vue';
-import { AUTOMATIC, KNOWSIS_CLAUDE, ai, asking, automatic, automaticRunsOn, choosePreset, preset, roles } from '../ai.ts';
+import { AUTOMATIC, KNOWSIS_CLAUDE, ai, asking, automatic, automaticRunsOn, choosePreset, knowsisClaudeRuns, preset, roles } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, readPlan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
-import { REACH, local, oldApp } from '../companion.ts';
+import { IN_APP, REACH, local, oldApp } from '../companion.ts';
 import { CAVEAT, KEY_ROWS, type KeyProvider, checkModels, connected, drafts, editing, found, remove, report, save, saveLocal, setup, status, test, tests } from '../connections.ts';
-import { hostedOn } from '../hosted.ts';
 import { PROFILES, profileId } from '../profiles.ts';
 import { TOKEN_URL, githubLogin, publishing } from '../publish.ts';
 
@@ -37,9 +36,11 @@ const ROLE_ROWS: Array<{ role: Role; label: string; does: string }> = [
 
 // One answer for ADR 0004, whether Automatic, a Preset or a pick of the person's own filled the writer and verifier.
 const family = computed(() => verifierFamily(roles.value));
-const PICKERS = computed(() => (hostedOn.value ? [KNOWSIS_CLAUDE] : [AUTOMATIC, ...PRESETS]));
+const PICKERS = computed(() => (knowsisClaudeRuns.value ? [KNOWSIS_CLAUDE] : [AUTOMATIC, ...PRESETS]));
 // A pick saved on this device is not used on Knowsis's Claude, so it is not counted there.
-const customised = computed(() => (hostedOn.value ? 0 : Object.keys(ai.choices.overrides).length));
+const customised = computed(() => (knowsisClaudeRuns.value ? 0 : Object.keys(ai.choices.overrides).length));
+// On the website Knowsis's Claude is everyone's AI, so nothing there asks to connect one. In the Knowsis App it runs only until the person connects their own.
+const website = computed(() => knowsisClaudeRuns.value && !IN_APP);
 
 const value = (c: ModelChoice) => `${c.provider}|${c.model}`;
 
@@ -170,15 +171,16 @@ const ask = () => (asking.value = true);
     <div>
       <p class="crumbs"><span>Settings</span></p>
       <h1>AI connections</h1>
-      <p class="lede">
+      <p v-if="website" class="lede">On this website Knowsis’s Claude runs every Role, so there is nothing to connect. The Knowsis App uses your own AI.</p>
+      <p v-else class="lede">
         Connect an AI so Knowsis can make material for you. Most people sign in with the ChatGPT plan they already pay
         for. API keys and models on your computer are under Advanced.
       </p>
     </div>
-    <button v-if="!hostedOn" class="btn" type="button" @click="ask">Choose how to connect</button>
+    <button v-if="!website" class="btn" type="button" @click="ask">Choose how to connect</button>
   </header>
 
-  <section v-if="hostedOn" class="section" aria-labelledby="hosted-h">
+  <section v-if="knowsisClaudeRuns" class="section" aria-labelledby="hosted-h">
     <div class="section-h">
       <h2 id="hosted-h">Knowsis’s Claude</h2>
     </div>
@@ -186,7 +188,11 @@ const ask = () => (asking.value = true);
       <div class="row">
         <div class="what">
           <b>Every Role runs on Claude through Knowsis’s account</b>
-          <span class="meta">
+          <span v-if="IN_APP" class="meta">
+            It runs until you connect your own AI below, with your ChatGPT plan, a key or a model on your computer. Your
+            own AI then runs instead.
+          </span>
+          <span v-else class="meta">
             This is so for everyone on this website, so there is nothing to connect. Your own connections stay saved on
             this device, but this website does not use them.
           </span>
@@ -196,7 +202,7 @@ const ask = () => (asking.value = true);
     </div>
   </section>
 
-  <section class="sheet rows recommended chatgpt" aria-labelledby="chatgpt-h">
+  <section v-if="!website" class="sheet rows recommended chatgpt" aria-labelledby="chatgpt-h">
     <div class="row">
       <div class="what">
         <h2><span id="chatgpt-h">{{ CHATGPT_WAY.name }}</span> <span class="tag recommended">Recommended</span></h2>
@@ -245,7 +251,7 @@ const ask = () => (asking.value = true);
         :key="p.id"
         type="button"
         :aria-pressed="p.id === preset.id"
-        :disabled="hostedOn"
+        :disabled="knowsisClaudeRuns"
         @click="choosePreset(p.id)"
       >
         {{ p.name }}
@@ -253,7 +259,7 @@ const ask = () => (asking.value = true);
     </div>
     <div v-if="automatic.mains.length > 1" class="main-pick">
       <label for="main-provider"><b>Automatic runs on</b></label>
-      <select id="main-provider" class="select" :value="automatic.main" :disabled="hostedOn" @change="ai.choices.main = ($event.target as HTMLSelectElement).value as ProviderId">
+      <select id="main-provider" class="select" :value="automatic.main" :disabled="knowsisClaudeRuns" @change="ai.choices.main = ($event.target as HTMLSelectElement).value as ProviderId">
         <option v-for="p in automatic.mains" :key="p" :value="p">{{ PROVIDERS[p] }}</option>
       </select>
       <span class="muted small">{{ preset.id === AUTOMATIC.id ? 'Every Role it can fill runs on this one.' : `Only the Automatic Preset uses this. The ${preset.name} Preset has its own models.` }}</span>
@@ -279,7 +285,7 @@ const ask = () => (asking.value = true);
                   class="select"
                   :aria-label="`${row.label} model`"
                   :value="roles[row.role] ? value(roles[row.role]!) : ''"
-                  :disabled="hostedOn"
+                  :disabled="knowsisClaudeRuns"
                   @change="pick(row.role, ($event.target as HTMLSelectElement).value)"
                 >
                   <option v-if="!roles[row.role]" value="" disabled>Nothing connected fills this Role</option>

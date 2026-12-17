@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch } from
 import { RouterLink, RouterView, START_LOCATION, useRoute, useRouter } from 'vue-router';
 import { CONNECT, anyConnection, asking, canWrite, doing, preset } from './ai.ts';
 import { APP, DIGESTED, KNOWSIS, PROMAX } from './brand.ts';
-import { detectCompanion, local, oldAppCause } from './companion.ts';
+import { IN_APP, detectCompanion, local, oldAppCause } from './companion.ts';
 import { checkHosted, hosted } from './hosted.ts';
 import { MARK } from './mark.ts';
 const router = useRouter();
@@ -17,8 +17,10 @@ const RecentJobs = defineAsyncComponent(() => import('./components/RecentJobs.vu
 // A person signed in with ChatGPT has a Connection once the Companion has answered, so the question waits for its
 // health and plan, and not for what it can transcribe with (#431).
 const heard = ref(false);
-void detectCompanion().then(() => (heard.value = true));
-void checkHosted();
+const detected = detectCompanion().then(() => (heard.value = true));
+// In the Knowsis App, Knowsis's Claude runs only while no AI of the person's own is connected (ai.ts), and a ChatGPT
+// sign-in is known once the Companion has answered, so the site is asked after: nothing runs on Knowsis's account first.
+void (IN_APP ? detected.then(checkHosted) : checkHosted());
 
 const route = useRoute();
 // The question of how to connect an AI (#399) loads only when it is asked: it brings the gateway's connection test.
