@@ -195,7 +195,7 @@ def download(version: str) -> str:
 
 
 def busy() -> bool:
-    """Whether the App is working for the Studio: a transcription runs, a ChatGPT plan answer is on its way, or a PDF is being made."""
+    """Whether the App is working for the Studio: a transcription runs, a ChatGPT plan or Knowsis's Claude answer is on its way, or a PDF is being made."""
     from knowsis_companion.server import answering, in_use
 
     return bool(in_use or answering)

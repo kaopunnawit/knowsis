@@ -59,11 +59,35 @@ test('anyone runs on Knowsis’s Claude with no code or sign-in, and a saved own
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('synapse.ai')!).preset)).toBe('best');
 });
 
+test('on Knowsis’s Claude the deck How this works and the Guide say nothing about connecting, and AI connections shows no ChatGPT card', async ({ page }) => {
+  await fakeSite(page);
+
+  await page.goto('#/tutoring');
+  const give = page.locator('details.how ol > li').first();
+  await expect(give).toContainText('lab manuals as PDFs');
+  await expect(give).not.toContainText(/connect|\bkey\b/i);
+
+  await page.goto('#/guide');
+  const first = page.getByRole('region', { name: 'Start here' }).locator('ol > li').first();
+  await expect(first).toContainText('Nothing to connect');
+  await expect(first).not.toContainText(/Connect an AI|Sign in with your ChatGPT plan/);
+  const gives = page.getByRole('region', { name: 'How each pillar works' }).locator('ol > li').filter({ hasText: /^You give/ });
+  await expect(gives).toHaveCount(3);
+  await expect(gives.filter({ hasText: /AI connection|Gemini key/ })).toHaveCount(0);
+
+  await page.goto('#/connections');
+  await expect(page.getByRole('heading', { name: 'Knowsis’s Claude' })).toBeVisible();
+  await expect(page.locator('.lede')).toHaveText('On this website Knowsis’s Claude runs every Role, so there is nothing to connect. The Knowsis App uses your own AI.');
+  await expect(page.getByRole('heading', { name: 'Sign in with ChatGPT' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Continue with ChatGPT' })).toHaveCount(0);
+});
+
 test('a site whose /api/hosted answers 200 with a page of HTML runs on the person’s own keys', async ({ page }) => {
   await connect(page);
   const { proxied, direct } = await fakeSite(page, 'html');
 
   await page.goto('#/connections');
+  await expect(page.locator('.lede')).toContainText('Connect an AI so Knowsis can make material for you.');
   await expect(page.getByRole('heading', { name: 'Sign in with ChatGPT' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Knowsis’s Claude' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Choose how to connect' })).toBeVisible();

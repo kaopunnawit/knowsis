@@ -10,13 +10,13 @@ import RunControls from '../components/RunControls.vue';
 import RunProgress from '../components/RunProgress.vue';
 import MadeWith from '../components/MadeWith.vue';
 import SampleDecks from '../components/SampleDecks.vue';
-import { gateway } from '../ai.ts';
+import { gateway, knowsisClaudeRuns } from '../ai.ts';
 import { checkDeckPdfName, deckPage, deckPdfHtml, deckRepoName, deckSiteFiles, deckUrl } from '../decks.ts';
 import { errorText } from '../errors.ts';
 import { SLIDES_NOTICE, download, openPage, printDeckPdf } from '../files.ts';
 import { SAYS } from '../halt-words.ts';
 import { discardFiles, fileBytes, listDecks, opened, putFile, saveDeck, showing, updateJob } from '../jobs.ts';
-import { HOSTED_ROUTE, hosted, hostedOn } from '../hosted.ts';
+import { HOSTED_ROUTE, hosted } from '../hosted.ts';
 import { numbersLine } from '../numbers.ts';
 import { pickedPapers, readPaperFiles } from '../papers.ts';
 import { renderPdf } from '../pdf.ts';
@@ -349,7 +349,7 @@ async function downloadZip() {
   <section v-if="!job || starting" class="sheet pad start" aria-labelledby="deck-start-h" @input="acted = true">
     <h2 id="deck-start-h">Start from your course files</h2>
     <p class="muted">Each PDF is drawn in this browser.
-      <template v-if="hostedOn">On this website the PDFs and their pages {{ HOSTED_ROUTE }}.</template>
+      <template v-if="knowsisClaudeRuns">With Knowsis’s Claude the PDFs and their pages {{ HOSTED_ROUTE }}.</template>
       <template v-else-if="hosted.state !== 'checking'">The files and their pages stay on this device; only the models in your Preset see them.</template>
     </p>
     <label class="field">

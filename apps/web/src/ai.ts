@@ -4,7 +4,7 @@ import { Connections, ModelCheck, ModelChoice, PRESETS, PROVIDERS, ProviderId, t
 import { Role } from '@knowsis/core';
 import { computed, reactive, ref, toRaw, watch } from 'vue';
 import { z } from 'zod';
-import { local } from './companion.ts';
+import { IN_APP, local } from './companion.ts';
 import { hostedOn } from './hosted.ts';
 
 const AUTOMATIC_ID = 'automatic';
@@ -48,10 +48,17 @@ watch(() => ai.choices, ({ planModels: _, ...kept }) => localStorage.setItem('sy
 
 const HOSTED: Connections = { anthropic: { hosted: true } };
 /**
- * The Connections Knowsis runs on. On Knowsis's Claude (hosted.ts) that is Knowsis's account alone, for everyone: the
- * person's own keys and choices stay saved, unchanged, and wait.
+ * Whether Knowsis's Claude (hosted.ts) runs every Role now, which `hosted.state` alone does not say: it says only that
+ * Knowsis's Claude can be reached. On the website it runs whenever it can be reached. In the Knowsis App it runs only
+ * while the person has connected no AI of their own (ADR 0007): a key, a model server or the ChatGPT plan, but not the
+ * Companion, which only transcribes. Their own AI runs the moment they have one.
  */
-const connections = computed<Connections>(() => (hostedOn.value ? HOSTED : ai.connections));
+export const knowsisClaudeRuns = computed(() => hostedOn.value && (!IN_APP || !Object.values(ai.connections).some(Boolean)));
+/**
+ * The Connections Knowsis runs on. On Knowsis's Claude that is Knowsis's account alone: the person's own keys and
+ * choices stay saved, unchanged, and wait.
+ */
+const connections = computed<Connections>(() => (knowsisClaudeRuns.value ? HOSTED : ai.connections));
 
 /**
  * Where the Roles come from: a named Preset, or Automatic, which is worked out from the Connections and never stored.
@@ -87,17 +94,17 @@ export function takeMain(provider: ProviderId) {
 }
 
 export const preset = computed<Plan>(() => {
-  const named = hostedOn.value ? undefined : PRESETS.find((p) => p.id === ai.choices.preset);
+  const named = knowsisClaudeRuns.value ? undefined : PRESETS.find((p) => p.id === ai.choices.preset);
   if (named) return named;
   const { roles, fallbacks } = automatic.value;
-  return { ...(hostedOn.value ? KNOWSIS_CLAUDE : AUTOMATIC), roles, fallbacks };
+  return { ...(knowsisClaudeRuns.value ? KNOWSIS_CLAUDE : AUTOMATIC), roles, fallbacks };
 });
 /** The name of the way Automatic runs on, while Automatic is the Preset and two or more ways can write, so which one runs is not plain. A screen says it then. */
 export const automaticRunsOn = computed(() => {
   const { main, mains } = automatic.value;
   return preset.value.id === AUTOMATIC_ID && mains.length > 1 && main ? PROVIDERS[main] : undefined;
 });
-export const roles = computed<Partial<Roles>>(() => ({ ...preset.value.roles, ...(hostedOn.value ? {} : ai.choices.overrides) }));
+export const roles = computed<Partial<Roles>>(() => ({ ...preset.value.roles, ...(knowsisClaudeRuns.value ? {} : ai.choices.overrides) }));
 /**
  * The models each of Automatic's own Roles may move to after a failure another model of its Connection may get past. A
  * model the person picked by hand, and a named Preset's, are theirs: the Job stops with the model's own error instead.

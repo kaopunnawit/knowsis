@@ -28,12 +28,12 @@ import BuildIntoPlayer from '../components/BuildIntoPlayer.vue';
 import RunProgress from '../components/RunProgress.vue';
 import HowItWorks from '../components/HowItWorks.vue';
 import RunControls from '../components/RunControls.vue';
-import { appTranscribes, gateway, roles } from '../ai.ts';
+import { appTranscribes, gateway, knowsisClaudeRuns, roles } from '../ai.ts';
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { APP, DIGESTED } from '../brand.ts';
 import { download, printDocument } from '../files.ts';
 import { REACH, detectCompanion, local, splitBrowsers, transcribeFile, transcribeLink } from '../companion.ts';
-import { hosted, hostedOn } from '../hosted.ts';
+import { hosted } from '../hosted.ts';
 import { label, numbersLine } from '../numbers.ts';
 import { SAYS } from '../halt-words.ts';
 import { fileBytes, listJobs, listLectures, loadJob, opened, saveLecture, showing, unlessDeleted, updateJob } from '../jobs.ts';
@@ -104,7 +104,7 @@ const canFetch = computed(() => !!local.capabilities?.cookieBrowsers || appTrans
 const appWay = computed(() =>
   roles.value.transcriber || hosted.state === 'checking'
     ? `A lecture file, or a link that needs your sign-in, is transcribed on this computer by the ${APP}.`
-    : hostedOn.value
+    : knowsisClaudeRuns.value
       ? `A lecture link or file needs the ${APP}, which transcribes on this computer.`
       : `To transcribe a lecture, add a Google Gemini key in AI connections, or use the ${APP}, which transcribes on this computer.`,
 );

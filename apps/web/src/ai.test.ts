@@ -179,6 +179,22 @@ it('runs every Role on Knowsis’s Claude, as a plan of its own, and ignores a s
   expect(ai.choices.overrides.writer).toEqual({ provider: 'openai', model: 'gpt-e2e' });
 });
 
+it('runs Knowsis’s Claude on the website whenever the site answers, with or without a Connection of the person’s own', async () => {
+  const { knowsisClaudeRuns } = await import('./ai.ts');
+  const { hosted } = await import('./hosted.ts');
+  for (const provider of Object.keys(ai.connections)) delete ai.connections[provider as keyof typeof ai.connections];
+  for (const state of ['checking', 'off'] as const) {
+    hosted.state = state;
+    expect(knowsisClaudeRuns.value, state).toBe(false);
+  }
+  hosted.state = 'on';
+  expect(knowsisClaudeRuns.value).toBe(true);
+  Object.assign(ai.connections, { openai: { apiKey: 'sk-openai-own' }, chatgpt: { baseURL: 'http://127.0.0.1:8780/chatgpt/v1' } });
+  expect(knowsisClaudeRuns.value).toBe(true);
+  hosted.state = 'off';
+  expect(knowsisClaudeRuns.value).toBe(false);
+});
+
 it('runs Automatic on the main provider the person chose, falls back to the first connected way when it is gone, and keeps the choice', async () => {
   const { automatic, roles } = await import('./ai.ts');
   const { local } = await import('./companion.ts');

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router';
 import { DIGESTED, PROMAX } from '../brand.ts';
-import { HOW, START } from '../how.ts';
+import { HOW, START, shown } from '../how.ts';
 
 const PILLARS = [
   { id: 'lecture', name: DIGESTED, to: '/lecture', link: `Open ${DIGESTED}` },
@@ -22,7 +22,7 @@ const PILLARS = [
     <h2 id="start-h">Start here</h2>
     <div class="sheet pad">
       <ol class="walk">
-        <li v-for="step in START" :key="step.title">
+        <li v-for="step in START.map(shown)" :key="step.title">
           <b>{{ step.title }}</b>
           <span>{{ step.text }}</span>
           <RouterLink :to="step.to">{{ step.link }}</RouterLink>
@@ -36,7 +36,7 @@ const PILLARS = [
     <section v-for="p in PILLARS" :key="p.id" class="sheet pad" :aria-labelledby="`how-${p.id}`">
       <h3 :id="`how-${p.id}`">{{ p.name }}</h3>
       <ol class="walk">
-        <li v-for="step in HOW[p.id]" :key="step.title"><b>{{ step.title }}</b> <span>{{ step.text }}</span></li>
+        <li v-for="step in HOW[p.id].map(shown)" :key="step.title"><b>{{ step.title }}</b> <span>{{ step.text }}</span></li>
       </ol>
       <RouterLink class="open" :to="p.to">{{ p.link }}</RouterLink>
     </section>
