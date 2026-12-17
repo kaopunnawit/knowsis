@@ -1,6 +1,7 @@
 import { type ProviderId, automaticRoles } from '@knowsis/ai';
-import { describe, expect, it } from 'vitest';
-import { HOW, START } from './how.ts';
+import { afterEach, describe, expect, it } from 'vitest';
+import { hosted } from './hosted.ts';
+import { HOW, START, shown } from './how.ts';
 
 const sameFamily = (...connected: ProviderId[]) => automaticRoles(new Set(connected)).sameFamily;
 /** The sentences that say when the check comes from another AI family. */
@@ -20,5 +21,35 @@ describe('the words on when the check comes from another AI family', () => {
 
   it('are in the three places that carry them', () => {
     expect(says).toHaveLength(3);
+  });
+});
+
+describe('the steps on Knowsis’s Claude, where there is nothing to connect', () => {
+  afterEach(() => void (hosted.state = 'checking'));
+  const give = (pillar: keyof typeof HOW) => shown(HOW[pillar][0]!).text;
+
+  it('ask for no AI connection or key before a person starts, and the Guide’s first step says there is nothing to connect', () => {
+    hosted.state = 'on';
+    for (const pillar of ['lecture', 'deck', 'handout'] as const) expect(give(pillar), pillar).not.toMatch(/connection|\bkey\b/i);
+    expect(give('lecture')).toMatch(/Knowsis App running on this computer/);
+    expect(shown(START[0]!)).toMatchObject({ title: 'Nothing to connect', to: START[0]!.to, link: 'Open AI connections' });
+    expect(shown(START[0]!).text).not.toMatch(/^Sign in|add a key from/);
+  });
+
+  it('are the same words as before off the website, and a step with no hosted words never changes', () => {
+    for (const state of ['checking', 'off'] as const) {
+      hosted.state = state;
+      expect(HOW.deck.map(shown)).toEqual(HOW.deck);
+      expect(START.map(shown)).toEqual(START);
+    }
+    hosted.state = 'on';
+    const plain = HOW.deck.filter((step) => !step.hosted);
+    expect(plain.map(shown)).toEqual(plain);
+  });
+
+  it('say the checker is Claude too, and no step says another AI family', () => {
+    hosted.state = 'on';
+    for (const step of [...HOW.lecture, ...HOW.deck, ...HOW.handout, ...START].map(shown)) expect(step.text, step.title).not.toMatch(/another AI family/);
+    for (const pillar of ['deck', 'handout'] as const) expect(HOW[pillar].map(shown).map((step) => step.text).join(' '), pillar).toMatch(/the checker is Claude too, the same AI family as the writer/);
   });
 });
