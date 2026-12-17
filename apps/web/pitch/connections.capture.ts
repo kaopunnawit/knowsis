@@ -1,10 +1,10 @@
 import { type Locator, type Page, expect } from '@playwright/test';
-import { CORS, claudeJson, connect } from '../e2e/fixtures.ts';
+import { CORS } from '../e2e/fixtures.ts';
 import { shot, test } from './shots.ts';
 
 // Pictures of connecting an AI on the live Knowsis Studio: the question, keys, Presets and Roles, local models, the
-// Knowsis App with ChatGPT, and judge mode. Every model, local server, Companion and site call is answered here with a
-// recorded reply (e2e/connections.spec.ts, connect-dialog.spec.ts, automatic.spec.ts, chatgpt.spec.ts, judge.spec.ts);
+// Knowsis App with ChatGPT. Every model, local server, Companion and site call is answered here with a recorded reply
+// (e2e/connections.spec.ts, connect-dialog.spec.ts, automatic.spec.ts, chatgpt.spec.ts);
 // the harness refuses any model request that is not.
 
 const QUESTION = 'How do you want to connect an AI?';
@@ -49,9 +49,6 @@ async function tall(page: Page, height = 1080) {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 }
 const wide = (page: Page) => page.setViewportSize({ width: 1280, height: 720 });
-
-/** The site has no /api/session (as on GitHub Pages), so the Judge access box is left out of a picture that is not about it. */
-const noJudge = (page: Page) => page.route('**/api/session', (route) => route.fulfill({ status: 404, json: {} }));
 
 const noApp = (page: Page) => page.route('http://127.0.0.1:8780/**', (route) => route.abort('connectionrefused'));
 
@@ -223,7 +220,6 @@ test('a key the provider refuses is said plainly on the screen', async ({ page }
 test('each Preset fills the Roles its own way, and the verifier is meant to be another family', async ({ page }) => {
   await noApp(page);
   await startWith(page, { connections: { ...ANTHROPIC, ...GOOGLE, ...OPENAI, ...OLLAMA }, ai: { preset: 'balanced', localModels: ['gpt-oss:20b', 'gemma4:12b', 'qwen3.6:27b'] } });
-  await noJudge(page);
   await page.goto('#/connections');
   await expect(presets(page)).toHaveText(['Automatic', 'Best quality', 'Balanced', 'Budget', 'OpenAI', 'Fully local']);
   const table = [
@@ -252,7 +248,6 @@ test('each Preset fills the Roles its own way, and the verifier is meant to be a
 test('a Role overridden, and the warning when writer and verifier share a model family', async ({ page }) => {
   await noApp(page);
   await startWith(page, { connections: { ...ANTHROPIC, ...GOOGLE }, ai: { preset: 'balanced' } });
-  await noJudge(page);
   await page.goto('#/connections');
   await page.getByLabel('Verifier model').selectOption('anthropic|claude-opus-5-5');
   await expect(page.getByText('Same family as the writer', { exact: true })).toBeVisible();
@@ -352,7 +347,6 @@ test('a model server that refuses this page is running, and the card says how to
 test('a server that lacks the Fully local Preset’s models: download them from the card, watch it work, and the models are listed', async ({ page }) => {
   await noApp(page);
   await startWith(page, { ai: { preset: 'local' } });
-  await noJudge(page);
   const have = ['gpt-oss:20b'];
   await ollama(page, have);
   // Ollama sends a line of JSON for each step, and a line for each layer with its bytes so far. This page answers the
@@ -530,7 +524,6 @@ test.describe('a Linux visitor', () => {
 
 test('with the Knowsis App running: Continue with ChatGPT, the sign-in, the plan’s models and sign-out', async ({ page }) => {
   const plan = { ...OUT };
-  await noJudge(page);
   await companion(page, plan);
   await page.goto('#/connections');
   await expect(chatgpt(page).getByText('Not connected')).toBeVisible();
@@ -590,7 +583,6 @@ test('the question’s ChatGPT way signs in through the Knowsis App and ends con
 });
 
 test('a plan whose models Knowsis does not know says to pick one for each Role', async ({ page }) => {
-  await noJudge(page);
   await companion(page, { ...IN }, { models: [{ slug: 'a-model-of-tomorrow', display_name: 'A model of tomorrow', visibility: 'list' }] });
   await page.goto('#/connections');
   await expect(chatgpt(page).getByText('Connected', { exact: true })).toBeVisible();
@@ -628,66 +620,4 @@ test('a sign-in with no plan usage, sign-out OpenAI did not confirm, and a sign-
   await expect(chatgpt(third).getByRole('status')).toHaveText('A ChatGPT sign-in is already open in the browser. Finish it there, or try again in half a minute.');
   await bring(chatgpt(third), 'center');
   await shot(third, 'knowsis-app/17-sign-in-not-started');
-});
-
-// --- 6. Judge mode ---------------------------------------------------------------------------------------------------
-
-/** The site's /api/session, answered here: a judge code is never sent to the real site, and the code below is made up. */
-async function fakeSession(page: Page) {
-  let signedIn = false;
-  await page.route('**/api/session', (route) => {
-    const method = route.request().method();
-    if (method === 'DELETE') return (signedIn = false), route.fulfill({ status: 204 });
-    if (method === 'POST') signedIn = (route.request().postDataJSON() as { code: string }).code === 'demo-judge-code';
-    return signedIn ? route.fulfill({ json: { role: 'judge' } }) : route.fulfill({ status: 401, json: { error: 'That judge code is not right.' } });
-  });
-}
-
-test('a judge signs in with a code, every Role runs on Knowsis’s account, and sign-out brings back the person’s own keys', async ({ page }) => {
-  await noApp(page);
-  await connect(page);
-  await fakeSession(page);
-  await page.goto('#/connections');
-  const box = page.locator('section[aria-labelledby="judge-h"]');
-  await expect(box.getByText('Have a judge code?')).toBeVisible();
-  await shot(page, 'judge-mode/01-judge-access-box');
-
-  await box.getByLabel('Judge code').fill('not-the-code');
-  await box.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(box.getByText('That judge code is not right.')).toBeVisible();
-  await shot(page, 'judge-mode/02-wrong-code');
-
-  await box.getByLabel('Judge code').fill('demo-judge-code');
-  await box.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(box.getByText('Signed in', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Balanced' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: 'Balanced' })).toBeDisabled();
-  await expect(page.getByLabel('Writer model')).toBeDisabled();
-  await shot(page, 'judge-mode/03-signed-in');
-  await tall(page, 1240);
-  await shot(page, 'judge-mode/04-every-role-on-knowsis-account');
-  await wide(page);
-  await expect(page.locator('.side .mode')).toHaveText('Judge mode: AI runs on Knowsis’s account');
-  await shot(page, 'judge-mode/05-sidebar-judge-mode', { of: page.locator('.side .model') });
-
-  await page.goto('#/');
-  await expect(status(page)).toContainText(/Judge mode\s*The AI runs on Knowsis’s account\. Tap a sample to watch a handout build\./);
-  await expect(page.locator('.hero .try .btn')).toHaveCount(3);
-  await shot(page, 'judge-mode/06-home-judge-mode');
-
-  await page.goto('#/connections');
-  await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByLabel('Judge code')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Balanced' })).toBeEnabled();
-  await expect(page.locator('.side .mode')).toHaveText('Knowsis Web');
-  await shot(page, 'judge-mode/07-signed-out-own-keys-back');
-});
-
-test('a judge link signs in and takes the code out of the address', async ({ page }) => {
-  await noApp(page);
-  await fakeSession(page);
-  await page.goto('?judge=demo-judge-code#/connections');
-  await expect(page.getByRole('status').filter({ hasText: 'Judge mode: AI runs on Knowsis’s account' })).toBeVisible();
-  expect(page.url()).not.toContain('demo-judge-code');
-  await shot(page, 'judge-mode/08-judge-link-signed-in');
 });

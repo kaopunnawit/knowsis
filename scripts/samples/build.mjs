@@ -10,7 +10,7 @@ const DECKS = [
   { file: 'cardiac-cycle', field: 'Medicine' },
   { file: 'laws-of-motion', field: 'Physics' },
 ];
-// Judge mode sends the PDF through a proxy that takes 4.5 MB per request.
+// Knowsis's Claude sends the PDF through a proxy that takes 4.5 MB per request.
 const MAX_BYTES = 1_000_000;
 const out = new URL('../../apps/web/public/samples/', import.meta.url);
 

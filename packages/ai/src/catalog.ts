@@ -38,13 +38,13 @@ export type Roles = Preset['roles'];
 export type Spares = Partial<Record<Role, ModelChoice[]>>;
 
 const Key = z.object({ apiKey: z.string().min(1) });
-/** Judge mode: Knowsis's /api functions call the provider with Knowsis's key. The Studio never saves it. */
+/** Knowsis's Claude: Knowsis's /api/anthropic function calls Claude with Knowsis's key. The Studio never saves it. */
 const Hosted = z.object({ hosted: z.literal(true) });
 
 /** What a person has connected. Kept in browser storage; each key goes only to its own provider. */
 export const Connections = z.object({
   anthropic: z.union([Key, Hosted]).optional(),
-  google: z.union([Key, Hosted]).optional(),
+  google: Key.optional(),
   openai: z.object({ apiKey: z.string().min(1) }).optional(),
   openrouter: z.object({ apiKey: z.string().min(1) }).optional(),
   /** A ChatGPT plan, signed in through the Companion, which holds the tokens. This is only where its Responses route is. */
