@@ -47,6 +47,10 @@ describe('the steps on Knowsis’s Claude, where there is nothing to connect', (
     expect(plain.map(shown)).toEqual(plain);
   });
 
+  it('say nothing of "this website", so they are true in the Knowsis App while Knowsis’s Claude runs there too', () => {
+    for (const step of [...HOW.lecture, ...HOW.deck, ...HOW.handout, ...START]) if (step.hosted) expect(step.hosted.text, step.title).not.toMatch(/this website/i);
+  });
+
   it('say the checker is Claude too, and no step says another AI family', () => {
     hosted.state = 'on';
     for (const step of [...HOW.lecture, ...HOW.deck, ...HOW.handout, ...START].map(shown)) expect(step.text, step.title).not.toMatch(/another AI family/);

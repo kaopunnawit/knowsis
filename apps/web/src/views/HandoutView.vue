@@ -10,7 +10,7 @@ import MadeWith from '../components/MadeWith.vue';
 import RunControls from '../components/RunControls.vue';
 import RunProgress from '../components/RunProgress.vue';
 import SampleDecks from '../components/SampleDecks.vue';
-import { preset, roles } from '../ai.ts';
+import { knowsisClaudeRuns, preset, roles } from '../ai.ts';
 import { PROMAX } from '../brand.ts';
 import { errorText } from '../errors.ts';
 import { SLIDES_NOTICE, downloadStudyPage, fitPreview, printDocument } from '../files.ts';
@@ -18,7 +18,7 @@ import { SAYS } from '../halt-words.ts';
 import { FACTCHECK_TEXT, STAGE_TEXT, current, inHand, live, lockedNotice, makeHandout, pageUrls, queueHandouts, runBatch, runJob, turns, unread } from '../handouts.ts';
 import { runShare } from '../status.ts';
 import { listJobs, loadJob, opened, showing } from '../jobs.ts';
-import { HOSTED_ROUTE, hosted, hostedOn } from '../hosted.ts';
+import { HOSTED_ROUTE, hosted } from '../hosted.ts';
 import { numbersLine } from '../numbers.ts';
 import { pickedPapers } from '../papers.ts';
 import { profile } from '../profiles.ts';
@@ -314,7 +314,7 @@ const numberingLine = computed(() => {
       <p class="muted">
         Knowsis draws each page in this browser, reads the printed slide numbers, and plans one topic per handout page in
         the lecturer’s order.
-        <template v-if="hostedOn">On this website the PDF and its pages {{ HOSTED_ROUTE }}.</template>
+        <template v-if="knowsisClaudeRuns">With Knowsis’s Claude the PDF and its pages {{ HOSTED_ROUTE }}.</template>
         <template v-else-if="hosted.state !== 'checking'">The PDF and its pages stay on this device; only the models in your Preset see them.</template>
       </p>
       <label class="field">
