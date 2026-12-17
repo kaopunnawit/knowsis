@@ -153,6 +153,8 @@ async function printFrame(
     frame.remove();
     throw new Error(refusal);
   }
+  const made = IN_APP && (await madeByTheApp(doc).catch((error: unknown) => (frame.remove(), Promise.reject(error))));
+  if (made) return frame.remove();
   const title = document.title;
   document.title = doc.title || title;
   try {
@@ -161,6 +163,22 @@ async function printFrame(
     document.title = title;
   }
   setTimeout(() => frame.remove(), 60_000);
+}
+
+/**
+ * In the Knowsis App's window on a Mac, which prints no page in a frame, the App makes the PDF: the page the frame laid
+ * out goes to it with its pictures inlined and its scripts left out, and the PDF downloads, named as Chrome names it.
+ * False where the App makes none (on Windows, or in a browser): the browser's print dialog opens instead.
+ */
+async function madeByTheApp(doc: Document): Promise<boolean> {
+  const page = doc.documentElement.cloneNode(true) as HTMLElement;
+  for (const script of page.querySelectorAll('script')) script.remove();
+  for (const picture of page.querySelectorAll('img[src^="blob:"]')) picture.setAttribute('src', await dataUrl(await (await fetch(picture.getAttribute('src')!)).blob()));
+  const made = await fetch('/pdf', { method: 'POST', headers: { 'content-type': 'text/html' }, body: `<!doctype html>${page.outerHTML}` });
+  if (made.status === 404) return false;
+  if (!made.ok) throw new Error(((await made.json().catch(() => undefined)) as { detail?: string } | undefined)?.detail ?? 'The Knowsis App could not make the PDF. Try again.');
+  download(`${doc.title || 'Knowsis'}.pdf`, await made.blob());
+  return true;
 }
 
 /** Prints a document once its template (the handout's) has fitted every `.page` to A4. */

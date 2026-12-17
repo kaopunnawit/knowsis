@@ -195,7 +195,7 @@ def download(version: str) -> str:
 
 
 def busy() -> bool:
-    """Whether the App is working for the Studio: a transcription runs, or a ChatGPT plan or Knowsis's Claude answer is on its way."""
+    """Whether the App is working for the Studio: a transcription runs, a ChatGPT plan or Knowsis's Claude answer is on its way, or a PDF is being made."""
     from knowsis_companion.server import answering, in_use
 
     return bool(in_use or answering)
@@ -623,9 +623,11 @@ def studio_window(studio: Path) -> int:
 
     from knowsis_companion.server import PAGE, end_transcriptions, server
 
-    if sys.platform == "darwin":
+    if sys.platform == "darwin":  # WKWebView prints no page in a frame, which is how the Studio prints: the App does
+        from knowsis_companion.mac_pdf import make_pdf
+
         mac_delegate()
-    companion = server(port=port(), studio=studio)
+    companion = server(port=port(), studio=studio, pdf=make_pdf if sys.platform == "darwin" else None)
     serving = threading.Thread(target=companion.run, daemon=True)
     serving.start()
     while not companion.started and serving.is_alive():  # so that the window's first load finds the Studio
