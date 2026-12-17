@@ -3,7 +3,7 @@ import { CHECK_VERSION, type Roles, findModel } from '@knowsis/ai/catalog';
 import { COMPANION } from '@knowsis/pipelines/companion';
 import { reactive } from 'vue';
 import { ai, takeMain } from './ai.ts';
-import { oldApp } from './companion.ts';
+import { IN_APP, oldApp } from './companion.ts';
 
 // Sign in with ChatGPT (#61). The Companion runs OpenAI's sign-in and keeps the tokens on this computer; the Studio
 // asks it who is signed in and sends a Role's requests through it. No address, code or token ever reaches this page.
@@ -17,7 +17,7 @@ export const plan = reactive<{ state: 'out' | 'waiting' | 'in'; email: string | 
 /** The first way to connect an AI, as the card on AI connections and the question of how to connect (#399) both say it. */
 export const CHATGPT_WAY = {
   name: 'Sign in with ChatGPT',
-  who: 'For most people. Uses your paid ChatGPT plan from OpenAI, such as Plus or Pro. It is your plan, not an API key. Needs the Knowsis App on this computer.',
+  who: `For most people. Uses your paid ChatGPT plan from OpenAI, such as Plus or Pro. It is your plan, not an API key.${IN_APP ? '' : ' The sign-in happens in the Knowsis App, which you download and open.'}`,
 };
 
 const NO_ANSWER = 'The Knowsis App did not answer. Check that it is still running.';

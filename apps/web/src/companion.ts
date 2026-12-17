@@ -45,6 +45,12 @@ export const oldApp = computed(() => {
   return `${oldAppCause.value} Quit the Knowsis App and remove any older copy of it from this computer, so the new one is the one that opens. ${words}.${steps.length ? '' : ` ${firstRun}`} Then reload this page.`;
 });
 
+/**
+ * What the website says where no Knowsis App answers and a person wants to sign in with ChatGPT: the sign-in, and the
+ * work on that plan, happen in the App's own window (ADR 0007).
+ */
+export const GET_THE_APP = `The ChatGPT sign-in happens in the Knowsis App, which shows Knowsis Studio in a window of its own. ${APP_DOWNLOAD.words}, then sign in there. ${APP_DOWNLOAD.firstRun}`;
+
 /** What every screen says in place of how to get the Knowsis App while the browser stands in the way. */
 export const REACH: Record<Reach, string> = {
   asking: 'Your browser is asking whether this page may reach apps on this computer. Choose Allow so this page can reach the Knowsis App.',

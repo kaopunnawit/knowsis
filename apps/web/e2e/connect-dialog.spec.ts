@@ -51,7 +51,7 @@ test('with no AI connected, Connect an AI on Home asks which of three ways, Chat
   await expect(page).toHaveURL(/#\/connections$/);
   await expect(dialog(page).locator('.way b')).toHaveText(['Sign in with ChatGPT', 'An API key', 'Models on your computer']);
   await expect(dialog(page).locator('.way .meta')).toHaveText([
-    'For most people. Uses your paid ChatGPT plan from OpenAI, such as Plus or Pro. It is your plan, not an API key. Needs the Knowsis App on this computer.',
+    'For most people. Uses your paid ChatGPT plan from OpenAI, such as Plus or Pro. It is your plan, not an API key. The sign-in happens in the Knowsis App, which you download and open.',
     'For people with an API key from Anthropic, Google, OpenAI or OpenRouter.',
     'For private or offline work. Needs a powerful computer, and making material can take a long time.',
   ]);
@@ -207,7 +207,7 @@ test('the ChatGPT way offers the Knowsis App when no Companion answers', async (
   await page.goto('#/connections');
   await page.getByRole('button', { name: 'Choose how to connect' }).click();
   await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
-  await expect(dialog(page)).toContainText('The Knowsis App is not running on this computer.');
+  await expect(dialog(page)).toContainText('The ChatGPT sign-in happens in the Knowsis App, which shows Knowsis Studio in a window of its own.');
   await expect(dialog(page).locator('a.btn')).toHaveAttribute('href', /KnowsisApp\.exe$|companion\/README\.md$/);
   await expect(dialog(page).getByRole('button', { name: 'Continue with ChatGPT' })).toBeDisabled();
   await expect(dialog(page)).not.toContainText('reload');

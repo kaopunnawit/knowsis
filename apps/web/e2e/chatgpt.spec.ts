@@ -37,7 +37,7 @@ const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getIte
 test('the ChatGPT card waits for the Knowsis App when no Companion answers', async ({ page }) => {
   await page.route('http://127.0.0.1:8780/**', (route) => route.abort('connectionrefused'));
   await page.goto('#/connections');
-  await expect(card(page).getByText('Needs the Knowsis App on this computer')).toBeVisible();
+  await expect(card(page).getByText('The sign-in happens in the Knowsis App, which you download and open.')).toBeVisible();
   await expect(card(page).getByText('Not connected', { exact: true })).toBeVisible();
   await expect(card(page).getByText('Local only')).toHaveCount(0);
   await expect(card(page).getByRole('button', { name: 'Continue with ChatGPT' })).toBeDisabled();
