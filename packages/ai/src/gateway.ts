@@ -390,23 +390,23 @@ function servedByProviderFallback(metadata: unknown): string | undefined {
 
 // Vercel refuses a function request of about 4.5 MB, its headers included (measured on a preview, 7 Dec 2026).
 const HOSTED_LIMIT = 4_400_000;
-const HOSTED_PATH = { anthropic: '/api/anthropic', google: '/api/gemini' } as const;
 
 /**
- * Judge mode: the provider's requests go to Knowsis's own /api functions, which check the judge's cookie and add
- * Knowsis's key on the server. The browser sends a placeholder key and no browser-access header.
+ * Knowsis's Claude: requests go to Knowsis's own /api/anthropic function, which adds Knowsis's key on the server. The
+ * browser sends a placeholder key and no browser-access header.
  */
-function hosted(provider: keyof typeof HOSTED_PATH, fetch = globalThis.fetch) {
+function hosted(fetch = globalThis.fetch) {
   return {
-    baseURL: `${globalThis.location.origin}${HOSTED_PATH[provider]}`,
+    baseURL: `${globalThis.location.origin}/api/anthropic`,
     apiKey: 'hosted',
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       const body = init?.body;
       if (typeof body === 'string' && (body.length > HOSTED_LIMIT || new TextEncoder().encode(body).length > HOSTED_LIMIT)) {
-        throw new GatewayError('too-large', 'This file is too large for judge mode. Try a sample or a smaller PDF, or add your own key in AI connections.', provider);
+        throw new GatewayError('too-large', 'This file is over about 4 MB, which Knowsis’s Claude cannot take. Try a sample or a smaller PDF.', 'anthropic');
       }
       const response = await fetch(input, init);
-      if (response.status === 401) throw new GatewayError('missing-key', 'Judge mode has ended on this device. Enter the judge code again in AI connections.', provider);
+      // A refusal of Knowsis's own key or account is not the person's to fix, so `explain` must not tell them to add a key.
+      if ([401, 402, 403].includes(response.status)) throw new GatewayError('no-credit', 'Knowsis’s Claude cannot take requests right now. Try again later.', 'anthropic');
       return response;
     },
   };
@@ -422,10 +422,9 @@ export function languageModel(choice: ModelChoice, connections: Connections, fet
     }
     return apiKey;
   };
-  const isHosted = (provider: keyof typeof HOSTED_PATH) => Boolean(connections[provider] && 'hosted' in connections[provider]);
   switch (choice.provider) {
     case 'anthropic':
-      if (isHosted('anthropic')) return createAnthropic(hosted('anthropic', fetch))(choice.model);
+      if (connections.anthropic && 'hosted' in connections.anthropic) return createAnthropic(hosted(fetch))(choice.model);
       return createAnthropic({
         apiKey: key('anthropic'),
         // The Anthropic API answers browsers only with this header; the key stays in this device's browser.
@@ -433,7 +432,7 @@ export function languageModel(choice: ModelChoice, connections: Connections, fet
         ...withFetch,
       })(choice.model);
     case 'google':
-      return createGoogleGenerativeAI(isHosted('google') ? hosted('google', fetch) : { apiKey: key('google'), ...withFetch })(choice.model);
+      return createGoogleGenerativeAI({ apiKey: key('google'), ...withFetch })(choice.model);
     case 'openai':
       return createOpenAI({ apiKey: key('openai'), ...withFetch })(choice.model);
     case 'openrouter':

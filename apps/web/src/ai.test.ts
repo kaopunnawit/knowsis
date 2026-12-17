@@ -111,9 +111,9 @@ it('gives the transcriber to the Knowsis App while it answers, where no connecte
   expect(transcriber({}, { app: true, preset: 'local' })).toEqual({ choice: WHISPER, app: true });
 });
 
-it('lets Automatic’s own Roles move to their Connection’s next models, and not a Role picked by hand, a named Preset or judge mode', async () => {
+it('lets Automatic’s own Roles move to their Connection’s next models, and not a Role picked by hand, a named Preset or Knowsis’s Claude', async () => {
   const { spares } = await import('./ai.ts');
-  const { judge } = await import('./judge.ts');
+  const { hosted } = await import('./hosted.ts');
   for (const provider of Object.keys(ai.connections)) delete ai.connections[provider as keyof typeof ai.connections];
   ai.connections.chatgpt = { baseURL: 'http://127.0.0.1:8780/chatgpt/v1' };
   Object.assign(ai.choices, { preset: 'automatic', overrides: {}, localModels: [], planModels: ['gpt-6.2-sol', 'gpt-6-luna'], main: undefined });
@@ -127,9 +127,56 @@ it('lets Automatic’s own Roles move to their Connection’s next models, and n
   ai.choices.preset = 'openai';
   expect(spares.value).toEqual({});
   ai.choices.preset = 'automatic';
-  judge.state = 'signed-in';
+  hosted.state = 'on';
   expect(spares.value).toEqual({});
-  judge.state = 'signed-out';
+  hosted.state = 'off';
+});
+
+it('runs every Role on Knowsis’s Claude, as a plan of its own, and ignores a saved own key, a named Preset and picks, which stay saved', async () => {
+  const { anyConnection, gateway, missing, preset, roles, spares } = await import('./ai.ts');
+  const { hosted } = await import('./hosted.ts');
+  const { local } = await import('./companion.ts');
+  delete local.version;
+  for (const provider of Object.keys(ai.connections)) delete ai.connections[provider as keyof typeof ai.connections];
+  Object.assign(ai.connections, { openai: { apiKey: 'sk-openai-own' } });
+  Object.assign(ai.choices, { preset: 'best', overrides: { writer: { provider: 'openai', model: 'gpt-e2e' } }, localModels: [], planModels: [], main: 'openai' });
+  hosted.state = 'off';
+  expect(missing.value).toEqual(['Anthropic', 'Google Gemini']);
+
+  hosted.state = 'on';
+  expect(preset.value).toMatchObject({ id: 'knowsis-claude', name: 'Knowsis’s Claude', use: 'Every Role runs on Claude through Knowsis’s account.' });
+  expect(roles.value.writer).toEqual({ provider: 'anthropic', model: 'claude-sonnet-5-5' });
+  // Every Role the plan fills is Claude; no transcriber while the Knowsis App does not answer.
+  expect(new Set(Object.values(roles.value).map((c) => c.provider))).toEqual(new Set(['anthropic']));
+  expect(roles.value.transcriber).toBeUndefined();
+  expect(missing.value).toEqual([]);
+  expect(spares.value).toEqual({});
+  expect(anyConnection.value).toBe(true);
+
+  // While the Knowsis App answers, it transcribes beside the website.
+  local.version = '0.1.2';
+  expect(roles.value.transcriber).toEqual({ provider: 'companion', model: 'whisper-large-v3' });
+  expect(missing.value).toEqual([]);
+  delete local.version;
+
+  // The request goes to Knowsis's function, never to OpenAI with the person's key.
+  vi.stubGlobal('location', { origin: 'https://knowsis.vercel.app' });
+  const seen: Array<{ url: string; model: unknown }> = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({ url: String(input), model: (JSON.parse(String(init?.body)) as { model: unknown }).model });
+    return Response.json({ id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: '{"n":1}' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } });
+  });
+  const { z } = await import('zod');
+  await (await gateway()).generate({ role: 'writer', task: 't', schema: z.object({ n: z.number() }), system: 's', content: [{ type: 'text', text: 'Page 1' }] });
+  expect(seen).toEqual([{ url: 'https://knowsis.vercel.app/api/anthropic/messages', model: 'claude-sonnet-5-5' }]);
+  vi.unstubAllGlobals();
+  vi.stubGlobal('localStorage', { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) });
+
+  // Off the website's Claude, what the person saved is theirs again.
+  hosted.state = 'off';
+  expect(preset.value.id).toBe('best');
+  expect(ai.connections.openai).toEqual({ apiKey: 'sk-openai-own' });
+  expect(ai.choices.overrides.writer).toEqual({ provider: 'openai', model: 'gpt-e2e' });
 });
 
 it('runs Automatic on the main provider the person chose, falls back to the first connected way when it is gone, and keeps the choice', async () => {

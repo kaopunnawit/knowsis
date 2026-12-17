@@ -5,7 +5,7 @@ import { Role } from '@knowsis/core';
 import { computed, reactive, ref, toRaw, watch } from 'vue';
 import { z } from 'zod';
 import { local } from './companion.ts';
-import { judging } from './judge.ts';
+import { hostedOn } from './hosted.ts';
 
 const AUTOMATIC_ID = 'automatic';
 
@@ -46,9 +46,12 @@ export const ai = reactive({
 watch(() => ai.connections, ({ chatgpt: _, ...kept }) => localStorage.setItem('synapse.connections', JSON.stringify(kept)), { deep: true });
 watch(() => ai.choices, ({ planModels: _, ...kept }) => localStorage.setItem('synapse.ai', JSON.stringify(kept)), { deep: true });
 
-// Judge mode runs the Balanced Preset on Knowsis's account; the person's own keys and choices wait, unchanged.
-const HOSTED: Connections = { anthropic: { hosted: true }, google: { hosted: true } };
-const BALANCED = PRESETS.find((p) => p.id === 'balanced')!;
+const HOSTED: Connections = { anthropic: { hosted: true } };
+/**
+ * The Connections Knowsis runs on. On Knowsis's Claude (hosted.ts) that is Knowsis's account alone, for everyone: the
+ * person's own keys and choices stay saved, unchanged, and wait.
+ */
+const connections = computed<Connections>(() => (hostedOn.value ? HOSTED : ai.connections));
 
 /**
  * Where the Roles come from: a named Preset, or Automatic, which is worked out from the Connections and never stored.
@@ -63,10 +66,12 @@ export interface Plan {
 }
 
 export const AUTOMATIC = { id: AUTOMATIC_ID, name: 'Automatic', use: 'Fills each Role from the AI you connected.' } as const;
+/** Automatic on Knowsis's Claude, shown as a plan of its own: a named Preset and the person's own picks do not apply to it. */
+export const KNOWSIS_CLAUDE = { id: 'knowsis-claude', name: 'Knowsis’s Claude', use: 'Every Role runs on Claude through Knowsis’s account.' } as const;
 
 /** Automatic's answer for the Connections as they are now, which also says the providers it can run on and the one it does. */
 export const automatic = computed(() => {
-  const connected = new Set(Object.keys(ai.connections).filter((p) => ai.connections[p as keyof Connections]) as ProviderId[]);
+  const connected = new Set(Object.keys(connections.value).filter((p) => connections.value[p as keyof Connections]) as ProviderId[]);
   // The Knowsis App transcribes on this computer while it answers, after any connected model that watches a link.
   if (local.version) connected.add('companion');
   const { localModels, planModels, main, checks } = ai.choices;
@@ -82,24 +87,23 @@ export function takeMain(provider: ProviderId) {
 }
 
 export const preset = computed<Plan>(() => {
-  if (judging.value) return BALANCED;
-  const named = PRESETS.find((p) => p.id === ai.choices.preset);
+  const named = hostedOn.value ? undefined : PRESETS.find((p) => p.id === ai.choices.preset);
   if (named) return named;
   const { roles, fallbacks } = automatic.value;
-  return { ...AUTOMATIC, roles, fallbacks };
+  return { ...(hostedOn.value ? KNOWSIS_CLAUDE : AUTOMATIC), roles, fallbacks };
 });
 /** The name of the way Automatic runs on, while Automatic is the Preset and two or more ways can write, so which one runs is not plain. A screen says it then. */
 export const automaticRunsOn = computed(() => {
   const { main, mains } = automatic.value;
   return preset.value.id === AUTOMATIC_ID && mains.length > 1 && main ? PROVIDERS[main] : undefined;
 });
-export const roles = computed<Partial<Roles>>(() => ({ ...preset.value.roles, ...(judging.value ? {} : ai.choices.overrides) }));
+export const roles = computed<Partial<Roles>>(() => ({ ...preset.value.roles, ...(hostedOn.value ? {} : ai.choices.overrides) }));
 /**
  * The models each of Automatic's own Roles may move to after a failure another model of its Connection may get past. A
  * model the person picked by hand, and a named Preset's, are theirs: the Job stops with the model's own error instead.
  */
 export const spares = computed<Spares>(() => {
-  if (judging.value || preset.value.id !== AUTOMATIC_ID) return {};
+  if (preset.value.id !== AUTOMATIC_ID) return {};
   return Object.fromEntries(Object.entries(automatic.value.spares).filter(([role]) => !(role in ai.choices.overrides)));
 });
 /** Whether the Knowsis App, while it answers, transcribes: a lecture link is then fetched and transcribed on this computer (#61). */
@@ -111,11 +115,10 @@ const HANDOUT: Role[] = ['planner', 'writer', 'verifier', 'vision'];
 /** The Roles a handout needs that no model fills: what stops a handout first, once an AI is connected. */
 export const stuck = computed(() => unfilled.value.filter((role) => HANDOUT.includes(role)));
 /**
- * The providers a Role runs on that are not connected, by name. Judge mode runs every Role on Knowsis's account, and
- * the Companion is a helper on this computer, not a Connection.
+ * The providers a Role runs on that are not connected, by name. The Companion is a helper on this computer, not a Connection.
  */
 export const missing = computed(() => {
-  const unmet = Object.values(roles.value).filter((c): c is ModelChoice => !!c && !judging.value && c.provider !== 'companion' && !ai.connections[c.provider as keyof Connections]);
+  const unmet = Object.values(roles.value).filter((c): c is ModelChoice => !!c && c.provider !== 'companion' && !connections.value[c.provider as keyof Connections]);
   return [...new Set(unmet.map((c) => PROVIDERS[c.provider]))];
 });
 /**
@@ -139,7 +142,7 @@ export function doing(role: keyof typeof DOING): string {
   return choice ? `${describeChoice(choice)} ${DOING[role][0]}` : `Nothing connected can ${DOING[role][1]} yet`;
 }
 
-export const anyConnection = computed(() => judging.value || Object.values(ai.connections).some(Boolean));
+export const anyConnection = computed(() => Object.values(connections.value).some(Boolean));
 /**
  * Whether a model fills the writer Role, so Knowsis can make new material. A model server saved before its test found
  * nothing is a Connection that fills no Role, and the sidebar then says "Nothing connected can write yet" (#431).
@@ -162,7 +165,7 @@ export function choosePreset(id: string) {
 export async function gateway(): Promise<Gateway> {
   const { createGateway } = await import('@knowsis/ai');
   return createGateway({
-    connections: judging.value ? HOSTED : structuredClone(toRaw(ai.connections)),
+    connections: structuredClone(toRaw(connections.value)),
     roles: JSON.parse(JSON.stringify(roles.value)) as Partial<Roles>,
     fallbacks: preset.value.fallbacks,
     spares: JSON.parse(JSON.stringify(spares.value)) as Spares,

@@ -98,20 +98,23 @@ test('says Ready only when every Role’s provider is connected', async ({ page 
   await expect(page).toHaveURL(/#\/connections$/);
 });
 
-test('tells a judge the AI is ready, and says nothing about the AI until the site has answered', async ({ page }) => {
+test('tells everyone on the website the AI is ready, and says nothing about the AI until the site has answered', async ({ page }) => {
   let answer = () => {};
   const asked = new Promise<void>((done) => (answer = done));
-  await page.route('**/api/session', async (route) => {
+  await page.route('**/api/hosted', async (route) => {
     await asked;
-    await route.fulfill({ json: { role: 'judge' } });
+    await route.fulfill({ json: { provider: 'anthropic' } });
   });
   await page.goto('#/');
   const status = page.locator('.hero .status');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('What do you want to make today?');
   await expect(status).toBeEmpty();
   answer();
-  await expect(status).toContainText(/Judge mode\s*The AI runs on Knowsis’s account\./);
-  await expect(status).not.toContainText('No AI is connected');
+  await expect(status).toContainText(/Ready\s*Every Role runs on Knowsis’s Claude, so there is nothing to connect\./);
+  await expect(status).not.toContainText(/No AI is connected|First step|judge/i);
+  // No Knowsis App answers here, so a Lecture link says where it is transcribed, and never asks for a Gemini key.
+  await expect(status).toContainText('A Lecture link needs the Knowsis App, which transcribes on this computer.');
+  await expect(status).not.toContainText('Gemini');
 });
 
 test('lays the pillars out three to a line or one, and the examples four, two or one, at every width', async ({ page }) => {

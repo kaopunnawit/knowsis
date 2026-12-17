@@ -4,7 +4,7 @@ import { RouterLink, RouterView, START_LOCATION, useRoute, useRouter } from 'vue
 import { CONNECT, anyConnection, asking, canWrite, doing, preset } from './ai.ts';
 import { APP, DIGESTED, KNOWSIS, PROMAX } from './brand.ts';
 import { detectCompanion, local, oldAppCause } from './companion.ts';
-import { checkJudge, judge, judging } from './judge.ts';
+import { checkHosted, hosted } from './hosted.ts';
 import { MARK } from './mark.ts';
 const router = useRouter();
 // The first screen's code comes first: the history and the Job store load once the router has that screen, so they
@@ -18,7 +18,7 @@ const RecentJobs = defineAsyncComponent(() => import('./components/RecentJobs.vu
 // health and plan, and not for what it can transcribe with (#431).
 const heard = ref(false);
 void detectCompanion().then(() => (heard.value = true));
-void checkJudge();
+void checkHosted();
 
 const route = useRoute();
 // The question of how to connect an AI (#399) loads only when it is asked: it brings the gateway's connection test.
@@ -38,17 +38,17 @@ function lookAround() {
 }
 // The question belongs to the screen it is over, so leaving that screen closes it with no warning. While nothing
 // connected can write, every screen but Home and For MDCU asks on arrival, whatever brought the person there: a link,
-// the menu, Back, an address typed in or a reload. Not before the site has said whether this is a judge's session,
-// whose AI is Knowsis's, nor before the Companion has answered. Home and For MDCU are known by name, so no address that
-// shows them asks, such as #/mdcu/ or #/MDCU; nor does the start, before the first screen has opened.
+// the menu, Back, an address typed in or a reload. Not before the site has said whether Claude runs on Knowsis's
+// account, which is then everyone's AI, nor before the Companion has answered. Home and For MDCU are known by name, so
+// no address that shows them asks, such as #/mdcu/ or #/MDCU; nor does the start, before the first screen has opened.
 const QUIET = ['home', 'mdcu'];
-watch([() => route.path, () => judge.state !== 'checking' && heard.value], ([path, ready], [left]) => {
+watch([() => route.path, () => hosted.state !== 'checking' && heard.value], ([path, ready], [left]) => {
   if (path !== left) asking.value = false;
   if (ready && !canWrite.value && !looking.value && route.matched.length && !QUIET.includes(String(route.name))) asking.value = true;
 });
 // A link asks with ?connect on any screen. The address loses it, so a reload asks nothing more, and a person whose AI
 // can write is not asked.
-watch([() => route.query.connect, () => judge.state], async ([asked, state]) => {
+watch([() => route.query.connect, () => hosted.state], async ([asked, state]) => {
   if (asked === undefined || state === 'checking') return;
   const { connect: _, ...query } = route.query;
   await router.replace({ query });
@@ -186,8 +186,7 @@ watch(() => route.path, (path) => inGroup(path) && (groupOpen.value = true));
             <span class="eyebrow">No AI connected yet</span>
             <span>Connect an AI to start. {{ oldAppCause }}</span>
           </template>
-          <span v-if="judging" class="mode on" role="status">Judge mode: AI runs on Knowsis’s account</span>
-          <span v-else class="mode" :class="{ on: local.version }">{{ local.version ? `${APP} · Companion ${local.version}` : 'Knowsis Web' }}</span>
+          <span class="mode" :class="{ on: local.version }">{{ local.version ? `${APP} · Companion ${local.version}` : 'Knowsis Web' }}</span>
           <!-- With no AI connected, the screen opens on the question of how to connect one. -->
           <RouterLink :to="anyConnection ? '/connections' : CONNECT">AI connections</RouterLink>
         </div>

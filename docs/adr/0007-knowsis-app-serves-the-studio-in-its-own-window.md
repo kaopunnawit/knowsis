@@ -21,4 +21,4 @@ ADR 0001 still holds: Knowsis runs no server of its own. The App's server runs o
 - The App serves the Studio's files and its own API at that address and no other page: FastAPI's `/docs` and `/redoc` are off, because any page there is trusted with the plan and with what the Studio stores.
 - Whatever program listens on `127.0.0.1:8780` owns that address and what the Studio stored under it: Jobs, API keys and the GitHub token. The App counts only `http://127.0.0.1:8780` as its own, not `localhost` or `[::1]`, and its window must load the Studio only once the App's own server is the one answering.
 - The App's Studio is built with `pnpm build:app` and ships inside each App release, so it changes only when the App does. This is the decision, and it takes effect with 0.1.4: from that release the release workflow builds the Studio into the App, and the Apps before it have none. The website changes with every merge.
-- Judge mode needs Vercel's `/api`, so it works only on the website.
+- Knowsis's Claude (ADR 0006) needs Vercel's `/api`, so it runs only on the website. The App's Studio runs on the person's own Connections.
