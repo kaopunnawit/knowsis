@@ -1,5 +1,6 @@
 import { type Page, expect } from '@playwright/test';
 import { CORS, claudeJson, connect, deckPdf, geminiJson, test } from './fixtures.ts';
+import { openWebPage, picturesLoaded } from './web-page.ts';
 
 test.setTimeout(120_000);
 
@@ -118,7 +119,7 @@ test('refuses to print a page that holds more than A4 fits, or whose page number
   });
   await buildDeck(page, browser);
   const tutor = page.getByRole('button', { name: 'Print Tutor PDF' });
-  for (const [fault, message] of [['overflow', 'A page of the PDF holds more than an A4 page fits, so nothing was printed.'], ['unsettled', 'The page numbers in the PDF did not settle, so nothing was printed.']]) {
+  for (const [fault, message] of [['overflow', 'A page of the PDF holds more than an A4 page fits, so nothing was printed. Shorten that page’s content, or print the deck from Knowsis Web in Chrome or Edge.'], ['unsettled', 'The page numbers in the PDF did not settle, so nothing was printed.']]) {
     await page.evaluate((f) => localStorage.setItem('e2e:fault', f!), fault);
     await tutor.click();
     await expect(page.getByRole('alert')).toHaveText(message!);
@@ -143,4 +144,46 @@ test('gives the page its own title back when the print dialog cannot open, and s
   // The error comes from the frame's own realm, so the message is all the Studio can rely on.
   await expect(page.getByRole('alert')).toContainText('The print dialog could not open.');
   await expect(page).toHaveTitle(appTitle);
+});
+
+test('downloads the student and the tutor deck as one web page file each, with the slides inside, and the tutor deck follows the student from the files', async ({ page, browser }) => {
+  await buildDeck(page, browser);
+  const student = page.getByRole('button', { name: 'Download student web page' });
+  const tutor = page.getByRole('button', { name: 'Download tutor web page' });
+  await expect(student).toBeEnabled();
+  await expect(tutor).toBeEnabled();
+  await expect(page.getByText('holds the lecturers’ slides')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+  const [studentFile] = await Promise.all([page.waitForEvent('download'), student.click()]);
+  const [tutorFile] = await Promise.all([page.waitForEvent('download'), tutor.click()]);
+  expect([studentFile.suggestedFilename(), tutorFile.suggestedFilename()]).toEqual(['heme-i-deck.html', 'heme-i-deck-tutor.html']);
+
+  // Both files open from disk in one browser, as two tabs of the same student do.
+  const room = await browser.newContext();
+  const { page: deck } = await openWebPage(studentFile, room);
+  const { page: notes } = await openWebPage(tutorFile, room);
+  await expect(deck.locator('.secard h2')).toHaveText('Heme I');
+  await expect(notes.locator('#follow')).toBeChecked();
+  for (let i = 0; i < 2; i++) await deck.keyboard.press('ArrowRight');
+  await expect(deck.locator('#pos')).toContainText('H-C1');
+  expect(await picturesLoaded(deck)).toBe(true);
+  await expect(notes.locator('#pos')).toContainText('H-C1');
+  await expect(notes.locator('#stage')).toContainText('Say H-C1.');
+  expect(await picturesLoaded(notes)).toBe(true);
+  await room.close();
+});
+
+test('says which slide is missing from this browser and saves no web page rather than one with broken pictures', async ({ page, browser }) => {
+  await buildDeck(page, browser);
+  const saved: string[] = [];
+  page.on('download', (download) => saved.push(download.suggestedFilename()));
+  await page.evaluate(async () => {
+    const jobs = await import(/* @vite-ignore */ '/knowsis/src/jobs.ts');
+    await jobs.discardFiles((await jobs.listDecks())[0]!.id);
+  });
+  await page.getByRole('button', { name: 'Download student web page' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Page 4 of Heme metabolism.pdf is missing from this browser, so no web page was saved.');
+  await expect(page.getByRole('button', { name: 'Download student web page' })).toBeEnabled();
+  expect(saved).toEqual([]);
 });

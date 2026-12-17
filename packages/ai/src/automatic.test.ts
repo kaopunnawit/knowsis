@@ -1,7 +1,7 @@
 import { Role } from '@knowsis/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { MODELS, type ModelInfo, PRESETS, ProviderId, type Roles, familyOf, findModel } from './catalog.ts';
+import { CHECK_VERSION, MODELS, type ModelCheck, type ModelChoice, type ModelInfo, PRESETS, ProviderId, type Roles, familyOf, findModel } from './catalog.ts';
 import { SAME_FAMILY_WARNING, automaticRoles } from './automatic.ts';
 import { createGateway } from './gateway.ts';
 
@@ -13,6 +13,25 @@ const auto = (connected: ReadonlySet<Provider>) => automaticRoles(connected, { l
 /** What a Role needs, read from the catalog: the transcriber hears audio, vision and the verifier read images, the Companion only transcribes. */
 const fits = (m: ModelInfo, role: Role) =>
   role === 'transcriber' ? m.inputs.includes('audio') : m.provider !== 'companion' && ((role !== 'vision' && role !== 'verifier') || m.inputs.includes('image'));
+/** The Roles whose requests need no image or audio read. */
+const TEXT = ['planner', 'writer', 'coder', 'fast'] as const;
+/** What a model check saw: no usable answer, an answer in words, or also the colours of a picture. */
+const check = (reads: ModelCheck['reads']): ModelCheck => ({ reads, on: '2026-12-15', v: CHECK_VERSION });
+const NOTHING = check('nothing');
+const TEXT_ONLY = check('text');
+const IMAGES = check('images');
+/** A server's models the catalog does not know, as their checks left them: an embedding model, two that write and one that reads pictures. */
+const LOCAL_CHECKS = { 'local:nomic-embed-text:latest': NOTHING, 'local:llama3.2:3b': TEXT_ONLY, 'local:phi4:14b': TEXT_ONLY, 'local:llava:13b': IMAGES };
+/**
+ * Whether a model may fill a Role: a catalogued one by what the catalog says it reads; one the catalog does not know only
+ * after its check saw it write, the Roles that send text then, and the verifier and vision too once it named a picture's colours.
+ */
+const readsEnough = (c: ModelChoice, role: Role, reads?: ModelCheck['reads']) => {
+  const known = findModel(c);
+  if (known) return fits(known, role);
+  if (reads === 'images') return role !== 'transcriber';
+  return reads === 'text' && (TEXT as readonly Role[]).includes(role);
+};
 /** The catalogued models the connected providers offer for a Role. */
 const offered = (connected: ReadonlySet<Provider>, role: Role) => MODELS.filter((m) => connected.has(m.provider) && fits(m, role));
 
@@ -114,6 +133,17 @@ describe('automaticRoles: every combination of connected providers', () => {
     expect(writing).not.toContain(familyOf(fallbacks.verifier!));
   });
 
+  it.each(COMBINATIONS.map((s) => [name(s), s] as const))("%s: a Role's next models are the other models its own provider offers for it, each once", (_n, connected) => {
+    const { roles, spares } = auto(connected);
+    for (const role of Role.options) {
+      const own = roles[role];
+      const next = spares[role] ?? [];
+      const expected = own && own.provider !== 'companion' ? offered(connected, role).filter((m) => m.provider === own.provider && m.id !== own.model) : [];
+      expect(new Set(next.map((c) => `${c.provider}:${c.model}`)), role).toEqual(new Set(expected.map((m) => `${m.provider}:${m.id}`)));
+      expect(next, role).toHaveLength(expected.length);
+    }
+  });
+
   it.each(COMBINATIONS.map((s) => [name(s), s] as const))('%s: the transcriber is Gemini, else the Companion', (_n, connected) => {
     const { transcriber } = auto(connected).roles;
     if (connected.has('google')) expect(transcriber?.provider).toBe('google');
@@ -173,10 +203,30 @@ describe('automaticRoles: named cases', () => {
     expect(automaticRoles(new Set<Provider>())).toMatchObject({ mains: [], main: undefined });
   });
 
-  it('counts the plan and a model server only when they list a model that writes', () => {
+  it('counts the plan and a model server only when they list a model Knowsis knows, or one its model check saw write', () => {
     const both = new Set<Provider>(['chatgpt', 'local', 'anthropic']);
-    expect(automaticRoles(both, { planModels: ['a-model-of-tomorrow'], localModels: [] }).mains).toEqual(['anthropic']);
+    const listed = { planModels: ['a-model-of-tomorrow'], localModels: ['phi4:14b'] };
+    expect(automaticRoles(both, { planModels: [], localModels: [] }).mains).toEqual(['anthropic']);
+    // Listed, but never checked, or checked and silent: nothing seen to write.
+    expect(automaticRoles(both, listed).mains).toEqual(['anthropic']);
+    expect(automaticRoles(both, { ...listed, checks: { 'chatgpt:a-model-of-tomorrow': NOTHING, 'local:phi4:14b': NOTHING } }).mains).toEqual(['anthropic']);
+    // A check of an older version is asked again, and counts for nothing until then.
+    expect(automaticRoles(both, { ...listed, checks: { 'chatgpt:a-model-of-tomorrow': { ...TEXT_ONLY, v: CHECK_VERSION - 1 } } }).mains).toEqual(['anthropic']);
+    expect(automaticRoles(both, { ...listed, checks: { 'chatgpt:a-model-of-tomorrow': TEXT_ONLY, 'local:phi4:14b': IMAGES } }).mains).toEqual(['chatgpt', 'anthropic', 'local']);
     expect(automaticRoles(both, { planModels: ['gpt-6-luna'], localModels: ['gpt-oss:20b'] }).mains).toEqual(['chatgpt', 'anthropic', 'local']);
+  });
+
+  it('a Gemini key, then a model server that lists only an embedding model, which its check saw write nothing: the key keeps every Role', () => {
+    const connected = new Set<Provider>(['google', 'local']);
+    const before = automaticRoles(new Set<Provider>(['google']), { main: 'google' });
+    for (const checks of [{}, { 'local:nomic-embed-text:latest': NOTHING }]) {
+      // The Studio stores the server as the main way only if Automatic can run on it (ai.ts takeMain), so a stored one is tried too.
+      for (const main of ['google', 'local'] as const) {
+        const after = automaticRoles(connected, { localModels: ['nomic-embed-text:latest'], checks, main });
+        expect(after.mains).toEqual(['google']);
+        expect(after).toEqual({ ...before, mains: ['google'] });
+      }
+    }
   });
 
   it('OpenRouter named as the main provider, with a Gemini key too: what a model refuses is answered by another family on OpenRouter, before the Gemini key', () => {
@@ -323,11 +373,51 @@ describe('automaticRoles: a model on your computer only when the server has it',
     }
   });
 
-  it.each(lists)('%s: in every combination each Role and each fallback reads what its Role needs', (_n, localModels) => {
-    for (const connected of COMBINATIONS) {
-      const { roles, fallbacks } = automaticRoles(connected, localModels ? { localModels } : {});
-      for (const role of Role.options) for (const c of [roles[role], fallbacks[role]]) if (c) expect(fits(findModel(c)!, role), `${name(connected)} ${role}`).toBe(true);
+  it.each(lists)('%s, each model check: in every combination each Role, fallback and next model reads what its Role needs, by the catalog or by what its check saw', (_n, localModels) => {
+    for (const reads of [undefined, 'nothing', 'text', 'images'] as const) {
+      const checks = Object.fromEntries((localModels ?? []).map((id) => [`local:${id}`, reads && { reads, on: '2026-12-15', v: CHECK_VERSION }]));
+      for (const connected of COMBINATIONS) {
+        const { roles, fallbacks, spares } = automaticRoles(connected, { ...(localModels ? { localModels } : {}), checks });
+        for (const role of Role.options) {
+          for (const c of [roles[role], fallbacks[role], ...(spares[role] ?? [])]) if (c) expect(readsEnough(c, role, reads), `${name(connected)} ${role} ${c.model} ${reads}`).toBe(true);
+        }
+      }
     }
+  });
+
+  it('a server that lists only models Knowsis does not know: one its check saw read a picture plans, writes, codes and does small jobs before those it saw only write, which follow in the order listed, and only it checks and reads images', () => {
+    const r = automaticRoles(new Set(['local']), { localModels: ['nomic-embed-text:latest', 'llama3.2:3b', 'llava:13b', 'phi4:14b'], checks: LOCAL_CHECKS });
+    for (const role of TEXT) expect(r.roles[role], role).toEqual({ provider: 'local', model: 'llava:13b' });
+    expect(r.spares.writer).toEqual([{ provider: 'local', model: 'llama3.2:3b' }, { provider: 'local', model: 'phi4:14b' }]);
+    for (const role of ['verifier', 'vision'] as const) expect(r.roles[role], role).toEqual({ provider: 'local', model: 'llava:13b' });
+    expect(r.spares.verifier).toBeUndefined();
+    expect(missing(r)).toEqual(['transcriber']);
+    // Knowsis does not know either family, so it never says the check is from another one.
+    expect(r.sameFamily).toBe(true);
+  });
+
+  it('a server with a model Knowsis knows after one its check saw write: the known one writes, and the other is next', () => {
+    const r = automaticRoles(new Set(['local']), { localModels: ['phi4:14b', 'gpt-oss:20b'], checks: LOCAL_CHECKS });
+    expect(r.roles.writer).toEqual({ provider: 'local', model: 'gpt-oss:20b' });
+    expect(r.spares.writer).toEqual([{ provider: 'local', model: 'phi4:14b' }]);
+  });
+
+  it('gpt-oss writes and a checked model that reads images checks: the warning shows, since its family is not known; a known other family checks first', () => {
+    const r = automaticRoles(new Set(['local']), { localModels: ['llava:13b', 'gpt-oss:20b'], checks: LOCAL_CHECKS });
+    expect(r.roles.writer).toEqual({ provider: 'local', model: 'gpt-oss:20b' });
+    expect(r.roles.verifier).toEqual({ provider: 'local', model: 'llava:13b' });
+    expect(r.sameFamily).toBe(true);
+    const known = automaticRoles(new Set(['local']), { localModels: ['llava:13b', 'gpt-oss:20b', 'gemma4:12b'], checks: LOCAL_CHECKS });
+    expect(known.roles.verifier).toEqual({ provider: 'local', model: 'gemma4:12b' });
+    expect(known.sameFamily).toBe(false);
+  });
+
+  it('a Claude key beside a server whose writer is a checked model: Claude answers what that writer refuses, and no model answers what the verifier refuses, since no family is known to differ from the writer’s', () => {
+    const r = automaticRoles(new Set(['anthropic', 'local']), { localModels: ['llama3.2:3b', 'llava:13b'], checks: LOCAL_CHECKS, main: 'local' });
+    expect(r.roles.writer).toEqual({ provider: 'local', model: 'llava:13b' });
+    expect(r.fallbacks.writer?.provider).toBe('anthropic');
+    expect(r.roles.verifier).toEqual({ provider: 'local', model: 'llava:13b' });
+    expect(r.fallbacks.verifier).toBeUndefined();
   });
 
   const cloud = ['anthropic', 'google', 'openai'] as const;
@@ -425,6 +515,51 @@ describe('automaticRoles: the result drives the gateway as it is', () => {
     return { wrote: await family(writes), checked: await family('verifier') };
   }
 
+  it('the ChatGPT plan and a Claude key: a page the plan’s writer answers in the wrong shape twice is answered by the plan’s next model, never by the key', async () => {
+    const r = automaticRoles(new Set<Provider>(['chatgpt', 'anthropic']), { planModels: ['gpt-6.2-sol', 'gpt-6-luna'] });
+    const asked: string[] = [];
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const model = url.host === 'api.anthropic.com' ? 'claude' : (JSON.parse(String(init?.body)) as { model: string }).model;
+      asked.push(model);
+      // GPT-6.2 Sol's answer stops short of the schema; the others answer whole.
+      const body = JSON.stringify(reply('openai', false)).replace('Heme\\"}', model === 'gpt-6.2-sol' ? '' : 'Heme\\"}');
+      return new Response(body, { headers: { 'content-type': 'application/json' } });
+    }) as typeof globalThis.fetch;
+    const connections = { anthropic: { apiKey: 'test' }, chatgpt: { baseURL: 'http://127.0.0.1:8780/chatgpt/v1' } };
+    const gateway = createGateway({ connections, roles: r.roles, fallbacks: r.fallbacks, spares: r.spares, fetch });
+
+    const answer = await gateway.generate(ask('writer'));
+    expect(answer.model).toEqual({ provider: 'chatgpt', model: 'gpt-6-luna' });
+    expect(asked).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6-luna']);
+  });
+
+  it.each(COMBINATIONS.filter((s) => offered(s, 'writer').length > 0).map((s) => [name(s), s] as const))(
+    "%s: a check whose model answers in the wrong shape never moves to the writer's or the planner's family, and writing moves to the check's family last",
+    async (_n, connected) => {
+      const r = auto(connected);
+      for (const role of ['verifier', 'writer', 'planner'] as const) {
+        const own = r.roles[role];
+        if (!own || !r.spares[role]) continue;
+        const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = new URL(input instanceof Request ? input.url : String(input));
+          if (url.pathname.startsWith('/api/')) return new Response(JSON.stringify({ models: [] }), { headers: { 'content-type': 'application/json' } });
+          const model = /models\/([^:]+):/.exec(url.pathname)?.[1] ?? (JSON.parse(String(init?.body)) as { model: string }).model;
+          const body = JSON.stringify(reply(HOSTS[url.host]!, false));
+          return new Response(model === own.model ? body.replace('Heme\\"}', '') : body, { headers: { 'content-type': 'application/json' } });
+        }) as typeof globalThis.fetch;
+        const connections = Object.fromEntries([...connected].flatMap((p) => (p === 'companion' ? [] : [[p, p === 'local' ? { baseURL: 'http://localhost:11434/v1' } : { apiKey: 'test' }]])));
+        const answered = await createGateway({ connections, roles: r.roles, spares: r.spares, fetch }).generate(ask(role)).then((a) => familyOf(a.model), () => undefined);
+        if (role === 'verifier') {
+          const writing = [r.roles.writer, r.roles.planner].flatMap((c) => (c && familyOf(c) !== familyOf(own) ? [familyOf(c)] : []));
+          expect(writing, name(connected)).not.toContain(answered);
+        } else if (answered === familyOf(r.roles.verifier!) && answered !== familyOf(own)) {
+          expect(r.spares[role]!.slice(0, 2).every((c) => [familyOf(own), familyOf(r.roles.verifier!)].includes(familyOf(c))), `${name(connected)} ${role}`).toBe(true);
+        }
+      }
+    },
+  );
+
   const refusals = COMBINATIONS.filter((s) => offered(s, 'writer').length > 0).flatMap((s) => (['planner', 'writer', 'verifier'] as const).map((refuser) => [name(s), refuser, s] as const));
 
   it.each(refusals)('%s, the %s refuses: another family answers, and checks come from a family that did not write whenever one is spare', async (_n, refuser, connected) => {
@@ -482,6 +617,16 @@ describe('automaticRoles: the ChatGPT plan', () => {
     expect(withPlan('google').roles.transcriber).toEqual(choose('google').roles.transcriber);
   });
 
+  it('each Role can move to the plan’s other listed models, in the catalog’s order, and never to a key', () => {
+    const r = automaticRoles(new Set<Provider>(['chatgpt', 'anthropic']), { planModels: listed });
+    expect(r.roles.writer).toEqual({ provider: 'chatgpt', model: 'gpt-6.2-sol', effort: 'high' });
+    expect(r.spares.writer).toEqual([
+      { provider: 'chatgpt', model: 'gpt-6.2-astra' },
+      { provider: 'chatgpt', model: 'gpt-6-luna' },
+    ]);
+    expect(automaticRoles(new Set<Provider>(['chatgpt']), { planModels: ['gpt-6.2-sol'] }).spares).toEqual({});
+  });
+
   it('a key too: it answers what the plan refuses, when it is another family', () => {
     expect(withPlan('anthropic').fallbacks.writer).toMatchObject({ provider: 'anthropic' });
     expect(withPlan('google').fallbacks.verifier).toMatchObject({ provider: 'google' });
@@ -500,9 +645,144 @@ describe('automaticRoles: the ChatGPT plan', () => {
     }
   });
 
-  it.each(WITH_PLAN)('%s: a plan that lists no model Knowsis knows changes nothing for the other providers', (_n, connected) => {
+  it.each(WITH_PLAN)('%s: a plan that lists no model, or only models no check saw write, changes nothing for the other providers', (_n, connected) => {
     for (const planModels of [[], ['a-model-of-tomorrow']]) {
-      expect(automaticRoles(connected, { localModels: LOCAL, planModels })).toEqual(auto(without(connected)));
+      for (const checks of [{}, { 'chatgpt:a-model-of-tomorrow': NOTHING }]) {
+        expect(automaticRoles(connected, { localModels: LOCAL, planModels, checks })).toEqual(auto(without(connected)));
+      }
     }
+  });
+
+  it.each(WITH_PLAN)('%s: a plan model the catalog does not know fills what its check saw it do: the Roles that send text after it wrote, the verifier and vision too after it named a picture', (_n, connected) => {
+    const before = auto(without(connected));
+    for (const [checked, roles] of [[TEXT_ONLY, TEXT], [IMAGES, [...TEXT, 'verifier', 'vision']]] as const) {
+      const r = automaticRoles(connected, { localModels: LOCAL, planModels: ['a-model-of-tomorrow'], checks: { 'chatgpt:a-model-of-tomorrow': checked } });
+      for (const role of Role.options) {
+        if ((roles as readonly Role[]).includes(role)) expect(r.roles[role], role).toEqual({ provider: 'chatgpt', model: 'a-model-of-tomorrow' });
+        else {
+          expect(r.roles[role]?.provider, role).not.toBe('chatgpt');
+          expect(Boolean(r.roles[role]), role).toBe(Boolean(before.roles[role]));
+        }
+      }
+    }
+  });
+
+  it('a plan that lists models Knowsis does not know before one it knows: the known one fills every Role it can, and the checked others are next for what they showed, one seen reading a picture first', () => {
+    const checks = { 'chatgpt:gpt-7-nova': TEXT_ONLY, 'chatgpt:gpt-7-mini': IMAGES, 'chatgpt:gpt-7-pico': NOTHING };
+    const r = automaticRoles(new Set<Provider>(['chatgpt']), { planModels: ['gpt-7-nova', 'gpt-7-pico', 'gpt-6-luna', 'gpt-7-mini', 'gpt-7-max'], checks });
+    expect(r.roles.writer).toEqual({ provider: 'chatgpt', model: 'gpt-6-luna' });
+    expect(r.roles.verifier).toEqual({ provider: 'chatgpt', model: 'gpt-6-luna' });
+    expect(r.spares.writer).toEqual([{ provider: 'chatgpt', model: 'gpt-7-mini' }, { provider: 'chatgpt', model: 'gpt-7-nova' }]);
+    expect(r.spares.verifier).toEqual([{ provider: 'chatgpt', model: 'gpt-7-mini' }]);
+  });
+});
+
+describe('automaticRoles: models the catalog does not know, by their checks, drive the gateway', () => {
+  const Topic = z.object({ title: z.string() });
+  const PLAN = 'http://127.0.0.1:8780/chatgpt/v1';
+  const LOCAL_URL = 'http://localhost:11434/v1';
+  const KEYS: Record<string, object> = { anthropic: { apiKey: 'test' }, google: { apiKey: 'test' }, openai: { apiKey: 'test' }, openrouter: { apiKey: 'test' }, chatgpt: { baseURL: PLAN }, local: { baseURL: LOCAL_URL } };
+  const HOSTS: Record<string, Provider> = { 'api.anthropic.com': 'anthropic', 'generativelanguage.googleapis.com': 'google', 'api.openai.com': 'openai', 'openrouter.ai': 'openrouter', 'localhost:11434': 'local', '127.0.0.1:8780': 'chatgpt' };
+  // A plan that lists only models the catalog does not know, one in each state a check leaves; a server with an embedding
+  // model, two models that write, one that reads pictures, one never checked, and gpt-oss, which the catalog knows.
+  const PLAN_MODELS = ['gpt-7-mini', 'gpt-7-pico', 'gpt-7-nova', 'gpt-7-max'];
+  const SERVER = ['nomic-embed-text:latest', 'llama3.2:3b', 'qwen9:14b', 'llava:13b', 'gpt-oss:20b'];
+  const CHECKS = { ...LOCAL_CHECKS, 'local:qwen9:14b': undefined, 'chatgpt:gpt-7-mini': TEXT_ONLY, 'chatgpt:gpt-7-pico': NOTHING, 'chatgpt:gpt-7-nova': IMAGES };
+  /** Whether a model may be sent a picture, from the requirement: the catalog says it reads images, or its check saw it name a picture's colours. */
+  const mayGetPictures = (provider: Provider, model: string) => findModel({ provider, model })?.inputs.includes('image') ?? CHECKS[`${provider}:${model}` as keyof typeof CHECKS] === IMAGES;
+  const text = '{"title":"Heme"}';
+  function reply(provider: Provider, outcome: 'answers' | 'wrong-shape' | 'refuses'): unknown {
+    const said = outcome === 'wrong-shape' ? '{"title":' : text;
+    const refuse = outcome === 'refuses';
+    if (provider === 'anthropic') return { id: 'm', type: 'message', role: 'assistant', model: 'm', content: refuse ? [] : [{ type: 'text', text: said }], stop_reason: refuse ? 'refusal' : 'end_turn', stop_details: refuse ? { type: 'refusal', category: 'bio', explanation: 'Declined.' } : null, usage: { input_tokens: 10, output_tokens: 5 } };
+    if (provider === 'google') return { candidates: [{ content: { role: 'model', parts: refuse ? [] : [{ text: said }] }, finishReason: refuse ? 'SAFETY' : 'STOP' }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 } };
+    if (provider === 'openai' || provider === 'chatgpt') return { id: 'r', object: 'response', created_at: 1, model: 'm', status: refuse ? 'incomplete' : 'completed', ...(refuse ? { incomplete_details: { reason: 'content_filter' } } : {}), output: refuse ? [] : [{ type: 'message', id: 'm1', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: said, annotations: [] }] }], usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 } };
+    return { id: 'c', object: 'chat.completion', created: 1, model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: refuse ? null : said }, finish_reason: refuse ? 'content_filter' : 'stop' }], usage: { prompt_tokens: 500, completion_tokens: 1, total_tokens: 501 } };
+  }
+  const picture = { type: 'image' as const, data: new Uint8Array([1, 2, 3]), mediaType: 'image/jpeg' as const };
+  const CONTENTS = { 'a page picture': [{ type: 'text' as const, text: 'PDF page 3. Text layer: Heme' }, picture], 'a needed picture': [{ type: 'text' as const, text: 'An answer key page' }, { ...picture, needed: true as const }] };
+  const KEYED = ProviderId.options.filter((p) => p !== 'companion');
+  const SETS = subsets(KEYED).filter((s) => s.size > 0);
+
+  it('the walk: every set of Connections, each main, each Role, a check with another family to avoid, each picture, every model failing: no picture reaches a model without image evidence, and no request leaves the Role’s Connection but for a refusal’s fallback', async () => {
+    let requests = 0;
+    for (const set of SETS) {
+      for (const main of [undefined, ...set]) {
+        const r = automaticRoles(new Set([...set, 'companion'] as Provider[]), { planModels: PLAN_MODELS, localModels: SERVER, checks: CHECKS, main });
+        const connections = Object.fromEntries([...set].map((p) => [p, KEYS[p]]));
+        const asks: Array<{ role: Role; avoid?: string[] }> = [...(['planner', 'writer', 'verifier', 'vision', 'coder', 'fast'] as const).map((role) => ({ role })), ...(r.fallbacks.writer ? [{ role: 'verifier' as const, avoid: [familyOf(r.fallbacks.writer)] }] : [])];
+        for (const { role, avoid } of asks) {
+          if (!r.roles[role]) continue;
+          for (const outcome of ['wrong-shape', 'refuses'] as const) {
+            for (const [what, content] of Object.entries(CONTENTS)) {
+              const seen: Array<{ provider: Provider; model: string; pictures: boolean }> = [];
+              const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+                const url = new URL(input instanceof Request ? input.url : String(input));
+                const provider = HOSTS[url.host]!;
+                const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+                const body = String(init?.body ?? '');
+                const model = /models\/([^:/]+)/.exec(url.pathname)?.[1] ?? (body ? (JSON.parse(body) as { model?: string }).model : undefined) ?? '';
+                if (provider === 'local' && url.pathname.startsWith('/api/')) {
+                  if (/"images"/.test(body)) seen.push({ provider, model, pictures: true });
+                  return json({ models: [], version: '0.1.0' });
+                }
+                seen.push({ provider, model, pictures: /image_url|input_image|"type":"image"|inlineData|inline_data/.test(body) });
+                return json(reply(provider, outcome));
+              }) as typeof globalThis.fetch;
+              const gateway = createGateway({ connections, roles: r.roles, fallbacks: r.fallbacks, spares: r.spares, checks: CHECKS, fetch });
+              await gateway.generate({ role, task: 'walk', schema: Topic, system: 'Say a title.', content, ...(avoid ? { avoid } : {}) }).catch(() => undefined);
+              const where = `${name(set)} main ${main} ${role}${avoid ? ` avoiding ${avoid}` : ''} ${outcome} ${what}`;
+              for (const s of seen.filter((s) => s.pictures)) expect(mayGetPictures(s.provider, s.model), `${where}: ${s.provider}:${s.model}`).toBe(true);
+              const allowed = new Set([r.roles[role]!.provider, ...(outcome === 'refuses' || avoid ? [r.fallbacks[role]?.provider, r.roles.writer?.provider, r.fallbacks.writer?.provider, r.roles.planner?.provider] : [])]);
+              for (const s of seen) expect(allowed.has(s.provider), `${where}: ${s.provider}`).toBe(true);
+              requests += seen.length;
+            }
+          }
+        }
+      }
+    }
+    // The walk asked models, so a picture that never went anywhere did not pass it by accident.
+    expect(requests).toBeGreaterThan(10_000);
+  }, 600_000); // about 400,000 requests: a minute on a quiet machine, and past two on a busy one, where it failed a landing by time alone
+
+  it('the plan lists only a model the catalog does not know, and a Claude key wrote a Claim after the plan refused: the check goes to the plan model with a picture only after its check saw it read one', async () => {
+    const connections = { chatgpt: { baseURL: PLAN }, anthropic: { apiKey: 'test' } };
+    for (const [check, answered] of [[undefined, false], [TEXT_ONLY, false], [IMAGES, true]] as const) {
+      const r = automaticRoles(new Set<Provider>(['chatgpt', 'anthropic']), { planModels: ['gpt-7-nova'], checks: check ? { 'chatgpt:gpt-7-nova': check } : {} });
+      const seen: Array<{ host: string; pictures: boolean }> = [];
+      const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        seen.push({ host: url.host, pictures: /input_image|"type":"image"/.test(String(init?.body)) });
+        return new Response(JSON.stringify(reply(HOSTS[url.host]!, 'answers')), { headers: { 'content-type': 'application/json' } });
+      }) as typeof globalThis.fetch;
+      const gateway = createGateway({ connections, roles: r.roles, fallbacks: r.fallbacks, spares: r.spares, checks: check ? { 'chatgpt:gpt-7-nova': check } : {}, fetch });
+      const checked = gateway.generate({ role: 'verifier', task: 'factcheck.evidence', schema: Topic, system: 'You check', content: CONTENTS['a needed picture'], avoid: ['claude'] });
+      if (answered) expect((await checked).model).toEqual({ provider: 'chatgpt', model: 'gpt-7-nova' });
+      else await expect(checked).rejects.toBeInstanceOf(Error);
+      expect(seen.filter((s) => s.host === '127.0.0.1:8780').map((s) => s.pictures)).toEqual(answered ? [true] : []);
+    }
+  });
+
+  it.each([
+    ['a 500, which Ollama sends for a crash and for memory alike', 500, 'model runner has unexpectedly stopped, this may be due to resource limitations or an internal error, check ollama server logs for details'],
+    ['a 400 every model would get', 400, 'the prompt is longer than the context length currently available to the model'],
+  ])('a server with 12 checked models: %s stops at the Role’s own model, and does not walk the list', async (_n, status, message) => {
+    const models = Array.from({ length: 12 }, (_, i) => `model-${i}:7b`);
+    const checks = Object.fromEntries(models.map((m) => [`local:${m}`, TEXT_ONLY]));
+    const r = automaticRoles(new Set<Provider>(['local']), { localModels: models, checks });
+    expect(r.spares.writer).toHaveLength(11);
+    const asked = new Set<string>();
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname.startsWith('/api/')) return new Response(JSON.stringify({ models: [], version: '0.1.0' }), { headers: { 'content-type': 'application/json' } });
+      asked.add((JSON.parse(String(init?.body)) as { model: string }).model);
+      return new Response(JSON.stringify({ error: { message, type: status === 500 ? 'api_error' : 'invalid_request_error', param: null, code: null } }), { status, headers: { 'content-type': 'application/json' } });
+    }) as typeof globalThis.fetch;
+    vi.useFakeTimers();
+    const failed = createGateway({ connections: { local: { baseURL: LOCAL_URL } }, roles: r.roles, spares: r.spares, checks, fetch }).generate({ role: 'writer', task: 'walk', schema: Topic, system: 's', content: [{ type: 'text', text: 'x' }] }).catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    vi.useRealTimers();
+    expect(await failed).toMatchObject({ provider: 'local', message: expect.stringContaining(message) });
+    expect([...asked]).toEqual(['model-0:7b']);
   });
 });

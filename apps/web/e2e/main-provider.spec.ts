@@ -1,5 +1,5 @@
 import { type Page, expect } from '@playwright/test';
-import { CORS, advanced, claudeJson, geminiJson, openAdvanced, test } from './fixtures.ts';
+import { CORS, advanced, claudeJson, geminiJson, openAdvanced, pictureHalves, test } from './fixtures.ts';
 
 // Automatic runs on one way of connecting an AI, the main one (ADR 0004). A way that passes its test becomes the main
 // one, and Advanced shows which one it is and lets the person change it. Every request here is answered by a fake.
@@ -108,6 +108,40 @@ test('a person with a Claude key who connects a model server that lists a model 
   await expect(picker(page)).toHaveValue('google');
   await page.reload();
   expect(await shown(page)).toEqual(before);
+});
+
+test('a person with a Gemini key who connects a model server of models Knowsis does not know: Save and test checks each, the one that reads the picture takes the Roles, the embedding model none, and the server becomes the main way', async ({ page }) => {
+  await noCompanion(page);
+  await startWith(page, { connections: { google: KEYS.google }, ai: { main: 'google' } });
+  const asked: string[] = [];
+  await page.route('http://localhost:11434/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    const json = (body: unknown, status = 200) => route.fulfill({ status, json: body, headers: CORS });
+    if (pathname === '/v1/models') return json({ data: [{ id: 'llava:13b' }, { id: 'nomic-embed-text:latest' }] });
+    if (pathname === '/api/ps') return json({ models: [{ name: 'llava:13b', context_length: 32_768 }] });
+    if (pathname.startsWith('/api/')) return json({ models: [] });
+    const body = route.request().postDataJSON() as { model: string; messages: Array<{ content: string | Array<{ type: string; image_url?: { url: string } }> }> };
+    // Ollama's own answer for a model that cannot chat (server/routes.go).
+    if (body.model === 'nomic-embed-text:latest') return (asked.push(body.model), json({ error: { message: '"nomic-embed-text:latest" does not support chat', type: 'invalid_request_error', param: null, code: null } }, 400));
+    const parts = body.messages.flatMap((m) => (typeof m.content === 'string' ? [] : m.content));
+    const image = parts.find((p) => p.type === 'image_url')?.image_url?.url;
+    asked.push(`${body.model} ${image ? 'picture' : 'text'}`);
+    const said = image ? pictureHalves(image).join(' and ') : JSON.stringify(body).includes('ready') ? 'ready' : 'OK';
+    return json({ id: 'c1', object: 'chat.completion', created: 1, model: body.model, choices: [{ index: 0, message: { role: 'assistant', content: said }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+  });
+  await page.goto('#/connections');
+  await expect(page.getByLabel('Writer model')).toHaveValue('google|gemini-4-neon');
+  await page.getByRole('button', { name: 'Save and test' }).click();
+  const row = page.locator('.row', { hasText: 'Models on your computer' });
+  await expect(
+    row.getByText('llava:13b answered a test question and named the colours of four test pictures, so Knowsis will send it pages and pictures. nomic-embed-text:latest did not answer a one-word question, so Automatic gives it no Role. Knowsis has not evaluated a model it checked on medical material; the fact-check and your Review still apply. That used 6 very small requests on your model server.'),
+  ).toBeVisible();
+  // The connection test, then the check: five questions to llava, one to the embedding model.
+  expect(asked).toEqual(['llava:13b text', 'llava:13b text', ...Array(4).fill('llava:13b picture'), 'nomic-embed-text:latest']);
+  await expect(picker(page)).toHaveValue('local');
+  for (const role of ['Writer', 'Verifier', 'Vision'] as const) await expect(page.getByLabel(`${role} model`)).toHaveValue('local|llava:13b');
+  await page.reload();
+  await expect(page.getByLabel('Writer model')).toHaveValue('local|llava:13b');
 });
 
 test('a Gemini key that is refused and then passes a later Test becomes the one Automatic runs on, and AI connections says so beside the keys', async ({ page }) => {

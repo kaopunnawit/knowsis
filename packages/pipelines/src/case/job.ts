@@ -15,7 +15,7 @@ export interface CaseDeps extends Halt {
   pdf: (sourceId: string) => Promise<Uint8Array>;
   image: (sourceId: string, page: number, size?: 'view' | 'full') => Promise<Uint8Array>;
   save: (job: CaseJob) => Promise<void>;
-  progress?: (text: string, fraction: number) => void;
+  progress?: (text: string, fraction?: number) => void;
   now?: () => Date;
 }
 

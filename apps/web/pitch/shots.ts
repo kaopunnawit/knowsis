@@ -7,8 +7,8 @@ import { test as base } from '../e2e/fixtures.ts';
 /** docs/pitch/screens: one folder for each part of Knowsis, its pictures numbered in the order a person meets them. */
 const SCREENS = resolve(dirname(fileURLToPath(import.meta.url)), '../../../docs/pitch/screens');
 
-/** The hosts a model call goes to, and the Studio's own /api for models, which runs judge mode on Knowsis's account. */
-const MODELS = /^https:\/\/(api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.openai\.com|openrouter\.ai|[^/]+\/api\/(anthropic|gemini))/;
+/** The hosts a model call goes to, and the Studio's own /api/anthropic, which runs Claude on Knowsis's account. */
+const MODELS = /^https:\/\/(api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.openai\.com|openrouter\.ai|[^/]+\/api\/anthropic)/;
 
 /**
  * The captures' `test`. No model is ever called for real: a request to a model host that a capture did not answer

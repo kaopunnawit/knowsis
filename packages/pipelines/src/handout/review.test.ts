@@ -368,6 +368,21 @@ describe('reviews', () => {
     expect(reviewReport(job(), { writer: 'Claude Opus 5.5', label: (model) => model })).not.toContain('Not checked by any model');
   });
 
+  it('names as the writer the models that answered for the writer, as the Job’s log has them, and the Role’s model only for a Job whose log names none', () => {
+    const at = '2026-12-15T00:00:00.000Z';
+    const LABELS: Record<string, string> = { 'chatgpt:gpt-6.2-sol': 'GPT-6.2 Sol', 'chatgpt:gpt-6-luna': 'GPT-6 Luna' };
+    const log: HandoutJob['log'] = [
+      { at, stage: 'plan', kind: 'call', message: 'GPT-6.2 Astra answered', model: 'chatgpt:gpt-6.2-astra', unit: 'plan' },
+      { at, stage: 'pages', kind: 'call', message: 'GPT-6.2 Sol answered', model: 'chatgpt:gpt-6.2-sol', unit: 't1' },
+      { at, stage: 'pages', kind: 'fallback', message: 'GPT-6.2 Sol · high effort did not give a usable answer, so Knowsis asked GPT-6 Luna.', model: 'chatgpt:gpt-6-luna', from: 'chatgpt:gpt-6.2-sol', unit: 't2' },
+      { at, stage: 'pages', kind: 'call', message: 'GPT-6 Luna answered', model: 'chatgpt:gpt-6-luna', unit: 't2' },
+      { at, stage: 'build', kind: 'call', message: 'GPT-6.2 Sol answered', model: 'chatgpt:gpt-6.2-sol', unit: 't1' },
+    ];
+    const models = { writer: 'GPT-6.2 Sol · high effort', label: (model: string) => LABELS[model] ?? model };
+    expect(reviewReport({ ...job(), log }, models)).toContain('Writer: GPT-6.2 Sol, GPT-6 Luna.');
+    expect(reviewReport({ ...job(), log: [] }, models)).toContain('Writer: GPT-6.2 Sol · high effort.');
+  });
+
   it('counts the Claims the verifier returned no Verdict for apart from those checked, and gives no other reason for them (#245)', () => {
     const skipped = (claimId: string): HandoutJob['verdicts'][number] => ({ claimId, verdict: 'uncertain', model: 'google:gemini-4-carbon', rationale: 'The verifier returned no verdict for this claim.', quote: null, fix: null });
     const verdicts: HandoutJob['verdicts'] = [

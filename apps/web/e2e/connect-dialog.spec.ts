@@ -236,13 +236,13 @@ test('the ChatGPT way signs in through the Companion and ends connected, storing
   expect(kept).not.toMatch(/gpt-6-luna|student@example\.com|chatgpt\/v1/);
 });
 
-test('a plan whose models Knowsis does not know ends connected, and says to pick its models in the Roles table', async ({ page }) => {
+test('a plan whose models Knowsis has not checked ends connected, and says to close the question and check them', async ({ page }) => {
   await companion(page, { signedIn: true, email: 'student@example.com', planUsage: true }, [{ slug: 'a-model-of-tomorrow' }]);
   await page.goto('#/connections');
   await page.getByRole('button', { name: 'Choose how to connect' }).click();
   await dialog(page).getByRole('button', { name: /^Sign in with ChatGPT/ }).click();
   await expect(dialog(page).locator('.done')).toHaveText(/^Connected, but nothing you connected can fill the planner, writer, .*vision yet\. Close this and pick a model in the Roles table, or connect another AI\.$/);
-  await expect(dialog(page).getByRole('status').first()).toHaveText('Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, close this and pick one of its models for each Role in the Roles table.');
+  await expect(dialog(page).getByRole('status').first()).toHaveText('Knowsis has not checked this plan’s models yet, so Automatic gives them no Role and none is sent a picture. Close this and choose Check models to ask each of them a few tiny questions.');
 });
 
 test('a ChatGPT sign-in without plan usage says so in the dialog, and offers to sign out', async ({ page }) => {
@@ -267,11 +267,11 @@ test('a person with a Connection is not stopped by the question on the way to AI
   await expect(dialog(page)).toBeHidden();
 });
 
-test('in judge mode the AI is Knowsis’s, so the question is not asked', async ({ page }) => {
+test('on this website the AI is Knowsis’s Claude, so the question is not asked', async ({ page }) => {
   await noCompanion(page);
-  await page.route('**/api/session', (route) => route.fulfill({ json: { role: 'judge' } }));
+  await page.route('**/api/hosted', (route) => route.fulfill({ json: { provider: 'anthropic' } }));
   await page.goto('#/connections?connect');
-  await expect(page.locator('#judge-h')).toBeVisible();
+  await expect(page.locator('#hosted-h')).toBeVisible();
   await expect(page).toHaveURL(/#\/connections$/);
   await expect(dialog(page)).toBeHidden();
   await expect(page.getByRole('button', { name: 'Choose how to connect' })).toHaveCount(0);
@@ -321,12 +321,12 @@ async function recordQuestions(page: Page): Promise<() => Promise<string[]>> {
   return () => page.evaluate(() => (window as unknown as Record<string, string[]>)['questions opened']!);
 }
 
-/** Waits until the site has said whether this is a judge's session and the Companion has answered or not. */
+/** Waits until the site has said whether Claude runs on Knowsis's account and the Companion has answered or not. */
 const settled = (page: Page) =>
   expect.poll(() => page.evaluate(async () => {
-    const { judge } = await import(/* @vite-ignore */ '/knowsis/src/judge.ts');
+    const { hosted } = await import(/* @vite-ignore */ '/knowsis/src/hosted.ts');
     const { local } = await import(/* @vite-ignore */ '/knowsis/src/companion.ts');
-    return judge.state !== 'checking' && local.checked;
+    return hosted.state !== 'checking' && local.checked;
   })).toBe(true);
 
 /** Whether App.vue has the question asked. It decides as the screen changes, before the new screen is drawn. */
@@ -523,17 +523,17 @@ test.describe('a tab that has not chosen to look around', () => {
     expect(await asked()).toEqual(['#/lecture']);
   });
 
-  test('a judge is never asked, not even before the site has said it is a judge’s session', async ({ page }) => {
+  test('a person on the website is never asked, not even before the site has said Claude runs on Knowsis’s account', async ({ page }) => {
     await noCompanion(page);
     const asked = await recordQuestions(page);
     let answer = () => {};
     const held = new Promise<void>((go) => (answer = go));
-    await page.route('**/api/session', async (route) => (await held, route.fulfill({ json: { role: 'judge' } })));
+    await page.route('**/api/hosted', async (route) => (await held, route.fulfill({ json: { provider: 'anthropic' } })));
     await page.goto('#/lecture');
     // The Lecture screen says no Companion answered, so only the site's answer is missing.
     await expect(page.getByText(/is transcribed on this computer by the/)).toBeVisible();
     answer();
-    await expect(side(page).getByText('Judge mode: AI runs on Knowsis’s account')).toBeAttached();
+    await expect(side(page).getByText('Preset · Knowsis’s Claude')).toBeAttached();
     await openMenu(page);
     await side(page).getByRole('link', { name: 'Peer Tutoring Studio' }).click();
     await expect(heading(page)).toHaveText('Deck builder');

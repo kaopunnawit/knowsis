@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { type Page, expect } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { CORS, claudeJson, connect, deckPdf, everShown, geminiJson, holdDatabase, silenceModels, test } from './fixtures.ts';
+import { openWebPage } from './web-page.ts';
 
 test.setTimeout(120_000);
 
@@ -197,6 +198,12 @@ test('builds a case, previews student and tutor views, reviews a flag to unlock 
 
   await expect(page.locator('h1')).toHaveText('Acute limb ischemia');
   await expect(page.getByRole('button', { name: 'Hand-in PDF' })).toBeDisabled();
+  // The two web page files stay locked with the PDF, for the same reason.
+  const webPages = [page.getByRole('button', { name: 'Download student web page' }), page.getByRole('button', { name: 'Download tutor web page' })];
+  for (const web of webPages) {
+    await expect(web).toBeDisabled();
+    await expect(web).toHaveAttribute('title', 'Printing stays locked until the high-severity flag is approved, edited or rejected.');
+  }
   await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
   await expect(page.getByRole('status')).toHaveText('Publishing stays locked until the high-severity flag is approved, edited or rejected.');
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
@@ -227,6 +234,7 @@ test('builds a case, previews student and tutor views, reviews a flag to unlock 
 
   await page.locator('.crumbs').getByRole('link', { name: 'Case presentation' }).click();
   await expect(page.getByRole('button', { name: 'Hand-in PDF' })).toBeEnabled();
+  for (const web of webPages) await expect(web).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeEnabled();
 
   await page.goto('#/library');
@@ -280,6 +288,9 @@ test('prints hand-in PDF with open answers and PDF-only personal cover, checks P
   await expect(pdfDialog.getByRole('alert')).toContainText('1.50 MB is over the 1 MB course limit');
   await pdfDialog.getByRole('button', { name: 'Close' }).click();
 
+  // The file's address and QR codes point nowhere until the case is published; the notice says so, and stops once it is.
+  const qrNotice = page.getByText('The QR codes and the address in the file work once the case is published, so publish before you save it.');
+  await expect(qrNotice).toBeVisible();
   // Publish to GitHub Pages behind the gate; New case stays disabled while publishing.
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   const pubDialog = page.getByRole('dialog');
@@ -307,6 +318,8 @@ test('prints hand-in PDF with open answers and PDF-only personal cover, checks P
   await expect(page.getByRole('button', { name: 'New case' })).toBeEnabled();
   await expect(page.getByRole('status').filter({ hasText: 'Published at' })).toContainText(SITE);
   await expect(page.getByRole('link', { name: 'tutor view' })).toHaveAttribute('href', `${SITE}tutor.html`);
+  await expect(page.getByText('is made from your course files')).toBeVisible();
+  await expect(qrNotice).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Share with other students' })).toHaveAttribute('href', `https://github.com/kaopunnawit/knowsis/issues/new?template=share.yml&page-link=${encodeURIComponent(SITE)}`);
 
   const indexHtml = saved.get('index.html')!.toString('utf8');
@@ -463,4 +476,40 @@ test('a course file picked before the saved cases have loaded stays when they lo
   await loadSavedCases();
   await expect(files).toHaveValue(/Microcirculation\.pdf$/);
   expect(await olderShown()).toBe(false);
+});
+
+test('downloads the student and the tutor case as one web page file each, which open from disk with every slide', async ({ page, browser }) => {
+  await connect(page);
+  await buildCase(page, browser, false);
+  await expect(page.getByText('is made from your course files')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+  const [studentFile] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download student web page' }).click()]);
+  const [tutorFile] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download tutor web page' }).click()]);
+  expect([studentFile.suggestedFilename(), tutorFile.suggestedFilename()]).toEqual(['acute-limb-ischemia-case.html', 'acute-limb-ischemia-case-tutor.html']);
+
+  const { page: student } = await openWebPage(studentFile, browser);
+  await expect(student.locator('#stage h1')).toHaveText('Acute limb ischemia');
+  await student.evaluate(() => (window as unknown as { Deck: { go(id: string): void } }).Deck.go('q1'));
+  await expect(student.locator('#stage .explain.on')).toHaveCount(0);
+  await student.close();
+
+  const { page: tutor } = await openWebPage(tutorFile, browser);
+  await expect(tutor.locator('#stage h1')).toHaveText('Acute limb ischemia');
+  await tutor.evaluate(() => (window as unknown as { Deck: { go(id: string): void } }).Deck.go('q1'));
+  await expect(tutor.locator('#stage .explain.on')).toContainText('Answer A · Arterial occlusion');
+  await expect(tutor.locator('#say')).toContainText('Ask the class for the main mechanism.');
+  await tutor.close();
+
+  // A double click on either button saves one file, as it does on the deck, the spot test and the handout.
+  for (const name of ['Download student web page', 'Download tutor web page']) {
+    const saved: string[] = [];
+    const count = (download: { suggestedFilename(): string }) => saved.push(download.suggestedFilename());
+    page.on('download', count);
+    await page.getByRole('button', { name }).dblclick();
+    await page.waitForTimeout(1500);
+    page.off('download', count);
+    expect(saved, name).toHaveLength(1);
+    await expect(page.getByRole('button', { name })).toBeEnabled();
+  }
 });

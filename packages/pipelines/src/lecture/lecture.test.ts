@@ -121,6 +121,24 @@ describe('Lecture Job', () => {
     expect(lecture.chapters.map((c) => c.start)).toEqual([0, 600, 1200]);
   });
 
+  it('names in its Lecture Format file each model that transcribed, when another model of the Connection took over a window', async () => {
+    const recorded = recordedGateway({ 'lecture.transcribe': transcriptFor, 'lecture.analyze': [analysis] });
+    const own = { provider: 'google', model: 'gemini-4-carbon' } as const;
+    const spare = { provider: 'google', model: 'gemini-4-neon' } as const;
+    let windows = 0;
+    const gateway: Gateway = {
+      generate: async (request) => {
+        const answer = await recorded.generate(request);
+        if (request.task !== 'lecture.transcribe') return answer;
+        // The second window's own model answers in the wrong shape, so the next model answers it, and the format names both.
+        return windows++ === 0 ? { ...answer, model: own } : { ...answer, model: spare, moved: { own, role: 'transcriber', left: [] } };
+      },
+    };
+    const done = await runLecture(job(), { gateway, save: async () => {} });
+
+    expect(done.lecture!.provenance.models.transcriber).toBe('google:gemini-4-carbon, google:gemini-4-neon');
+  });
+
   it('keeps the time of each Stage, also across a transcript that stopped after its first window, and a Job saved before that still opens', async () => {
     let t = Date.parse('2026-12-08T09:00:00Z');
     const stepped = (gateway: ReturnType<typeof recordedGateway>): Gateway => ({
@@ -163,6 +181,21 @@ describe('Lecture Job', () => {
       },
     };
     await expect(runLecture(job(), { gateway, save: async () => {} })).rejects.toThrow(/reads only public YouTube videos/);
+  });
+
+  it('counts in the Job what the transcriber billed when the first window got no usable answer, and still explains that only public videos work', async () => {
+    const own = { provider: 'google', model: 'gemini-4-carbon' } as const;
+    const tokens = { input: 90_000, output: 4_000 };
+    const gateway = {
+      async generate(): Promise<never> {
+        throw Object.assign(new GatewayError('bad-output', 'Gemini 4 Carbon returned an answer in the wrong shape twice.', 'google'), { asked: { own, role: 'transcriber' as const, left: [{ from: own, note: 'Gemini 4 Carbon returned an answer in the wrong shape twice.', usage: tokens }] } });
+      },
+    };
+    const saved: LectureJob[] = [];
+    await expect(runLecture(job(), { gateway, save: async (j) => void saved.push(j) })).rejects.toThrow(/reads only public YouTube videos/);
+
+    expect(saved.at(-1)!.log).toEqual([expect.objectContaining({ stage: 'transcribe', kind: 'fallback', model: 'google:gemini-4-carbon', tokens })]);
+    expect(jobNumbers({ ...saved.at(-1)!, flags: [] }).cost.usd).toBeGreaterThan(0);
   });
 
   it('pins an approved correction into the description and leaves dismissed ones out', async () => {

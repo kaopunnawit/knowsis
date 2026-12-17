@@ -1,6 +1,7 @@
-import { type HandoutJob, type JobFile, handoutHtml } from '@knowsis/pipelines';
+import { type HandoutJob, type JobFile, handoutHtml, stationId } from '@knowsis/pipelines';
 import studyCss from '../../../prompts/handout/study/study.css?raw';
 import studyJs from '../../../prompts/handout/study/study.js?raw';
+import { IN_APP } from './companion.ts';
 import { fileUrl } from './jobs.ts';
 import { pictures, slug } from './job-zip.ts';
 
@@ -24,6 +25,27 @@ export function download(name: string, content: Blob | string, type = 'text/plai
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+/**
+ * Opens a page the Studio made, a deck or a case to try, in a new tab. The Knowsis App's window opens no tabs, so there
+ * it covers the Studio until its Close button. The page has the keyboard when it opens (a deck's Space and arrow keys
+ * work at once, and Space does not press Close). A dialog gives focus back to the button that opened it when it closes.
+ */
+export function openPage(url: string): void {
+  if (!IN_APP) {
+    window.open(url, '_blank');
+    return;
+  }
+  const over = document.createElement('dialog');
+  over.className = 'page-over';
+  over.innerHTML = '<form method="dialog"><button class="btn">Close</button></form><iframe title="The page"></iframe>';
+  const frame = over.querySelector('iframe')!;
+  frame.src = url;
+  over.addEventListener('close', () => over.remove());
+  document.body.append(over);
+  over.showModal();
+  frame.focus();
+}
+
 export const fileStem = (job: HandoutJob) => slug(job.plan?.lecture?.title ?? job.title) || 'handout';
 
 async function dataUrl(blob: Blob): Promise<string> {
@@ -35,26 +57,69 @@ async function dataUrl(blob: Blob): Promise<string> {
   });
 }
 
+/** A stored picture as a data URL, so the page that shows it needs no other file; undefined when it is not stored. */
+export async function fileDataUrl(key: string): Promise<string | undefined> {
+  const url = await fileUrl(key);
+  if (!url) return undefined;
+  const data = await dataUrl(await (await fetch(url)).blob());
+  URL.revokeObjectURL(url);
+  return data;
+}
+
 /** Stored pictures as data URLs, by name. */
 async function dataUrls<Name>(stored: Array<[name: Name, key: string]>): Promise<Map<Name, string>> {
   const urls = new Map<Name, string>();
   for (const [name, key] of stored) {
-    const url = await fileUrl(key);
-    if (!url) continue;
-    urls.set(name, await dataUrl(await (await fetch(url)).blob()));
-    URL.revokeObjectURL(url);
+    const url = await fileDataUrl(key);
+    if (url) urls.set(name, url);
   }
   return urls;
 }
 
 /**
  * The interactive study page: the same A4 pages with the study layer from the handout prompt (tape targets,
- * flowchart boxes and answers hidden until tapped), as one self-contained HTML file.
+ * flowchart boxes and answers hidden until tapped), as one self-contained HTML file. `missing` names each picture the
+ * page asked for that this browser no longer holds; its box is left empty.
  */
-export async function studyPage(job: HandoutJob): Promise<string> {
+async function study(job: HandoutJob) {
   const urls = await dataUrls(pictures(job));
-  return handoutHtml(job, (name) => urls.get(name), { css: studyCss, js: studyJs });
+  const missing = new Set<number | string>();
+  const html = handoutHtml(
+    job,
+    (name) => {
+      const url = urls.get(name);
+      if (!url) missing.add(name);
+      return url;
+    },
+    { css: studyCss, js: studyJs },
+  );
+  return { html, missing };
 }
+
+export const studyPage = async (job: HandoutJob): Promise<string> => (await study(job)).html;
+
+/**
+ * Saves the handout as its study page, one self-contained HTML file named like its other downloads. A file with an empty
+ * slide box goes to other students, so a picture this browser lost stops the save and is named instead.
+ */
+export async function downloadStudyPage(job: HandoutJob): Promise<void> {
+  const { html, missing } = await study(job);
+  const [first] = missing;
+  if (first !== undefined) throw new Error(`${pictureFrom(job, first)} is missing from this browser, so no web page was saved. Start the handout again.`);
+  download(`${fileStem(job)}-handout.html`, html, 'text/html');
+}
+
+/** Where a picture of the handout comes from, as a person reads it: "Page 4 of lecture.pdf". */
+function pictureFrom(job: HandoutJob, name: number | string): string {
+  if (typeof name === 'number') return `Page ${name} of ${job.source.name}`;
+  for (const file of job.papers) for (const { page } of file.stations ?? []) if (stationId(file.id, page) === name) return `Page ${page} of ${file.name}`;
+  return `A past-paper photo (${name})`;
+}
+
+/** Said beside a web page file made from lecturers' files, in the words of what the Publish dialog asks consent for. */
+export const SLIDES_NOTICE = 'A downloaded web page holds the lecturers’ slides. Share it only where that is permitted.';
+export const SPOT_NOTICE = 'A downloaded web page holds the lecturers’ slides and the answer key’s photos. Share it only where that is permitted.';
+export const COURSE_NOTICE = 'A downloaded web page is made from your course files. Share it only where that is permitted.';
 
 /** The Job and the page images its fact-check reads, as one file for the evals harness (evals/README.md). */
 export async function jobFile(job: HandoutJob): Promise<string> {
@@ -88,6 +153,8 @@ async function printFrame(
     frame.remove();
     throw new Error(refusal);
   }
+  const made = IN_APP && (await madeByTheApp(doc).catch((error: unknown) => (frame.remove(), Promise.reject(error))));
+  if (made) return frame.remove();
   const title = document.title;
   document.title = doc.title || title;
   try {
@@ -96,6 +163,22 @@ async function printFrame(
     document.title = title;
   }
   setTimeout(() => frame.remove(), 60_000);
+}
+
+/**
+ * In the Knowsis App's window on a Mac, which prints no page in a frame, the App makes the PDF: the page the frame laid
+ * out goes to it with its pictures inlined and its scripts left out, and the PDF downloads, named as Chrome names it.
+ * False where the App makes none (on Windows, or in a browser): the browser's print dialog opens instead.
+ */
+async function madeByTheApp(doc: Document): Promise<boolean> {
+  const page = doc.documentElement.cloneNode(true) as HTMLElement;
+  for (const script of page.querySelectorAll('script')) script.remove();
+  for (const picture of page.querySelectorAll('img[src^="blob:"]')) picture.setAttribute('src', await dataUrl(await (await fetch(picture.getAttribute('src')!)).blob()));
+  const made = await fetch('/pdf', { method: 'POST', headers: { 'content-type': 'text/html' }, body: `<!doctype html>${page.outerHTML}` });
+  if (made.status === 404) return false;
+  if (!made.ok) throw new Error(((await made.json().catch(() => undefined)) as { detail?: string } | undefined)?.detail ?? 'The Knowsis App could not make the PDF. Try again.');
+  download(`${doc.title || 'Knowsis'}.pdf`, await made.blob());
+  return true;
 }
 
 /** Prints a document once its template (the handout's) has fitted every `.page` to A4. */
@@ -108,7 +191,7 @@ export const printDeckPdf = (html: string) =>
     (doc) => doc.documentElement.hasAttribute('data-fitted'),
     (doc) =>
       doc.querySelector('[data-overflow]')
-        ? 'A page of the PDF holds more than an A4 page fits, so nothing was printed.'
+        ? 'A page of the PDF holds more than an A4 page fits, so nothing was printed. Shorten that page’s content, or print the deck from Knowsis Web in Chrome or Edge.'
         : doc.documentElement.hasAttribute('data-unsettled')
           ? 'The page numbers in the PDF did not settle, so nothing was printed.'
           : undefined,

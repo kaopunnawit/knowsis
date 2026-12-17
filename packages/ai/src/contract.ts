@@ -31,7 +31,17 @@ export interface GenerateRequest<T> {
    * planner answers, and the next one is its fallback.
    */
   avoid?: readonly string[];
+  /** Hears, as it happens and before the next model is asked, each move to another model of the Role's own Connection. */
+  moving?: (note: string) => void;
 }
+
+/** Tokens a provider billed for. */
+export type Usage = { input: number; output: number };
+
+/** A model of the Role's own Connection that Knowsis left for the next one, the sentence that says so, and what its asks cost. */
+export type Move = { from: ModelChoice; note: string; usage?: Usage };
+/** The models a request for `role` left, in order, and the Role's `own` model. */
+export type Moved = { own: ModelChoice; role: Role; left: Move[] };
 
 export interface Answer<T> {
   data: T;
@@ -39,7 +49,13 @@ export interface Answer<T> {
   model: ModelChoice;
   /** Set when the Role's model declined and another model answered; the Job log records it. */
   fellBack?: { from: ModelChoice; by: 'provider' | 'knowsis' };
-  usage: { input: number; output: number };
+  /**
+   * Set when the request for `role` went to another model of the Role's own Connection than its `own` (gateway.ts): the
+   * models it `left`, in order, or none when it started past a model the run had left. The Job log records each.
+   */
+  moved?: Moved;
+  /** Every ask of `model` for this answer, a second ask after an answer in the wrong shape included. */
+  usage: Usage;
 }
 
 /** A web page a provider's fetch tool returned the text of. A page cited later must be one of these. */
@@ -82,6 +98,10 @@ export type Problem =
   | 'unknown';
 
 export class GatewayError extends Error {
+  /** What the failed model's asks cost, when it answered at all, such as in the wrong shape. */
+  usage?: Usage;
+  /** On the error of a request that got no answer: every model it asked, the last with its own error, and what each cost. */
+  asked?: Moved;
   constructor(
     readonly problem: Problem,
     message: string,

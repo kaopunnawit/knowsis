@@ -176,6 +176,17 @@ export async function listAllJobs(): Promise<AnyJob[]> {
   return all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** A deck or case previewed here saved what its learner did in this origin's localStorage, under the Job's key (`deck-<id>:`, `case-<id>:`). It goes with the Job; Undo does not bring it back. */
+function forgetPreview(job: AnyJob) {
+  if (job.kind !== 'deck' && job.kind !== 'case') return;
+  const prefix = `${job.kind}-${job.id}`.replace(/[^a-z0-9-]/gi, '-') + ':';
+  try {
+    for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) localStorage.removeItem(key);
+  } catch {
+    // Storage that refuses this leaves a few small keys; the Job is deleted all the same.
+  }
+}
+
 /**
  * Removes a Job of any kind and its stored files from this browser, under the lock every run of the Job takes. A Job
  * that a tab is running stays ('running'), and one that is no longer stored has nothing to put back ('gone'). Otherwise
@@ -204,6 +215,7 @@ export async function deleteJob(job: AnyJob): Promise<Undo | 'running' | 'gone'>
   if (attempt.locked) return 'running';
   const kept = attempt.value;
   if (kept.job === undefined) return 'gone';
+  forgetPreview(job);
   return async () => {
     const back = await tryLock(lock, async () => {
       if ((await get(job.id, store)) !== undefined) return 'present' as const;

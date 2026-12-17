@@ -19,6 +19,7 @@ import {
   runLecture,
   stamp,
   toVtt,
+  transcribedBy,
   youtubeId,
 } from '@knowsis/pipelines';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -32,8 +33,8 @@ import { APP_DOWNLOAD } from '../app-download.ts';
 import { APP, DIGESTED } from '../brand.ts';
 import { download, printDocument } from '../files.ts';
 import { REACH, detectCompanion, local, splitBrowsers, transcribeFile, transcribeLink } from '../companion.ts';
-import { judge } from '../judge.ts';
-import { numbersLine } from '../numbers.ts';
+import { hosted, hostedOn } from '../hosted.ts';
+import { label, numbersLine } from '../numbers.ts';
 import { SAYS } from '../halt-words.ts';
 import { fileBytes, listJobs, listLectures, loadJob, opened, saveLecture, showing, unlessDeleted, updateJob } from '../jobs.ts';
 import { followRun, haltRun, halting, runOnce } from '../runs.ts';
@@ -98,12 +99,14 @@ const t = (sec: number) => stamp(Math.floor(sec));
 const canFetch = computed(() => !!local.capabilities?.cookieBrowsers || appTranscribes.value);
 /**
  * What the Knowsis App does, said where it does not answer. With the transcriber Role empty, it is one of two ways to
- * fill it; until the site has said whether this is a judge's session, no key is asked for, as on Home.
+ * fill it, or the only one on Knowsis's Claude; until the site has said which this is, no key is asked for, as on Home.
  */
 const appWay = computed(() =>
-  roles.value.transcriber || judge.state === 'checking'
+  roles.value.transcriber || hosted.state === 'checking'
     ? `A lecture file, or a link that needs your sign-in, is transcribed on this computer by the ${APP}.`
-    : `To transcribe a lecture, add a Google Gemini key in AI connections, or use the ${APP}, which transcribes on this computer.`,
+    : hostedOn.value
+      ? `A lecture link or file needs the ${APP}, which transcribes on this computer.`
+      : `To transcribe a lecture, add a Google Gemini key in AI connections, or use the ${APP}, which transcribes on this computer.`,
 );
 const browserName = (name: string) => name[0]!.toUpperCase() + name.slice(1);
 
@@ -336,6 +339,11 @@ const numbers = computed(() => {
   if (!j || !LECTURE_STAGES.every((s) => j.done.includes(s))) return undefined;
   return numbersLine(jobNumbers({ ...j, flags: flags.value, spent: j.spent.transcribe === undefined ? {} : j.spent }));
 });
+/** Who transcribed the lecture: the models its log names, else the transcriber Role's model, which will. */
+const transcribers = computed(() => {
+  const named = job.value ? transcribedBy(job.value) : [];
+  return named.length ? named.map(label).join(', ') : roles.value.transcriber && describeChoice(roles.value.transcriber);
+});
 const resumable = computed(() => job.value && !job.value.done.includes('analyze') && !busy.value);
 const turn = computed(() => (job.value ? halting(job.value.id) : { running: false }));
 </script>
@@ -349,8 +357,8 @@ const turn = computed(() => (job.value ? halting(job.value.id) : { running: fals
         <template v-if="job">
           <template v-if="job.source === 'file'">{{ job.url }} · {{ t(job.durationSec) }} · transcribed on this computer by the Companion</template>
           <template v-else>
-            {{ job.channel ? `${job.channel} on YouTube` : 'YouTube' }} · {{ t(job.durationSec) }} · Thai with English terms<template v-if="roles.transcriber"> ·
-            transcribed by {{ describeChoice(roles.transcriber) }}</template><template v-if="job.handout">
+            {{ job.channel ? `${job.channel} on YouTube` : 'YouTube' }} · {{ t(job.durationSec) }} · Thai with English terms<template v-if="transcribers"> ·
+            transcribed by {{ transcribers }}</template><template v-if="job.handout">
               · {{ job.handout.terms.length }} key terms from “{{ job.handout.title }}” as spelling hints</template>
           </template>
         </template>
@@ -365,6 +373,7 @@ const turn = computed(() => (job.value ? halting(job.value.id) : { running: fals
         <button class="btn" type="button" @click="download(`${job!.videoId ?? job!.id}.lecture.json`, JSON.stringify(lecture, null, 2), 'application/json')">Lecture Format</button>
         <button class="btn" type="button" @click="download(`${job!.videoId ?? job!.id}.notes.md`, notesMarkdown(lecture), 'text/markdown')">Download notes (Markdown)</button>
         <button class="btn" type="button" @click="printNotes">Print notes to PDF</button>
+        <button class="btn" type="button" @click="download(`${job!.videoId ?? job!.id}.notes.html`, notesHtml(lecture), 'text/html')">Download notes (web page)</button>
       </template>
       <button v-if="!starting" class="btn" type="button" :disabled="!!busy" @click="starting = true">New lecture</button>
       <RouterLink v-if="job && !starting" class="btn btn-quiet" :to="{ path: '/library', query: { delete: job.id } }">Delete</RouterLink>

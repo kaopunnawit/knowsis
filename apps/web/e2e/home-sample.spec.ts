@@ -99,7 +99,7 @@ test('an address that names no known sample opens the Handout screen as usual', 
   expect(await handouts(page)).toBe(0);
 });
 
-test('Home offers no samples until the Preset’s AI is connected, and offers them in judge mode', async ({ page }) => {
+test('Home offers no samples until the Preset’s AI is connected, and offers them on Knowsis’s Claude', async ({ page }) => {
   await page.goto('#/');
   await expect(page.locator('.hero .status')).toContainText('No AI is connected yet');
   await expect(page.locator('.hero .try')).toHaveCount(0);
@@ -112,9 +112,10 @@ test('Home offers no samples until the Preset’s AI is connected, and offers th
   await expect(page.locator('.hero .status')).toContainText('One more step');
   await expect(page.locator('.hero .try')).toHaveCount(0);
 
-  await page.route('**/api/session', (route) => route.fulfill({ json: { role: 'judge' } }));
+  await page.route('**/api/hosted', (route) => route.fulfill({ json: { provider: 'anthropic' } }));
   await page.reload();
-  await expect(page.locator('.hero .status')).toContainText('Judge mode');
+  await expect(page.locator('.hero .status')).toContainText('Ready');
+  await expect(page.locator('.hero .status')).not.toContainText('One more step');
   await expect(page.locator('.hero .try').getByRole('link')).toHaveCount(3);
 });
 

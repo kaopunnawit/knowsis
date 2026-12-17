@@ -4,6 +4,5 @@
   "installCommand": "npx --yes pnpm@11.18.0 install --frozen-lockfile",
   "buildCommand": "npx --yes pnpm@11.18.0 build",
   "outputDirectory": "apps/web/dist",
-  "rewrites": [{ "source": "/api/gemini/(.*)", "destination": "/api/gemini?path=$1" }],
   "git": { "deploymentEnabled": { "**": false, "main": true } }
 }

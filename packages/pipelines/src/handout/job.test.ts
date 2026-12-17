@@ -1,7 +1,7 @@
 import { type GenerateRequest, recordedGateway } from '@knowsis/ai';
 import type { Flag, Review } from '@knowsis/core';
 import { describe, expect, it } from 'vitest';
-import { HandoutJob, PLAN_WAIT, approvePlan, newHandoutJob, runHandout, waitingFor } from './job.ts';
+import { HandoutJob, PLAN_WAIT, approvePlan, newHandoutJob, runHandout, stillStands, waitingFor } from './job.ts';
 import { jobNumbers } from '../spent.ts';
 import { decideNumbering } from './numbering.ts';
 
@@ -102,13 +102,24 @@ describe('the numbers of a Job', () => {
   const base = newHandoutJob('h-1', source);
 
   it('has no time for a Job that kept none, and no cost for one with no logged calls', () => {
-    expect(jobNumbers(base)).toEqual({ ms: undefined, checked: 0, flags: 0, cost: { usd: 0, unpriced: [] } });
+    expect(jobNumbers(base)).toEqual({ ms: undefined, checked: 0, flags: 0, cost: { usd: 0, unpriced: [] }, stoodIn: [] });
   });
 
   it('adds the Stages up, counts the fact-check report and prices the logged calls', () => {
     const call = { at: '2026-12-05T10:00:00.000Z', stage: 'plan' as const, kind: 'call' as const, message: 'answered', model: 'local:llama3', tokens: { input: 9, output: 9 } };
     const odd = { ...call, model: 'openai:no-such-model' };
     const job = { ...base, spent: { inventory: 3000, plan: 5000 }, flags: [flag('a'), flag('b')], log: [call, odd] };
-    expect(jobNumbers(job)).toEqual({ ms: 8000, checked: 0, flags: 2, cost: { usd: 0, unpriced: ['openai:no-such-model'] } });
+    expect(jobNumbers(job)).toEqual({ ms: 8000, checked: 0, flags: 2, cost: { usd: 0, unpriced: ['openai:no-such-model'] }, stoodIn: [] });
+  });
+});
+
+describe('a Verdict an earlier run made, on a Claim a fallback of another family wrote', () => {
+  const by = (model: string) => ({ claimId: 'c1', verdict: 'supported' as const, model, rationale: 'Slide 3 says so.', quote: null, fix: null });
+  it('stands only when its model is of a family known to differ from every family that wrote', () => {
+    expect(stillStands(by('google:gemini-4-carbon'), ['claude'])).toBe(true);
+    expect(stillStands(by('anthropic:claude-sonnet-5-5'), ['claude'])).toBe(false);
+    // A model the catalog does not know may be of the family that wrote (ADR 0004).
+    expect(stillStands(by('local:mystery:1b'), ['claude'])).toBe(false);
+    expect(stillStands(by('google:gemini-4-carbon'), ['unknown'])).toBe(false);
   });
 });

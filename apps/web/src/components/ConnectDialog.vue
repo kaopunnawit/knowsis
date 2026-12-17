@@ -6,7 +6,7 @@ import { automaticRunsOn, canWrite, missing, roles, stuck, unlisted } from '../a
 import { APP_DOWNLOAD } from '../app-download.ts';
 import { CHATGPT_WAY, plan, signInPlan, signOutPlan, unplacedNote } from '../chatgpt.ts';
 import { GET_THE_APP, REACH, detectCompanion, local, oldApp, oldAppCause } from '../companion.ts';
-import { KEY_ROWS, type KeyProvider, OLLAMA_ADDRESS, drafts, report, save, saveLocal, setup, tests } from '../connections.ts';
+import { KEY_ROWS, type KeyProvider, OLLAMA_ADDRESS, drafts, found, report, save, saveLocal, setup, tests } from '../connections.ts';
 
 // `warn`: closing the question with nothing connected warns first, as it does until the tab chooses to look around.
 const props = defineProps<{ warn: boolean }>();
@@ -73,13 +73,14 @@ window.addEventListener('focus', askAgain);
 onUnmounted(() => window.removeEventListener('focus', askAgain));
 
 const done = computed(() => {
-  if (way.value?.id === 'chatgpt') return plan.usable;
+  // Done once the models a check asks have answered, so the line says what the Roles became.
+  if (way.value?.id === 'chatgpt') return plan.usable && !found.chatgpt?.busy;
   const t = way.value && tests[tested.value];
-  return typeof t === 'object' && t.ok;
+  return typeof t === 'object' && t.ok && !(way.value?.id === 'local' && found.local?.busy);
 });
 const and = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]);
 // The screen's own notes point at its Roles table; inside the dialog, the table is behind it.
-const planLine = computed(() => plan.note ?? (unplacedNote(roles.value) && 'Knowsis does not know this plan’s models yet, so Automatic gives them no Role. To use the plan, close this and pick one of its models for each Role in the Roles table.'));
+const planLine = computed(() => plan.note ?? found.chatgpt?.said ?? unplacedNote(roles.value, true));
 const doneLine = computed(() =>
   missing.value.length
     ? `Connected, but your Roles also run on ${and(missing.value)}, which ${missing.value.length > 1 ? 'are' : 'is'} not connected. Close this and connect ${missing.value.length > 1 ? 'them' : 'it'}, or pick another Preset.`
@@ -127,6 +128,7 @@ const doneLine = computed(() =>
           <label class="field">Model server address<input v-model="drafts.local" class="select mono" type="url" spellcheck="false" /></label>
           <div class="actions"><button class="btn" type="submit" :disabled="busy">Save and test</button></div>
           <LocalReport :report="report('local')" :setup="setup" />
+          <p v-if="found.local" class="meta" role="status">{{ found.local.said }}</p>
         </form>
         <form v-else @submit.prevent="save(keyFor)">
           <p>A Claude Pro or Google AI Pro plan does not include an API key: a key is made in the provider’s developer console and billed apart from the plan.</p>

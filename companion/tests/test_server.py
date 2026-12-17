@@ -1,5 +1,6 @@
 """The Companion's local API, with a stand-in transcriber so no model runs."""
 
+import ctypes
 import gc
 import logging
 import os
@@ -11,6 +12,7 @@ import threading
 import time
 import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -79,9 +81,10 @@ def test_answers_only_this_computer_s_own_names_so_a_rebound_domain_cannot_reach
 
 def test_the_studio_at_the_app_s_own_address_is_knowsis_and_a_page_at_another_port_is_not():
     c = client()
-    for own in ("http://127.0.0.1:8780", "http://localhost:8780", "http://[::1]:8780"):
-        assert c.get("/health", headers={"Origin": own}).status_code == 200
-    for other in ("http://127.0.0.1:3000", "http://localhost:8781", "http://127.0.0.1"):
+    assert c.get("/health", headers={"Origin": "http://127.0.0.1:8780"}).status_code == 200
+    # Not another port, and not another name for this computer: the App listens on 127.0.0.1 only, so another program
+    # could be the one answering at localhost or [::1].
+    for other in ("http://127.0.0.1:3000", "http://localhost:8780", "http://[::1]:8780", "http://localhost:8781", "http://127.0.0.1"):
         assert c.get("/health", headers={"Origin": other}).status_code == 403
     # The Studio sends the file itself, so it names no file on this computer either.
     assert c.post("/transcribe", data={"path": __file__}, headers={"Origin": "http://127.0.0.1:8780"}).status_code == 403
@@ -119,8 +122,79 @@ def test_serves_the_built_studio_at_its_root_beside_the_api(studio):
     assert c.get("/", headers={"Host": "rebound.example:8780"}).status_code == 400
 
 
+def test_the_studio_the_app_serves_has_the_app_make_a_pdf_of_a_page_and_no_other_page_may(studio):
+    made = []
+
+    def pdf(page, address):
+        made.append((page, address))
+        if "unreadable" in page:
+            raise server.PdfError("The page did not finish loading, so no PDF was made. Try again.")
+        if "broken" in page:
+            raise OSError("a disk full of other things")
+        return b"%PDF-1.7 the page"
+
+    c = TestClient(create_app(fake_transcriber, studio=studio, pdf=pdf), base_url="http://127.0.0.1:8780")
+    own = {"Origin": "http://127.0.0.1:8780", "Content-Type": "text/html"}
+    answer = c.post("/pdf", content="<!doctype html><p>ก the page", headers=own)
+    assert answer.status_code == 200 and answer.content == b"%PDF-1.7 the page" and answer.headers["content-type"] == "application/pdf"
+    assert made == [("<!doctype html><p>ก the page", "http://127.0.0.1:8780/")]
+    # The website, another website, a page at another port and a program that names no origin may not.
+    for headers in ({"Origin": "https://knowsis.vercel.app"}, {"Origin": "https://evil.example"}, {"Origin": "http://127.0.0.1:3000"}, {}):
+        assert c.post("/pdf", content="<p>x", headers=headers).status_code == 403
+    assert len(made) == 1
+    assert c.post("/pdf", content="<p>unreadable", headers=own).json() == {"detail": "The page did not finish loading, so no PDF was made. Try again."}
+    broken = c.post("/pdf", content="<p>broken", headers=own)
+    assert broken.status_code == 500 and "disk" not in broken.text
+    # Without a maker (Windows, or the Companion serving a browser), the Studio prints with the browser's dialog, which
+    # it does on a 404 only: with the Studio mounted at / and no route, a POST would answer 405.
+    for maker_less in (create_app(fake_transcriber, studio=studio), create_app(fake_transcriber)):
+        assert TestClient(maker_less, base_url="http://127.0.0.1:8780").post("/pdf", content="<p>x", headers=own).status_code == 404
+
+
+def test_a_pdf_being_made_counts_as_work_for_the_studio_until_it_is_made_or_refused(studio):
+    # The Knowsis App updates itself only while it does no work for the Studio (knowsis_app.busy), and the Studio never
+    # asks for a PDF again: an update would end the App with the PDF.
+    seen = []
+
+    def pdf(page, address):
+        seen.append(len(server.answering))
+        if "refused" in page:
+            raise server.PdfError("The page did not finish loading, so no PDF was made. Try again.")
+        return b"%PDF-1.7"
+
+    c = TestClient(create_app(fake_transcriber, studio=studio, pdf=pdf), base_url="http://127.0.0.1:8780")
+    for page in ("<p>made", "<p>refused"):
+        c.post("/pdf", content=page, headers={"Origin": "http://127.0.0.1:8780", "Content-Type": "text/html"})
+        assert not server.answering
+    assert seen == [1, 1]
+
+
+@pytest.mark.parametrize(
+    "css, size",
+    [
+        ("@page { size: A4; margin: 0 }", (595.3, 841.9)),
+        ("@page {\n  size: A4;\n  margin: 12mm 12mm 13mm;\n  @bottom-left { content: 'x' }\n}", (595.3, 841.9)),
+        ("@page { size: A4 landscape; }", (841.9, 595.3)),
+        ("@page { size: 1280px 720px; margin: 0; }", (960.0, 540.0)),
+        ("@page { margin: 16mm }", (595.3, 841.9)),
+        ("body { size: 10px 10px }", (595.3, 841.9)),
+    ],
+)
+def test_a_pdf_has_the_paper_its_page_s_own_page_rule_names(css, size):
+    from knowsis_companion.mac_pdf import page_size
+
+    assert tuple(round(n, 1) for n in page_size(f"<style>{css}</style><p>x")) == size
+
+
 def test_without_a_built_studio_the_root_answers_nothing_as_before():
     assert client().get("/").status_code == 404
+
+
+def test_the_app_serves_no_page_of_its_own_beside_the_studio(studio):
+    # FastAPI's /docs and /redoc load scripts from a CDN; a page at the App's address may spend the plan and read the Studio's keys.
+    for c in (client(), TestClient(create_app(fake_transcriber, studio=studio), base_url="http://127.0.0.1:8780")):
+        for path in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+            assert c.get(path).status_code == 404
 
 
 def test_takes_a_file_path_only_from_this_computer_not_from_a_web_page():
@@ -567,3 +641,41 @@ def test_ending_the_companion_does_not_wait_long_for_a_folder_it_cannot_remove(m
         server.end_transcriptions()
     assert time.monotonic() - began < 4
     assert caplog.text.count("knowsis-upload-x") == 1 and caplog.text.count("knowsis-companion-x") == 1
+
+
+@pytest.mark.parametrize("serves", ["window", "console"])
+def test_on_windows_closing_the_console_ends_the_transcriptions_of_the_app_s_window_too(monkeypatch, serves):
+    """The App's window runs `server` on a thread, its fallback `serve`: a console left open, or the one a person
+    started the App from, closes either the same way, and Windows ends the process once its handler returns."""
+    import uvicorn.server  # noqa: F401  (before sys.platform names Windows, whose signals this Mac has not)
+
+    handlers, ended = [], []
+    monkeypatch.setattr(server, "CONSOLE_HANDLER", None, raising=False)  # as in a new process
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *types: lambda handler: handler, raising=False)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=SimpleNamespace(SetConsoleCtrlHandler=lambda handler, add: handlers.append(handler))), raising=False)
+    monkeypatch.setattr(server, "end_transcriptions", lambda: ended.append(True))
+    if serves == "window":
+        server.server(port=8891)
+    else:
+        monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
+        server.serve(port=8891)
+    handler, = handlers
+    assert handler(2) is False and ended == [True]
+
+
+def test_on_windows_the_window_and_the_browser_fallback_after_it_register_one_console_handler(monkeypatch):
+    """The window's `server` and then the fallback's `serve` both end with the console. Each handler is a ctypes
+    callback that Windows holds: a second one, set in the global of the first, frees it while it is still registered."""
+    import uvicorn.server  # noqa: F401  (before sys.platform names Windows, whose signals this Mac has not)
+
+    handlers = []
+    monkeypatch.setattr(server, "CONSOLE_HANDLER", None, raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *types: lambda handler: object(), raising=False)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=SimpleNamespace(SetConsoleCtrlHandler=lambda handler, add: handlers.append(handler))), raising=False)
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: None)
+    server.server(port=8891)
+    held = server.CONSOLE_HANDLER
+    server.serve(port=8891)
+    assert handlers == [held] and server.CONSOLE_HANDLER is held

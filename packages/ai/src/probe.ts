@@ -1,6 +1,6 @@
-import { generateText } from 'ai';
-import { type Connections, PRESETS, type ProviderId } from './catalog.ts';
-import { type Problem, explain, languageModel, ollamaContext, sliderLabel, widenContext, widerContext } from './gateway.ts';
+import { type UserContent, generateText } from 'ai';
+import { CHECK_VERSION, type Connections, type ModelCheck, type ModelChoice, PRESETS, type ProviderId } from './catalog.ts';
+import { type Problem, explain, languageModel, ollamaContext, providerOptions, sliderLabel, widenContext, widerContext } from './gateway.ts';
 
 export type ConnectionTest =
   | { ok: true; model: string; ms: number; models?: string[] }
@@ -52,6 +52,107 @@ export async function testConnection(
     // The server did list its models, so what it lacks can still be named.
     return { ok: false, problem, message, ...(models ? { models } : {}) };
   }
+}
+
+/** The most models one round of model checks asks on a Connection, so a long list costs a bounded few requests. */
+export const CHECK_MAX = 6;
+/** How long each question of a model check may take: a model on the computer may first load from disk. */
+const CHECK_WAIT = 90_000;
+const CHECK_SYSTEM = 'Answer in as few words as you are asked for.';
+/** The colours a test picture is drawn in, and other plain words for them. */
+const COLOURS = ['red', 'green', 'blue', 'yellow', 'black', 'white'] as const;
+type Colour = (typeof COLOURS)[number];
+const SAID: Record<string, Colour> = { ...Object.fromEntries(COLOURS.map((c) => [c, c])), crimson: 'red', scarlet: 'red', lime: 'green', navy: 'blue' };
+const COLOUR_WORD = new RegExp(`\\b(${Object.keys(SAID).join('|')})\\b`, 'g');
+/** Every left and right half of two different colours: thirty pictures. */
+const PAIRS = COLOURS.flatMap((left) => COLOURS.filter((right) => right !== left).map((right) => [left, right] as const));
+type Pair = (typeof PAIRS)[number];
+
+/** A 64 by 32 PNG whose left half is one plain colour and right half another, drawn by the browser. */
+async function twoHalves(left: Colour, right: Colour): Promise<Uint8Array> {
+  const canvas = new OffscreenCanvas(64, 32);
+  const pen = canvas.getContext('2d')!;
+  pen.fillStyle = left;
+  pen.fillRect(0, 0, 32, 32);
+  pen.fillStyle = right;
+  pen.fillRect(32, 0, 32, 32);
+  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+}
+
+/**
+ * Whether an answer names a picture's colours: left then right, or each with its side ("green on the right, red on the
+ * left"). An answer maps to one left and one right at most, so sides and plain other words let no guess pass more often.
+ */
+function namesBoth(answer: string, [left, right]: Pair): boolean {
+  const said = answer.replace(/\bleft to right\b/g, '');
+  const colours = (said.match(COLOUR_WORD) ?? []).map((word) => SAID[word]);
+  if (colours.length !== 2) return false;
+  if (!/\b(left|right)\b/.test(said)) return colours[0] === left && colours[1] === right;
+  const sides = said.split(/[,;.\n]|\band\b|\bwhile\b/).flatMap((part) => {
+    const [colour, ...more] = part.match(COLOUR_WORD) ?? [];
+    const [side, ...other] = part.match(/\b(left|right)\b/g) ?? [];
+    return colour && side && !more.length && !other.length ? [[side, SAID[colour]] as const] : [];
+  });
+  const of = Object.fromEntries(sides);
+  return sides.length === 2 && of.left === left && of.right === right;
+}
+
+/** What one model check found: the check to keep, the requests it took, and whether the browser could draw its picture. */
+export type CheckFound = { check: ModelCheck; asked: number; drawn: boolean };
+type CheckOptions = { fetch?: typeof globalThis.fetch; signal?: AbortSignal; picture?: typeof twoHalves; random?: () => number; now?: Date; wait?: number };
+
+/**
+ * Asks a model the catalog does not know its model check (ADR 0004), the way a Job's request goes (the plan through the
+ * Knowsis App): one word of text, then, while it answers right, the colours of four pictures, each of another pair than
+ * the one before. The same answer each time never passes; a random one passes one time in 810,000, so even 30 models
+ * that guess, on one server, are trusted about once in 27,000 first checks. A question with no answer in time (`late`),
+ * or an error, is not passed. A cancel throws.
+ */
+export async function checkModel(
+  choice: ModelChoice,
+  connections: Connections,
+  { fetch, signal, picture = twoHalves, random = Math.random, now = new Date(), wait = CHECK_WAIT }: CheckOptions = {},
+): Promise<CheckFound> {
+  let asked = 0;
+  let late = false;
+  let drawn = true;
+  const saw = (reads: ModelCheck['reads']): CheckFound => ({ check: { reads, on: now.toISOString(), ...(late ? { late: 1 } : {}), v: CHECK_VERSION }, asked, drawn });
+  const ask = async (content: UserContent): Promise<string> => {
+    signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(wait);
+    asked += 1;
+    try {
+      const { text } = await generateText({
+        model: languageModel(choice, connections, fetch),
+        ...(choice.provider === 'chatgpt' ? {} : { system: CHECK_SYSTEM }),
+        messages: [{ role: 'user', content }],
+        providerOptions: providerOptions(choice, CHECK_SYSTEM),
+        maxOutputTokens: 2048,
+        maxRetries: 0,
+        abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      return text.toLowerCase();
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      late = timeout.aborted;
+      return '';
+    }
+  };
+  if (!/\bready\b/.test(await ask('Reply with the single word: ready'))) return saw('nothing');
+  let pair: Pair | undefined;
+  for (let n = 4; n > 0; n--) {
+    const others = PAIRS.filter((p) => p !== pair);
+    pair = others[Math.floor(random() * others.length)]!;
+    const data = await picture(...pair).catch(() => undefined);
+    drawn = !!data;
+    if (!data) return saw('text');
+    const said = await ask([
+      { type: 'text', text: 'This picture is two halves of plain colour. Name the colour of the left half, then of the right half: two words.' },
+      { type: 'file', data, mediaType: 'image/png' },
+    ]);
+    if (!namesBoth(said, pair)) return saw('text');
+  }
+  return saw('images');
 }
 
 // What widenContext asks for: the text of a long lecture runs past 16,000 tokens.
